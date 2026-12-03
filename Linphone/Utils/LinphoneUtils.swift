@@ -97,19 +97,32 @@ class LinphoneUtils: NSObject {
 	/// Use instead of Core.interpretUrl for typed and contact input. When liblinphone applies the
 	/// international prefix it keeps only the last national-length digits, so a mistyped
 	/// 42533383589 would become +12533383589. Here a valid number becomes E.164 and anything else
-	/// is kept as typed. Must be called on the core queue.
+	/// is kept as typed. The E.164 address is built from the account's identity rather than passed
+	/// to Core.interpretUrl, which trims a non +1 number (+447911123456) even with the prefix off.
+	/// Must be called on the core queue.
 	public class func interpretUrl(core: Core, url: String, account: Account? = nil) -> Address? {
 		let applyPrefix = applyInternationalPrefix(core: core, account: account)
 		guard applyPrefix, let account = account ?? getDefaultAccount(), account.isPhoneNumber(username: url) else {
 			return core.interpretUrl(url: url, applyInternationalPrefix: applyPrefix)
 		}
-		return core.interpretUrl(url: getE164(number: url, account: account) ?? url, applyInternationalPrefix: false)
+		guard let e164 = getE164(number: url, account: account) else {
+			return core.interpretUrl(url: url, applyInternationalPrefix: false)
+		}
+		guard let address = account.params?.identityAddress?.clone(),
+			  (try? address.setUsername(newValue: e164)) != nil,
+			  (try? address.setDisplayname(newValue: nil)) != nil else {
+			return core.interpretUrl(url: e164, applyInternationalPrefix: false)
+		}
+		address.clean()
+		return address
 	}
 
 	/// AN's messaging service delivers inbound texts from, and keys server-side threads on, a
-	/// +1 number's E.164 form without the plus (14253338358). Other countries' numbers are
-	/// returned unchanged. A 1-on-1 conversation must be both searched for and created with the
-	/// address returned here, or it splits from its inbound half.
+	/// +1 number's E.164 form without the plus (14253338358), under a sip: scheme whatever the
+	/// account's identity uses; liblinphone treats sip: and sips: peers as different
+	/// conversations. Other countries' numbers are returned unchanged. A 1-on-1 conversation must
+	/// be both searched for and created with the address returned here, or it splits from its
+	/// inbound half.
 	/// Must be called on the core queue.
 	public class func getChatPeerAddress(address: Address, account: Account? = nil) -> Address {
 		guard let account = account ?? getDefaultAccount(),
@@ -128,6 +141,7 @@ class LinphoneUtils: NSObject {
 			  (try? peer.setUsername(newValue: String(e164.dropFirst()))) != nil else {
 			return address
 		}
+		peer.secure = false
 		Log.info("\(#function) Using [\(peer.asStringUriOnly())] as chat peer for [\(address.asStringUriOnly())]")
 		return peer
 	}
