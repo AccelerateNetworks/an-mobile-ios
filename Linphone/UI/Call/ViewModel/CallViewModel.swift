@@ -1346,38 +1346,48 @@ class CallViewModel: ObservableObject {
 		}
 	}
 	
+	// Both are called from the transfer confirmation popup on the main thread; the call objects
+	// must only be touched on the core queue (#32, same class of bug as #48).
 	func blindTransferCallTo(toAddress: Address) {
-		if self.currentCall != nil && self.currentCall!.remoteAddress != nil {
+		coreContext.doOnCoreQueue { _ in
+			guard let currentCall = self.currentCall, let remoteAddress = currentCall.remoteAddress else {
+				Log.error("[CallViewModel] No current call to blindly transfer to \(toAddress.asStringUriOnly())")
+				return
+			}
 			Log.info(
-				"[CallViewModel] Call \(self.currentCall!.remoteAddress!.asStringUriOnly()) is being blindly transferred to \(toAddress.asStringUriOnly())"
+				"[CallViewModel] Call \(remoteAddress.asStringUriOnly()) is being blindly transferred to \(toAddress.asStringUriOnly())"
 			)
 			
 			do {
-				try self.currentCall!.transferTo(referTo: toAddress)
+				try currentCall.transferTo(referTo: toAddress)
 				Log.info("[CallViewModel] Blind call transfer is successful")
-			} catch _ {
+			} catch {
 				DispatchQueue.main.async {
 					ToastViewModel.shared.show("Failed_toast_call_transfer_failed")
 				}
-				Log.error("[CallViewModel] Failed to make blind call transfer!")
+				Log.error("[CallViewModel] Failed to make blind call transfer: \(error)")
 			}
 		}
 	}
 	
 	func attendedTransferCallTo(to: Call) {
-		if self.currentCall != nil && self.currentCall!.remoteAddress != nil {
+		coreContext.doOnCoreQueue { _ in
+			guard let currentCall = self.currentCall, let remoteAddress = currentCall.remoteAddress else {
+				Log.error("[CallViewModel] No current call to transfer to \(to.remoteAddress?.asStringUriOnly() ?? "")")
+				return
+			}
 			Log.info(
-				"[CallViewModel] Call \(self.currentCall!.remoteAddress!.asStringUriOnly()) is being transferred to \(to.remoteAddress?.asStringUriOnly() ?? "")"
+				"[CallViewModel] Call \(remoteAddress.asStringUriOnly()) is being transferred (attended) to \(to.remoteAddress?.asStringUriOnly() ?? "") in state [\(to.state)]"
 			)
 			
 			do {
-				try self.currentCall!.transferToAnother(dest: to)
-				Log.info("[CallViewModel] Blind call transfer is successful")
-			} catch _ {
+				try currentCall.transferToAnother(dest: to)
+				Log.info("[CallViewModel] Attended call transfer is successful")
+			} catch {
 				DispatchQueue.main.async {
 					ToastViewModel.shared.show("Failed_toast_call_transfer_failed")
 				}
-				Log.error("[CallViewModel] Failed to make blind call transfer!")
+				Log.error("[CallViewModel] Failed to make attended call transfer: \(error)")
 			}
 		}
 	}

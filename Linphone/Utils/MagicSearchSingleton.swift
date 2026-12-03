@@ -183,8 +183,12 @@ final class MagicSearchSingleton: ObservableObject {
 		// Restricted mode always follows the current default account,
 		// whichever account it was toggled on: "Linphone contacts only"
 		// when logged on the default domain, "SIP contacts only" otherwise.
-		if storedFilter == "*" || storedFilter == AppServices.corePreferences.defaultDomain {
-			return computeLinphoneDomain(core: core) ? AppServices.corePreferences.defaultDomain : "*"
+		// AN: outside the Linphone domain, restricted mode shows the current account's
+		// own domain (the PBX directory) rather than every SIP contact.
+		let accountDomain = core.defaultAccount?.params?.domain ?? ""
+		if storedFilter == "*" || storedFilter == AppServices.corePreferences.defaultDomain || storedFilter == accountDomain {
+			if computeLinphoneDomain(core: core) { return AppServices.corePreferences.defaultDomain }
+			return accountDomain.isEmpty ? "*" : accountDomain
 		}
 		return storedFilter
 	}
@@ -254,7 +258,7 @@ final class MagicSearchSingleton: ObservableObject {
 			if needResetCache {
 				magicSearch.resetSearchCache()
 			}
-
+			
 			magicSearch.getContactsListAsync(
 				filter: self.currentFilter,
 				domain: self.filterDomain(core: core),

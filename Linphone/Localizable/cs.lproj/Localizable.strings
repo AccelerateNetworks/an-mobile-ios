@@ -492,7 +492,6 @@
 "settings_contacts_ldap_request_timeout_title" = "Prodleva požadavku";
 "settings_contacts_carddav_realm_title" = "Ověřovací doména";
 "settings_contacts_carddav_use_as_default_title" = "Zde uložte nově vytvořené kontakty";
-"uri_handler_bad_config_address_failed_toast" = "Nelze načíst konfiguraci, neplatná adresa";
 "uri_handler_call_failed_toast" = "Nelze volat";
 "uri_handler_config_failed_toast" = "Nelze načíst konfiguraci";
 "username_error" = "Chybné uživatelské jméno";

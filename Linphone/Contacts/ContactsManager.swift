@@ -132,6 +132,15 @@ final class ContactsManager: ObservableObject {
 				self.refreshCardDavContacts()
 			}
 			
+			if !AppServices.corePreferences.importNativeContacts {
+				// The native friend list was emptied above, so previously imported contacts go too
+				Log.info("[ContactsManager] Native address book import is disabled, not reading device contacts")
+				self.addFriendListDelegate()
+				self.addCoreDelegate(core: core)
+				MagicSearchSingleton.shared.searchForContacts()
+				return
+			}
+			
 			let store = CNContactStore()
 			store.requestAccess(for: .contacts) { (granted, error) in
 				if let error = error {
@@ -467,10 +476,17 @@ final class ContactsManager: ObservableObject {
 			account?.normalizePhoneNumber(username: $0)
 		}
 		
+		// Calls arrive as +14253338358, texts as 14253338358 and contacts hold whatever was typed,
+		// so an exact match misses the contact for one of them (android #36)
+		let incomingUsername = address.username ?? ""
+		let incomingDomain = address.domain
+		let incomingVariants = LinphoneUtils.nanpPhoneNumberVariants(incomingUsername)
+		
 		func matches(_ friend: Friend) -> Bool {
 			
 			let sipMatch = friend.addresses.contains {
 				$0.asStringUriOnly() == sipUri
+				|| (!incomingVariants.isEmpty && $0.domain == incomingDomain && incomingVariants.contains($0.username ?? ""))
 			}
 			
 			let phoneMatch = friend.phoneNumbers.contains { phone in
@@ -480,9 +496,9 @@ final class ContactsManager: ObservableObject {
 					let normalized = account?.normalizePhoneNumber(username: phone),
 					!normalized.isEmpty
 				else {
-					return false
+					return LinphoneUtils.phoneNumbersMatch(phone, incomingUsername)
 				}
-				return normalized == normalizedIncoming
+				return normalized == normalizedIncoming || LinphoneUtils.phoneNumbersMatch(phone, incomingUsername)
 			}
 			return sipMatch || phoneMatch
 		}

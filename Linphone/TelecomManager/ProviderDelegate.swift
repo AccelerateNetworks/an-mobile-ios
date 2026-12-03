@@ -139,6 +139,27 @@ class ProviderDelegate: NSObject {
 		}
 	}
 	
+	/// Do not disturb (#22): PushKit requires every VoIP push to be reported to CallKit, so report
+	/// the call and end it as unanswered as soon as CallKit has it. The call is not added to
+	/// uuids/callInfos, so no CallKit action (answer, end) can reach the core for it; the core call
+	/// itself is declined with Busy when its INVITE arrives.
+	func reportIncomingCallAndEndForDoNotDisturb(uuid: UUID, callId: String) {
+		let update = CXCallUpdate()
+		update.remoteHandle = CXHandle(type: .generic, value: "Calling")
+		update.hasVideo = false
+		update.localizedCallerName = "Calling"
+
+		Log.info("CallKit: Do not disturb is on, reporting call-id: [\(callId)] with UUID: [\(uuid.description)] and ending it at once")
+		provider.reportNewIncomingCall(with: uuid, update: update) { error in
+			if let error = error {
+				// CallKit refused the call itself (for example iOS Focus), so there is nothing to end.
+				Log.info("CallKit: Do not disturb call-id: [\(callId)] was not reported: [\(error.localizedDescription)]")
+				return
+			}
+			self.decline(uuid: uuid)
+		}
+	}
+
 	func updateCall(uuid: UUID, handle: String, hasVideo: Bool = false, displayName: String) {
 		let update = CXCallUpdate()
 		update.remoteHandle = CXHandle(type: .generic, value: handle)
@@ -155,8 +176,12 @@ class ProviderDelegate: NSObject {
 		provider.reportOutgoingCall(with: uuid, connectedAt: nil)
 	}
 	
-	func endCall(uuid: UUID) {
-		provider.reportCall(with: uuid, endedAt: .init(), reason: .failed)
+	/// Reports to CallKit that a call ended without a CXEndCallAction. The reason is what the system
+	/// shows in Recents, so pass .remoteEnded when the other side (or the network) ended a call that
+	/// was otherwise fine; .failed is kept as the default for the registration-loss path (#47).
+	func endCall(uuid: UUID, reason: CXCallEndedReason = .failed) {
+		Log.info("CallKit: reporting call [\(uuid.description)] ended, reason [\(reason.rawValue)]")
+		provider.reportCall(with: uuid, endedAt: .init(), reason: reason)
 	}
 	
 	func decline(uuid: UUID) {
@@ -213,7 +238,8 @@ extension ProviderDelegate: CXProviderDelegate {
 		if callInfo == nil {
 			Log.error("CallKit: answer for UUID [\(uuid.description)] has no live call, failing the action.")
 			action.fail()
-			endCall(uuid: uuid)
+			// The caller hung up before the answer landed: not a failure of this device
+			endCall(uuid: uuid, reason: .remoteEnded)
 			return
 		}
 		
@@ -356,6 +382,7 @@ extension ProviderDelegate: CXProviderDelegate {
 						self.uuids.removeValue(forKey: "")
 					}
 					action.fail()
+					TelecomManager.shared.reportOutgoingCallRefused(core: core)
 				}
 			}
 		}

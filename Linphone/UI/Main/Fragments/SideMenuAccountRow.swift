@@ -23,6 +23,7 @@ import UniformTypeIdentifiers
 
 struct SideMenuAccountRow: View {
 	@ObservedObject var contactsManager = ContactsManager.shared
+	@ObservedObject var sharedMainViewModel = SharedMainViewModel.shared
 	
 	@ObservedObject var model: AccountModel
 	@EnvironmentObject var accountProfileViewModel: AccountProfileViewModel
@@ -83,6 +84,16 @@ struct SideMenuAccountRow: View {
 				.frame(maxWidth: .infinity, alignment: .leading)
 				.onTapGesture {
 					model.refreshRegiter()
+				}
+				
+				// Do not disturb (#22) applies to every account, so each row shows it.
+				if sharedMainViewModel.doNotDisturb {
+					Text("drawer_menu_do_not_disturb")
+						.default_text_style_uncolored(styleSize: 12)
+						.foregroundStyle(Color.grayMain2c500)
+						.lineLimit(1)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.padding(.leading, 8)
 				}
 			}
 			.padding(.leading, 4)

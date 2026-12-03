@@ -155,7 +155,8 @@ class StartCallViewModel: ObservableObject {
 	}
 	
 	func interpretAndStartCall() {
-		let numberToCall = self.searchField
+		// A vanity number is dialed as digits; contacts search still sees the letters (#34)
+		let numberToCall = LinphoneUtils.vanityNumberToDigits(self.searchField) ?? self.searchField
 		CoreContext.shared.doOnCoreQueue { core in
 			let address = core.interpretUrl(url: numberToCall, applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core))
 			if address != nil {

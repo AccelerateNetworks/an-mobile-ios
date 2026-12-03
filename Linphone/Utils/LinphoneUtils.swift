@@ -71,6 +71,35 @@ class LinphoneUtils: NSObject {
 		|| core.defaultAccount?.params?.useInternationalPrefixForCallsAndChats == true
 	}
 	
+	/// Turns a typed vanity number such as "1-800-FLOWERS" into digits with the standard
+	/// keypad letter mapping (#34). Returns nil for anything that doesn't look like a number with
+	/// letters in it (SIP usernames, addresses, plain digits), so callers can use it as is.
+	public class func vanityNumberToDigits(_ input: String) -> String? {
+		let trimmed = input.trimmingCharacters(in: .whitespaces)
+		guard let first = trimmed.first, first.isASCII, first.isNumber || first == "+" else { return nil }
+		let keypad: [Character: Character] = [
+			"A": "2", "B": "2", "C": "2", "D": "3", "E": "3", "F": "3",
+			"G": "4", "H": "4", "I": "4", "J": "5", "K": "5", "L": "5",
+			"M": "6", "N": "6", "O": "6", "P": "7", "Q": "7", "R": "7", "S": "7",
+			"T": "8", "U": "8", "V": "8", "W": "9", "X": "9", "Y": "9", "Z": "9"
+		]
+		var digits = ""
+		var hasLetter = false
+		for char in trimmed {
+			if char.isASCII && (char.isNumber || char == "+" || char == "*" || char == "#") {
+				digits.append(char)
+			} else if char.isASCII, let digit = keypad[Character(char.uppercased())] {
+				digits.append(digit)
+				hasLetter = true
+			} else if char == " " || char == "-" || char == "." || char == "(" || char == ")" {
+				continue
+			} else {
+				return nil
+			}
+		}
+		return hasLetter ? digits : nil
+	}
+	
 	public class func isEndToEndEncryptedChatAvailable(core: Core) -> Bool {
 		return core.limeX3DhEnabled &&
 		core.defaultAccount?.params?.limeServerUrl != nil &&
@@ -216,8 +245,76 @@ class LinphoneUtils: NSObject {
 		return cleaned.asStringUriOnly()
 	}
 
+	/// The phone number in a SIP address field entry, or nil. "4253338358", "sip:+1 425-333-8358@domain"
+	/// and "(425) 333.8358@domain" all qualify: the part before "@" (scheme removed) must be digits with
+	/// an optional leading "+", ignoring spaces, dashes, dots and parentheses (android #36).
+	public class func phoneNumberFromSipEntry(_ entry: String) -> String? {
+		var value = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+		for scheme in ["sips:", "sip:"] where value.lowercased().hasPrefix(scheme) {
+			value = String(value.dropFirst(scheme.count))
+			break
+		}
+		if let at = value.firstIndex(of: "@") {
+			value = String(value[..<at])
+		}
+		let separators: Set<Character> = [" ", "-", ".", "(", ")"]
+		value = String(value.filter { !separators.contains($0) })
+		let digits = value.hasPrefix("+") ? String(value.dropFirst()) : value
+		guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+			return nil
+		}
+		return value
+	}
+
+	/// The spellings a North American number may be stored or received under: +14253338358,
+	/// 14253338358 (how AN delivers texts) and 4253338358. Excludes `number` itself; empty for
+	/// anything that isn't a 10-digit, or 11-digit starting with 1, number (android #36).
+	public class func nanpPhoneNumberVariants(_ number: String) -> [String] {
+		guard let cleaned = phoneNumberFromSipEntry(number), !cleaned.contains("@") else { return [] }
+		let digits = cleaned.hasPrefix("+") ? String(cleaned.dropFirst()) : cleaned
+		let national: String
+		if digits.count == 10 && !cleaned.hasPrefix("+") {
+			national = digits
+		} else if digits.count == 11 && digits.hasPrefix("1") {
+			national = String(digits.dropFirst())
+		} else {
+			return []
+		}
+		return ["+1" + national, "1" + national, national].filter { $0 != number }
+	}
+
+	/// True when two phone numbers are the same once separators are ignored, including the NANP
+	/// +1 / 1 / national spellings.
+	public class func phoneNumbersMatch(_ first: String, _ second: String) -> Bool {
+		guard let lhs = phoneNumberFromSipEntry(first), let rhs = phoneNumberFromSipEntry(second) else {
+			return false
+		}
+		return lhs == rhs || nanpPhoneNumberVariants(lhs).contains(rhs)
+	}
+
+	/// Moves SIP address field entries that are really phone numbers to the phone numbers, skipping
+	/// numbers the contact already has (android #36). Other entries and their order are kept.
+	public class func movePhoneNumbersOutOfSipEntries(sipAddresses: [String], phoneNumbers: [String]) -> (sipAddresses: [String], phoneNumbers: [String]) {
+		var keptSipAddresses: [String] = []
+		var allPhoneNumbers = phoneNumbers
+		for entry in sipAddresses {
+			guard !entry.isEmpty, let number = phoneNumberFromSipEntry(entry) else {
+				keptSipAddresses.append(entry)
+				continue
+			}
+			if !allPhoneNumbers.contains(where: { phoneNumbersMatch($0, number) }) {
+				allPhoneNumbers.append(number)
+			}
+		}
+		return (keptSipAddresses, allPhoneNumbers)
+	}
+
 	public class func getDisplayAddress(address: Address) -> String {
 		let username = address.username ?? ""
+		if AppServices.corePreferences.hideSipAddresses && !username.isEmpty {
+			// AN: never show a full SIP URI when they are hidden, only the number/extension (android #25)
+			return username
+		}
 		if !AppServices.corePreferences.onlyDisplaySipUriUsername || username.isEmpty {
 			return getAddressAsCleanStringUriOnly(address: address)
 		}
@@ -263,5 +360,36 @@ class LinphoneUtils: NSObject {
 			return nil
 		}
 		return json
+	}
+}
+
+/// The decisions behind Do not disturb (#22), kept apart from CallKit, the core and the
+/// notification center so they can be unit tested.
+enum DoNotDisturbPolicy {
+	enum IncomingCallAction: Equatable {
+		/// Handle the call as usual.
+		case ring
+		/// A VoIP push arrived but the INVITE has not yet. PushKit requires every VoIP push to be
+		/// reported to CallKit, so report the call and end it at once as unanswered.
+		case reportToCallKitAndEnd
+		/// The INVITE arrived: decline it with 486 Busy so the PBX moves on (voicemail, next device).
+		case declineBusy
+	}
+	
+	static func incomingCallAction(doNotDisturb: Bool, state: Call.State) -> IncomingCallAction {
+		guard doNotDisturb else { return .ring }
+		switch state {
+		case .PushIncomingReceived:
+			return .reportToCallKitAndEnd
+		case .IncomingReceived:
+			return .declineBusy
+		default:
+			return .ring
+		}
+	}
+	
+	/// Message notifications still arrive while Do not disturb is on, but silently.
+	static func playsMessageSound(doNotDisturb: Bool) -> Bool {
+		return !doNotDisturb
 	}
 }

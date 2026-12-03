@@ -160,7 +160,14 @@ class NotificationService: UNNotificationServiceExtension {
                             bestAttemptContent.badge = badge
                         }
                         
-                        bestAttemptContent.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: "msg.caf"))
+                        // Do not disturb (#22): the app writes [app] do_not_disturb to the shared config;
+                        // while it is on, the message still shows but without a sound.
+                        if lc!.config!.getBool(section: "app", key: "do_not_disturb", defaultValue: false) {
+                            Log.info("Do not disturb is on, message notification will be silent")
+                            bestAttemptContent.sound = nil
+                        } else {
+                            bestAttemptContent.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: "msg.caf"))
+                        }
                         bestAttemptContent.title = String(localized: "notification_chat_message_received_title")
                         if let subtitle = msgData?.subtitle {
                             bestAttemptContent.subtitle = subtitle
@@ -214,6 +221,10 @@ class NotificationService: UNNotificationServiceExtension {
                 contentHandler(UNNotificationContent())
                 return
             } else if let callId = bestAttemptContent.userInfo["call-id"] as? String {
+                // Do not disturb (#22): read before stopCore(), while the shared config is still loaded.
+                if lc?.config?.getBool(section: "app", key: "do_not_disturb", defaultValue: false) == true {
+                    bestAttemptContent.sound = nil
+                }
                 stopCore()
                 bestAttemptContent.title = String(localized: "notification_chat_message_received_title")
                 bestAttemptContent.body = NSLocalizedString("IM_MSG", comment: "")

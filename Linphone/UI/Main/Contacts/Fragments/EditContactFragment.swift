@@ -551,6 +551,11 @@ struct EditContactFragment: View {
 	}
 	
 	func addOrEditFriend() {
+		// Digits typed in a SIP address field are a phone number (android #36)
+		let entries = LinphoneUtils.movePhoneNumbersOutOfSipEntries(
+			sipAddresses: editContactViewModel.sipAddresses,
+			phoneNumbers: editContactViewModel.phoneNumbers
+		)
 		CoreContext.shared.doOnCoreQueue { core in
 			let newContact = Contact(
 				identifier: editContactViewModel.identifier,
@@ -559,8 +564,8 @@ struct EditContactFragment: View {
 				organizationName: editContactViewModel.company,
 				jobTitle: editContactViewModel.jobTitle,
 				displayName: "",
-				sipAddresses: editContactViewModel.sipAddresses,
-				phoneNumbers: editContactViewModel.phoneNumbers.map { PhoneNumber(numLabel: "", num: $0) },
+				sipAddresses: entries.sipAddresses,
+				phoneNumbers: entries.phoneNumbers.map { PhoneNumber(numLabel: "", num: $0) },
 				imageData: ""
 			)
 			

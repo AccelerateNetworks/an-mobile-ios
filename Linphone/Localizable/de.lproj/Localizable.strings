@@ -497,7 +497,6 @@
 "TLS" = "TLS";
 "UDP" = "UDP";
 "uri_handler_bad_call_address_failed_toast" = "Anruf nicht möglich, ungültige Adresse";
-"uri_handler_bad_config_address_failed_toast" = "Konfiguration konnte nicht abgerufen werden, ungültige Adresse";
 "uri_handler_call_failed_toast" = "Anruf fehlgeschlagen";
 "uri_handler_config_failed_toast" = "Konfiguration fehlgeschlagen";
 "ZRTP" = "ZRTP";

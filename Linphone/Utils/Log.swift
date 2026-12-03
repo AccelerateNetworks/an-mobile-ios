@@ -91,8 +91,36 @@ class Log: LoggingServiceDelegate {
 		instance.service.fatal(message: message)
 	}
 	
+	// RFC 8599 pn-prid value: up to the next URI/header delimiter
+	private static let pnPridRegex = try? NSRegularExpression(pattern: "(pn-prid=)([^;>\\s\"',]+)", options: [.caseInsensitive])
+	private static let longHexRegex = try? NSRegularExpression(pattern: "([0-9A-Fa-f]{8})[0-9A-Fa-f]{8,}", options: [])
+
+	/// Shortens APNs tokens inside pn-prid parameters to their first 8 hex digits, keeping the
+	/// service tags (":remote", ":voip") so a malformed binding (#54) is still visible (#39).
+	/// liblinphone logs whole REGISTERs, and every log line goes to os_log as public and to
+	/// Crashlytics. The log file liblinphone writes for "Send logs" is not affected.
+	static func redactPushTokens(_ message: String) -> String {
+		guard message.range(of: "pn-prid", options: .caseInsensitive) != nil,
+			  let pnPridRegex = pnPridRegex, let longHexRegex = longHexRegex else {
+			return message
+		}
+		let nsMessage = message as NSString
+		var result = ""
+		var cursor = 0
+		for match in pnPridRegex.matches(in: message, range: NSRange(location: 0, length: nsMessage.length)) {
+			let valueRange = match.range(at: 2)
+			result += nsMessage.substring(with: NSRange(location: cursor, length: valueRange.location - cursor))
+			let value = nsMessage.substring(with: valueRange)
+			result += longHexRegex.stringByReplacingMatches(
+				in: value, range: NSRange(location: 0, length: (value as NSString).length), withTemplate: "$1...")
+			cursor = valueRange.location + valueRange.length
+		}
+		result += nsMessage.substring(from: cursor)
+		return result
+	}
+
 	private func output(_ message: String, _ level: Int, _ domain: String = Bundle.main.bundleIdentifier!) {
-		let log = "[\(domain)][\(levelToStrings[level] ?? "Unkown")] \(message)\n"
+		let log = "[\(domain)][\(levelToStrings[level] ?? "Unkown")] \(Log.redactPushTokens(message))\n"
 		if #available(iOS 10.0, *) {
 			os_log("%{public}@", type: levelToOSleLogLevel[level] ?? .info, log)
 		} else {

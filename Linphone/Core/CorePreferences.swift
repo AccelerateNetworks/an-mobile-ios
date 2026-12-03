@@ -26,6 +26,8 @@ class CorePreferences: ObservableObject {
 
 	private var _onlyAllowEarpieceDuringCall: Bool
 	private var _hideSipAddresses: Bool
+	private var _importNativeContacts: Bool
+	private var _importNativeContactsChosenByUser: Bool
 	private var _showDeveloperSettings: Bool
 	private var _disableCallRecordings: Bool
 	private var _disableChatFeature: Bool
@@ -39,6 +41,8 @@ class CorePreferences: ObservableObject {
 		self.config = config
 		self._onlyAllowEarpieceDuringCall = config.getBool(section: "ui", key: "only_allow_earpiece_during_call", defaultValue: false)
 		self._hideSipAddresses = config.getBool(section: "ui", key: "hide_sip_addresses", defaultValue: true)
+		self._importNativeContacts = config.getBool(section: "app", key: "import_native_contacts", defaultValue: true)
+		self._importNativeContactsChosenByUser = config.getBool(section: "app", key: "import_native_contacts_chosen_by_user", defaultValue: false)
 		self._showDeveloperSettings = config.getBool(section: "ui", key: "show_developer_settings", defaultValue: false)
 		self._disableCallRecordings = config.getBool(section: "ui", key: "disable_call_recordings_feature", defaultValue: false)
 		self._disableChatFeature = config.getBool(section: "ui", key: "disable_chat_feature", defaultValue: false)
@@ -52,6 +56,8 @@ class CorePreferences: ObservableObject {
 	func reloadFromConfig() {
 		_onlyAllowEarpieceDuringCall = config.getBool(section: "ui", key: "only_allow_earpiece_during_call", defaultValue: false)
 		_hideSipAddresses = config.getBool(section: "ui", key: "hide_sip_addresses", defaultValue: true)
+		_importNativeContacts = config.getBool(section: "app", key: "import_native_contacts", defaultValue: true)
+		_importNativeContactsChosenByUser = config.getBool(section: "app", key: "import_native_contacts_chosen_by_user", defaultValue: false)
 		_showDeveloperSettings = config.getBool(section: "ui", key: "show_developer_settings", defaultValue: false)
 		_disableCallRecordings = config.getBool(section: "ui", key: "disable_call_recordings_feature", defaultValue: false)
 		_disableChatFeature = config.getBool(section: "ui", key: "disable_chat_feature", defaultValue: false)
@@ -264,6 +270,19 @@ class CorePreferences: ObservableObject {
 		set { _hideSipAddresses = newValue; config.setBool(section: "ui", key: "hide_sip_addresses", value: newValue) }
 	}
 
+	/// Do not disturb (#22): incoming calls are declined with Busy and message notifications arrive
+	/// without sound. Settable by provisioning ([app] do_not_disturb) and by the user in Settings.
+	/// Read from the config on each access rather than cached: remote provisioning rewrites the
+	/// config without calling reloadFromConfig(), so a cached copy could miss a provisioned value.
+	var doNotDisturb: Bool {
+		get {
+			config.getBool(section: "app", key: "do_not_disturb", defaultValue: false)
+		}
+		set {
+			config.setBool(section: "app", key: "do_not_disturb", value: newValue)
+		}
+	}
+
 	var suppressSipAddresses: Bool {
 		get {
 			config.getBool(section: "ui", key: "suppress_sip_addresses", defaultValue: false)
@@ -280,6 +299,33 @@ class CorePreferences: ObservableObject {
 		set {
 			config.setBool(section: "ui", key: "only_display_sip_uri_username", value: newValue)
 		}
+	}
+
+	/// Whether the device address book is read and merged into contacts (#23). Turn off, e.g. by
+	/// provisioning, to only use contacts from the configuration (remote/CardDAV friend lists).
+	/// Cached (like hideSipAddresses) because SwiftUI reads it from the main thread.
+	var importNativeContacts: Bool {
+		get { _importNativeContacts }
+		set { _importNativeContacts = newValue; config.setBool(section: "app", key: "import_native_contacts", value: newValue) }
+	}
+	
+	/// Set once the user picks "No" or "Import contacts" in onboarding or Settings (#23), so that
+	/// their "No" is not mistaken for import_native_contacts=0 from provisioning, which hides the choice.
+	var importNativeContactsChosenByUser: Bool {
+		get { _importNativeContactsChosenByUser }
+		set { _importNativeContactsChosenByUser = newValue; config.setBool(section: "app", key: "import_native_contacts_chosen_by_user", value: newValue) }
+	}
+	
+	/// Whether to offer the "No / Import contacts" choice (#23): hidden only when import was
+	/// turned off by provisioning rather than by the user.
+	var showImportNativeContactsChoice: Bool {
+		return _importNativeContacts || _importNativeContactsChosenByUser
+	}
+	
+	/// Records the user's choice to import device contacts or not (#23).
+	func chooseImportNativeContacts(_ value: Bool) {
+		importNativeContacts = value
+		importNativeContactsChosenByUser = true
 	}
 
 	var keepServiceAlive: Bool {

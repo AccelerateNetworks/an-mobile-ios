@@ -236,6 +236,8 @@ struct BottomSheetContent: View {
 									Text("call_action_blind_transfer")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: basePortraitSize, height: buttonPortraitDimension)
 								
@@ -268,6 +270,8 @@ struct BottomSheetContent: View {
 									Text("call_action_start_new_call")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: basePortraitSize, height: buttonPortraitDimension)
 							} else {
@@ -379,6 +383,8 @@ struct BottomSheetContent: View {
 								Text("call_action_go_to_calls_list")
 									.foregroundStyle(.white)
 									.default_text_style(styleSize: 15)
+									.lineLimit(1)
+									.minimumScaleFactor(0.6)
 							}
 							.frame(width: basePortraitSize, height: buttonPortraitDimension)
 							
@@ -409,6 +415,8 @@ struct BottomSheetContent: View {
 									Text("call_action_show_dialer")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: basePortraitSize, height: buttonPortraitDimension)
 							} else {
@@ -434,6 +442,8 @@ struct BottomSheetContent: View {
 										Text("call_action_change_layout")
 											.foregroundStyle(.white)
 											.default_text_style(styleSize: 15)
+											.lineLimit(1)
+											.minimumScaleFactor(0.6)
 									}
 									.frame(width: basePortraitSize, height: buttonPortraitDimension)
 									
@@ -485,6 +495,8 @@ struct BottomSheetContent: View {
 									Text("call_action_show_messages")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: basePortraitSize, height: buttonPortraitDimension)
 							}
@@ -511,6 +523,8 @@ struct BottomSheetContent: View {
 									Text("call_action_pause_call")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: basePortraitSize, height: buttonPortraitDimension)
 								
@@ -544,6 +558,8 @@ struct BottomSheetContent: View {
 										Text("call_action_record_call")
 											.foregroundStyle(.white)
 											.default_text_style(styleSize: 15)
+											.lineLimit(1)
+											.minimumScaleFactor(0.6)
 									}
 									.frame(width: basePortraitSize, height: buttonPortraitDimension)
 									
@@ -575,6 +591,8 @@ struct BottomSheetContent: View {
 										Text("call_action_record_call")
 											.foregroundStyle(.white)
 											.default_text_style(styleSize: 15)
+											.lineLimit(1)
+											.minimumScaleFactor(0.6)
 									}
 									.frame(width: basePortraitSize, height: buttonPortraitDimension)
 									
@@ -603,6 +621,8 @@ struct BottomSheetContent: View {
 								Text("call_action_change_layout")
 									.foregroundStyle(.white)
 									.default_text_style(styleSize: 15)
+									.lineLimit(1)
+									.minimumScaleFactor(0.6)
 							}
 							.frame(width: basePortraitSize, height: buttonPortraitDimension)
 							.hidden()
@@ -627,6 +647,8 @@ struct BottomSheetContent: View {
 									Text("call_action_change_layout")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: basePortraitSize, height: buttonPortraitDimension)
 								.hidden()
@@ -665,6 +687,8 @@ struct BottomSheetContent: View {
 									Text("call_action_blind_transfer")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 								
@@ -697,6 +721,8 @@ struct BottomSheetContent: View {
 									Text("call_action_start_new_call")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 							} else {
@@ -811,6 +837,8 @@ struct BottomSheetContent: View {
 								Text("call_action_go_to_calls_list")
 									.foregroundStyle(.white)
 									.default_text_style(styleSize: 15)
+									.lineLimit(1)
+									.minimumScaleFactor(0.6)
 							}
 							.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 							
@@ -841,6 +869,8 @@ struct BottomSheetContent: View {
 									Text("call_action_show_dialer")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 							} else {
@@ -864,6 +894,8 @@ struct BottomSheetContent: View {
 									Text("call_action_change_layout")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 							}
@@ -906,6 +938,8 @@ struct BottomSheetContent: View {
 									Text("call_action_show_messages")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 							}
@@ -932,6 +966,8 @@ struct BottomSheetContent: View {
 									Text("call_action_pause_call")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 								
@@ -965,6 +1001,8 @@ struct BottomSheetContent: View {
 										Text("call_action_record_call")
 											.foregroundStyle(.white)
 											.default_text_style(styleSize: 15)
+											.lineLimit(1)
+											.minimumScaleFactor(0.6)
 									}
 									.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 									
@@ -996,6 +1034,8 @@ struct BottomSheetContent: View {
 										Text("call_action_record_call")
 											.foregroundStyle(.white)
 											.default_text_style(styleSize: 15)
+											.lineLimit(1)
+											.minimumScaleFactor(0.6)
 									}
 									.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 									

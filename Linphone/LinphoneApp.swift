@@ -26,37 +26,92 @@ import PushKit
 let accountTokenNotification = Notification.Name("AccountCreationTokenReceived")
 var displayedChatroomPeerAddr: String?
 
+/// Where a stashed remote push token is delivered. CoreContext conforms; tests use a fake (#38).
+protocol RemotePushTokenSink: AnyObject {
+	/// Hands `token` to the core. Calls `completion` on the main queue once the core has it. It may never
+	/// be called if the delivery is dropped (e.g. the core never starts); the token then stays stashed.
+	func deliverRemotePushToken(_ token: String, completion: @escaping () -> Void)
+}
+
+/// Holds the latest APNs token until a core is attached, then forwards it once (#35, #36, #37).
+/// Main-actor isolated: APNs callbacks and SwiftUI attach calls both arrive on the main thread, and the
+/// core-queue completion hops back to main before touching this state.
+@MainActor
+final class RemotePushTokenForwarder {
+	private(set) var pendingToken: String?
+	private var sink: RemotePushTokenSink?
+	/// The token handed to the current sink whose completion hasn't come back yet.
+	private var inFlightToken: String?
+
+	/// Attaching the same sink again is a no-op, so repeated .onAppear calls deliver once.
+	/// A different sink gets the pending token even if a delivery to the old one never completed.
+	func attach(_ newSink: RemotePushTokenSink) {
+		if sink === newSink { return }
+		sink = newSink
+		inFlightToken = nil
+		forward()
+	}
+
+	/// A newer token replaces any pending one; only the newest is delivered.
+	func receive(token: String) {
+		pendingToken = token
+		forward()
+	}
+
+	private func forward() {
+		guard let sink = sink, let token = pendingToken, token != inFlightToken else { return }
+		inFlightToken = token
+		sink.deliverRemotePushToken(token) { [weak self] in
+			guard let self = self else { return }
+			if self.inFlightToken == token {
+				self.inFlightToken = nil
+			}
+			// A newer token may have arrived meanwhile; keep it
+			if self.pendingToken == token {
+				self.pendingToken = nil
+			}
+		}
+	}
+}
+
+extension CoreContext: RemotePushTokenSink {
+	func deliverRemotePushToken(_ token: String, completion: @escaping () -> Void) {
+		doOnCoreQueue { core in
+			Log.info("Forwarding remote push token to core")
+			core.didRegisterForRemotePushWithStringifiedToken(deviceTokenStr: token + ":remote")
+			DispatchQueue.main.async {
+				completion()
+			}
+		}
+	}
+}
+
+@MainActor
 class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
 	
 	var launchNotificationCallId: String?
 	var launchNotificationPeerAddr: String?
 	var launchNotificationLocalAddr: String?
 	
-	var coreContext: CoreContext? {
-		didSet { forwardPendingRemotePushToken() }
-	}
+	/// Set through attach(coreContext:), never directly (#37).
+	private(set) var coreContext: CoreContext?
  	var navigationManager: NavigationManager?
 	
-	private var pendingRemotePushToken: String?
+	private let pushTokenForwarder = RemotePushTokenForwarder()
+
+	/// Hands the app's CoreContext to the delegate and delivers any stashed push token to it.
+	/// Idempotent: the SwiftUI .onAppear call sites run it on every appearance.
+	func attach(coreContext: CoreContext) {
+		if self.coreContext !== coreContext {
+			self.coreContext = coreContext
+		}
+		pushTokenForwarder.attach(coreContext)
+	}
 
 	func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
 		let tokenStr = deviceToken.map { String(format: "%02.2hhx", $0) }.joined()
 		Log.info("Received remote push token : \(tokenStr.prefix(8))...")
-		pendingRemotePushToken = tokenStr
-		forwardPendingRemotePushToken()
-	}
-
-	private func forwardPendingRemotePushToken() {
-		guard let coreContext = coreContext, let tokenStr = pendingRemotePushToken else { return }
-		coreContext.doOnCoreQueue { core in
-			Log.info("Forwarding remote push token to core")
-			core.didRegisterForRemotePushWithStringifiedToken(deviceTokenStr: tokenStr + ":remote")
-			DispatchQueue.main.async {
-				if self.pendingRemotePushToken == tokenStr {
-					self.pendingRemotePushToken = nil
-				}
-			}
-		}
+		pushTokenForwarder.receive(token: tokenStr)
 	}
 	
 	func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
@@ -77,7 +132,23 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 		// Set up notifications
 		UNUserNotificationCenter.current().delegate = self
 
+		// Background and VoIP push launches never present a window, so no .onAppear attaches the
+		// CoreContext and a stashed push token would never reach the core (#42). Attach it here
+		// as soon as it exists, without forcing its creation (it needs the shared config).
+		NotificationCenter.default.addObserver(self, selector: #selector(onCoreContextInstantiated), name: CoreContext.didInstantiateNotification, object: nil)
+		attachSharedCoreContextIfInstantiated()
+
 		return true
+	}
+
+	@objc private func onCoreContextInstantiated() {
+		attachSharedCoreContextIfInstantiated()
+	}
+
+	private func attachSharedCoreContextIfInstantiated() {
+		if CoreContext.isInstantiated {
+			attach(coreContext: CoreContext.shared)
+		}
 	}
 	
 	// Called when the user interacts with the notification
@@ -118,7 +189,13 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 							Log.info("message comes from a muted chatroom, ignore it")
 							return
 						}
-						completionHandler([.banner, .sound])
+						// Do not disturb (#22): show the message, without its sound.
+						if DoNotDisturbPolicy.playsMessageSound(doNotDisturb: AppServices.corePreferences.doNotDisturb) {
+							completionHandler([.banner, .sound])
+						} else {
+							Log.info("Do not disturb is on, showing message notification without sound")
+							completionHandler([.banner])
+						}
 					}
 				}
 			}
@@ -285,7 +362,7 @@ struct RootView: View {
 						ToastView().zIndex(3)
 					}
 					.onAppear {
-						appDelegate.coreContext = coreContext
+						appDelegate.attach(coreContext: coreContext)
 					}
 				} else if showAssistant {
 					ZStack {
@@ -293,7 +370,7 @@ struct RootView: View {
 						ToastView().zIndex(3)
 					}
 					.onAppear {
-						appDelegate.coreContext = coreContext
+						appDelegate.attach(coreContext: coreContext)
 					}
 					
 					if coreContext.coreIsStarted {
@@ -386,7 +463,7 @@ struct MainViewSwitcher: View {
 	func selectedMainView() -> some View {
 		ContentView()
 			.onAppear {
-				appDelegate.coreContext = coreContext
+				appDelegate.attach(coreContext: coreContext)
 				appDelegate.navigationManager = navigationManager
 				
 				if let callId = appDelegate.launchNotificationCallId,

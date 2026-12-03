@@ -190,11 +190,15 @@ struct StartConversationFragment: View {
 									CoreContext.shared.doOnCoreQueue { core in
 										ContactAvatarModel.getAvatarModelFromAddress(address: addr) { contactAvatarModel in
 											self.contactAvatarModel = contactAvatarModel
+											// Interpreted here, on the core queue, not inside the main block (#48)
+											let firstPhoneNumberAddress = contactAvatarModel.phoneNumbersWithLabel.first.flatMap {
+												core.interpretUrl(url: $0.phoneNumber, applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core))
+											}
 											DispatchQueue.main.async {
 												if contactAvatarModel.addresses.count == 1 && contactAvatarModel.phoneNumbersWithLabel.isEmpty {
 													startConversationViewModel.createOneToOneChatRoomWith(remote: addr)
 												} else if contactAvatarModel.addresses.isEmpty && contactAvatarModel.phoneNumbersWithLabel.count == 1 {
-													if let firstPhoneNumbersWithLabel = contactAvatarModel.phoneNumbersWithLabel.first, let phoneAddr = core.interpretUrl(url: firstPhoneNumbersWithLabel.phoneNumber, applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core)) {
+													if let phoneAddr = firstPhoneNumberAddress {
 														startConversationViewModel.createOneToOneChatRoomWith(remote: phoneAddr)
 													}
 												} else if !contactAvatarModel.addresses.isEmpty || !contactAvatarModel.phoneNumbersWithLabel.isEmpty {

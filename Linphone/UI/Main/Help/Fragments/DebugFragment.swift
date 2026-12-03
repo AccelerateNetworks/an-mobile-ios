@@ -29,6 +29,7 @@ struct DebugFragment: View {
 	
 	@State private var showShareSheet: Bool = false
 	@State private var selectedURLAttachment: URL?
+	@State private var showClearLogsConfirmation: Bool = false
 	
 	var body: some View {
 		ZStack {
@@ -73,7 +74,8 @@ struct DebugFragment: View {
 								
 								Button(
 									action: {
-										helpViewModel.cleanLogs()
+										// Sits right next to Share logs; clearing is irreversible (#11)
+										showClearLogsConfirmation = true
 									}, label: {
 										Text("help_troubleshooting_clean_logs")
 											.default_text_style_orange_500(styleSize: 14)
@@ -84,6 +86,14 @@ struct DebugFragment: View {
 								.padding(.vertical, 10)
 								.background(Color.orangeMain100)
 								.cornerRadius(60)
+								.alert("help_troubleshooting_clean_logs_dialog_title", isPresented: $showClearLogsConfirmation) {
+									Button("dialog_cancel", role: .cancel) {}
+									Button("help_troubleshooting_clean_logs_dialog_confirm", role: .destructive) {
+										helpViewModel.cleanLogs()
+									}
+								} message: {
+									Text("help_troubleshooting_clean_logs_dialog_message")
+								}
 								
 								Spacer()
 								

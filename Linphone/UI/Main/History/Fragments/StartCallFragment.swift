@@ -304,6 +304,10 @@ struct StartCallFragment: View {
 								CoreContext.shared.doOnCoreQueue { core in
 									ContactAvatarModel.getAvatarModelFromAddress(address: addr) { contactAvatarModel in
 										self.contactAvatarModel = contactAvatarModel
+										// Interpreted here, on the core queue, not inside the main block (#48)
+										let firstPhoneNumberAddress = contactAvatarModel.phoneNumbersWithLabel.first.flatMap {
+											core.interpretUrl(url: $0.phoneNumber, applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core))
+										}
 										DispatchQueue.main.async {
 											if contactAvatarModel.addresses.count == 1 && contactAvatarModel.phoneNumbersWithLabel.isEmpty {
 												if callViewModel.isTransferInsteadCall {
@@ -331,7 +335,7 @@ struct StartCallFragment: View {
 													}
 												}
 											} else if contactAvatarModel.addresses.isEmpty && contactAvatarModel.phoneNumbersWithLabel.count == 1 {
-												if let firstPhoneNumbersWithLabel = contactAvatarModel.phoneNumbersWithLabel.first, let addr = core.interpretUrl(url: firstPhoneNumbersWithLabel.phoneNumber, applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core)) {
+												if let addr = firstPhoneNumberAddress {
 													if callViewModel.isTransferInsteadCall {
 														self.transferAddress = addr
 														self.isShowTransferPopup = true

@@ -38,6 +38,8 @@ class HistoryModel: ObservableObject, Identifiable {
 	@Published var addressLinphone: Address
 	@Published var address: String
 	@Published var addressDisplay: String
+	/// The peer's username when it is a phone number, shown even when SIP addresses are hidden (#69)
+	@Published var phoneNumber: String
 	@Published var addressName: String
 	@Published var isOutgoing: Bool
 	@Published var status: Call.Status
@@ -57,6 +59,7 @@ class HistoryModel: ObservableObject, Identifiable {
 		self.addressLinphone = callLog.dir == .Outgoing && callLog.toAddress != nil ? callLog.toAddress! : callLog.fromAddress!
 		self.address = ""
 		self.addressDisplay = ""
+		self.phoneNumber = ""
 
 		self.addressName = ""
 		
@@ -91,6 +94,10 @@ class HistoryModel: ObservableObject, Identifiable {
 
 			let addressDisplayTmp = LinphoneUtils.getDisplayAddress(address: addressLinphoneTmp)
 
+			let usernameTmp = addressLinphoneTmp.username ?? ""
+			let usernameDigits = usernameTmp.hasPrefix("+") ? String(usernameTmp.dropFirst()) : usernameTmp
+			let phoneNumberTmp = !usernameDigits.isEmpty && usernameDigits.allSatisfy({ $0.isASCII && $0.isNumber }) ? usernameTmp : ""
+
 			let isOutgoingTmp = callLog.dir == .Outgoing
 			
 			let statusTmp = callLog.status
@@ -110,6 +117,7 @@ class HistoryModel: ObservableObject, Identifiable {
 				self.addressLinphone = addressLinphoneTmp
 				self.address = addressTmp
 				self.addressDisplay = addressDisplayTmp
+				self.phoneNumber = phoneNumberTmp
 				
 				self.addressName = addressNameTmp
 				
