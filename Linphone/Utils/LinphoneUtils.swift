@@ -97,9 +97,7 @@ class LinphoneUtils: NSObject {
 	/// Use instead of Core.interpretUrl for typed and contact input. When liblinphone applies the
 	/// international prefix it keeps only the last national-length digits, so a mistyped
 	/// 42533383589 would become +12533383589. Here a valid number becomes E.164 and anything else
-	/// is kept as typed. The E.164 address is built from the account's identity rather than passed
-	/// to Core.interpretUrl, which trims a non +1 number (+447911123456) even with the prefix off.
-	/// Must be called on the core queue.
+	/// is kept as typed. Must be called on the core queue.
 	public class func interpretUrl(core: Core, url: String, account: Account? = nil) -> Address? {
 		let applyPrefix = applyInternationalPrefix(core: core, account: account)
 		guard applyPrefix, let account = account ?? getDefaultAccount(), account.isPhoneNumber(username: url) else {
