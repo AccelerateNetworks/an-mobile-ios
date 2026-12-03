@@ -103,6 +103,71 @@ class LinphoneUtils: NSObject {
 		return conferenceScheduler
 	}
 	
+	public class func getChatRoomParamsForMeetingInvitationsAndUpdates(core: Core) -> ConferenceParams? {
+		if let chatRoomParams = try? core.createConferenceParams(conference: nil) {
+			chatRoomParams.chatEnabled = true
+			chatRoomParams.groupEnabled = false
+			chatRoomParams.subject = "Meeting invitation" // Won't be used
+
+			if let chatParams = chatRoomParams.chatParams {
+				chatParams.ephemeralLifetime = 0 // Make sure ephemeral messages are disabled by default
+
+				if isEndToEndEncryptedChatAvailable(core: core) {
+					Log.info("\(#function) LIME is available, sending invitation through 1-1 E2E-encrypted chat rooms with each participant")
+
+					chatParams.backend = ChatRoom.Backend.FlexisipChat
+					chatRoomParams.securityLevel = Conference.SecurityLevel.EndToEnd
+				} else {
+					Log.warn("\(#function) LIME is not available, sending invitation through 1-1 clear-text chat rooms with each participant")
+
+					chatParams.backend = ChatRoom.Backend.Basic
+					chatRoomParams.securityLevel = Conference.SecurityLevel.None
+				}
+			}
+
+			return chatRoomParams
+		}
+
+		return nil
+	}
+
+	public class func getChatRoomParamsForOneToOneConversationWithAddress(address: Address, conference: Conference? = nil) -> ConferenceParams? {
+		guard let core = CoreContext.shared.mCore, let account = getDefaultAccount(), let accountParams = account.params else { return nil }
+
+		guard let params = try? core.createConferenceParams(conference: conference) else { return nil }
+		params.chatEnabled = true
+		params.groupEnabled = false
+		params.subject = NSLocalizedString("conversation_one_to_one_hidden_subject", comment: "")
+		params.account = account
+
+		guard let chatParams = params.chatParams else { return nil }
+		chatParams.ephemeralLifetime = 0 // Make sure ephemeral is disabled by default
+
+		let sameDomain = address.domain == AppServices.corePreferences.defaultDomain && address.domain == accountParams.domain
+		if accountParams.instantMessagingEncryptionMandatory && sameDomain {
+			Log.info("\(#function) Account is in secure mode & domain matches, requesting E2E encryption")
+			chatParams.backend = ChatRoom.Backend.FlexisipChat
+			params.securityLevel = Conference.SecurityLevel.EndToEnd
+		} else if !accountParams.instantMessagingEncryptionMandatory {
+			if isEndToEndEncryptedChatAvailable(core: core) {
+				Log.info("\(#function) Account is in interop mode but LIME is available, requesting E2E encryption")
+				chatParams.backend = ChatRoom.Backend.FlexisipChat
+				params.securityLevel = Conference.SecurityLevel.EndToEnd
+			} else if isGroupChatAvailable(core: core) {
+				Log.info("\(#function) Account is in interop mode but LIME isn't available, creating a Flexisip chat room without end-to-end encryption")
+				chatParams.backend = ChatRoom.Backend.FlexisipChat
+				params.securityLevel = Conference.SecurityLevel.None
+			} else {
+				Log.info("\(#function) Account is in interop mode but LIME isn't available, creating a SIP simple conversation")
+				chatParams.backend = ChatRoom.Backend.Basic
+				params.securityLevel = Conference.SecurityLevel.None
+			}
+		} else {
+			return nil
+		}
+		return params
+	}
+
 	public class func createGroupCall(core: Core, account: Account?, subject: String) -> Conference? {
 		do {
 			let conferenceParams = try core.createConferenceParams(conference: nil)
@@ -173,5 +238,30 @@ class LinphoneUtils: NSObject {
 	
 	public class func isGroupChatAvailable(core: Core) -> Bool {
 		return core.defaultAccount?.params?.conferenceFactoryUri != nil
+	}
+	
+	public class func isCallLogMissed(callLog: CallLog) -> Bool {
+		return callLog.dir == .Incoming && (callLog.status == .Missed || callLog.status == .Aborted || callLog.status == .EarlyAborted)
+	}
+	
+	public class func jwtTokenToJson(token: String) -> [String: Any]? {
+		let parts = token.components(separatedBy: ".")
+		guard parts.count >= 2 else {
+			return nil
+		}
+		
+		var payload = parts[1]
+			.replacingOccurrences(of: "-", with: "+")
+			.replacingOccurrences(of: "_", with: "/")
+		let padding = (4 - payload.count % 4) % 4
+		if padding > 0 {
+			payload += String(repeating: "=", count: padding)
+		}
+		
+		guard let data = Data(base64Encoded: payload),
+			  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+			return nil
+		}
+		return json
 	}
 }

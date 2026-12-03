@@ -192,6 +192,10 @@ class CoreContext: ObservableObject {
 
 			MDMManager.shared.applyMdmConfigToCore(core: self.mCore)
 			self.startObservingMDMConfigurationUpdates()
+
+			// Contacts without any SIP address or phone number must still be
+			// returned by the magic search so they show up in the contacts list.
+			self.mCore.config?.setBool(section: "magic_search", key: "return_empty_friends", value: true)
 			
 			
 			self.mCore.callkitEnabled = true
@@ -294,6 +298,21 @@ class CoreContext: ObservableObject {
 #else
 					let pushEnvironment = ""
 #endif
+
+					if MagicSearchSingleton.shared.magicSearch == nil {
+						MagicSearchSingleton.shared.recreateMagicSearch(core: core)
+					}
+
+					for authInfo in core.authInfoList {
+						guard let authDomain = authInfo.domain, !authDomain.isEmpty else { continue }
+						guard authDomain.contains(":") || authDomain.contains(";") else { continue }
+						if let parsedDomain = try? Factory.Instance.createAddress(addr: "sip:user@" + authDomain),
+						   let host = parsedDomain.domain, !host.isEmpty, host != authDomain {
+							Log.info("[CoreContext] Auth info [\(authInfo.username ?? "")]: normalizing domain [\(authDomain)] into [\(host)]")
+							authInfo.domain = host
+						}
+					}
+
 					for account in core.accountList {
 						let newParams = account.params?.clone()
 						if account.params?.pushNotificationConfig?.provider != ("apns" + pushEnvironment) {
@@ -326,6 +345,7 @@ class CoreContext: ObservableObject {
 					}
 				} else {
 					self.stopDispatch()
+					MagicSearchSingleton.shared.destroyMagicSearch()
 					DispatchQueue.main.async {
 						self.coreIsStarted = state == GlobalState.On
 					}
@@ -398,7 +418,7 @@ class CoreContext: ObservableObject {
 				Log.info("New configuration state is \(status) = \(message)\n")
 				self.handleConfigurationChanged(status: status)
 			}, onLogCollectionUploadStateChanged: { (_: Core, _: Core.LogCollectionUploadState, info: String) in
-				if info.starts(with: "https") {
+				if info.starts(with: "http") || info.starts(with: "https") {
 					DispatchQueue.main.async {
 						UIPasteboard.general.setValue(info, forPasteboardType: UTType.plainText.identifier)
 						ToastViewModel.shared.show("Success_send_logs")
@@ -446,14 +466,10 @@ class CoreContext: ObservableObject {
 					} else if state == .Cleared {
 						self.loggingInProgress = false
 						self.loggedIn = false
-					} else {
+					} else if state == .Failed {
 						self.loggingInProgress = false
 						self.loggedIn = false
-						if self.networkStatusIsConnected {
-							// If network is disconnected, a toast message with key "Unavailable_network" should already be displayed
-							ToastViewModel.shared.show("Registration_failed")
-						}
-						
+
 					}
 				}
 			}, onDefaultAccountChanged: { (_: Core, account: Account?) in
@@ -531,8 +547,9 @@ class CoreContext: ObservableObject {
 	func onEnterForeground() {
 		coreQueue.async {
 			Log.info("[onEnterForegroundOrBackground] Entering foreground")
-			
+
 			try? self.mCore.start()
+			AppServices.corePreferences.reloadFromConfig()
 		}
 	}
 

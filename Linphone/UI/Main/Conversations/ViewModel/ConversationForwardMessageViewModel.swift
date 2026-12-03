@@ -99,35 +99,7 @@ class ConversationForwardMessageViewModel: ObservableObject {
 			}
 			
 			do {
-				let params = try core.createConferenceParams(conference: nil)
-				params.chatEnabled = true
-				params.groupEnabled = false
-				params.subject = NSLocalizedString("conversation_one_to_one_hidden_subject", comment: "")
-				params.account = account
-				
-				guard let chatParams = params.chatParams else { return }
-				chatParams.ephemeralLifetime = 0 // Make sure ephemeral is disabled by default
-				
-				let sameDomain = remote.domain == AppServices.corePreferences.defaultDomain && remote.domain == account!.params?.domain
-				if account!.params != nil && (account!.params!.instantMessagingEncryptionMandatory && sameDomain) {
-					Log.info("\(ConversationForwardMessageViewModel.TAG) Account is in secure mode & domain matches, creating an E2E encrypted conversation")
-					chatParams.backend = ChatRoom.Backend.FlexisipChat
-					params.securityLevel = Conference.SecurityLevel.EndToEnd
-				} else if account!.params != nil && (!account!.params!.instantMessagingEncryptionMandatory) {
-					if LinphoneUtils.isEndToEndEncryptedChatAvailable(core: core) {
-						Log.info(
-							"\(ConversationForwardMessageViewModel.TAG) Account is in interop mode but LIME is available, creating an E2E encrypted conversation"
-						)
-						chatParams.backend = ChatRoom.Backend.FlexisipChat
-						params.securityLevel = Conference.SecurityLevel.EndToEnd
-					} else {
-						Log.info(
-							"\(ConversationForwardMessageViewModel.TAG) Account is in interop mode but LIME isn't available, creating a SIP simple conversation"
-						)
-						chatParams.backend = ChatRoom.Backend.Basic
-						params.securityLevel = Conference.SecurityLevel.None
-					}
-				} else {
+				guard let params = LinphoneUtils.getChatRoomParamsForOneToOneConversationWithAddress(address: remote) else {
 					Log.error(
 						"\(ConversationForwardMessageViewModel.TAG) Account is in secure mode, can't chat with SIP address of different domain \(remote.asStringUriOnly())"
 					)
@@ -149,7 +121,7 @@ class ConversationForwardMessageViewModel: ObservableObject {
 					
 					do {
 						let chatRoom = try core.createChatRoom(params: params, participants: participants)
-						if chatParams.backend == ChatRoom.Backend.FlexisipChat {
+						if params.chatParams?.backend == ChatRoom.Backend.FlexisipChat {
 							let state = chatRoom.state
 							if state == ChatRoom.State.Created {
 								let chatRoomId = LinphoneUtils.getConversationId(chatRoom: chatRoom)
@@ -255,31 +227,25 @@ class ConversationForwardMessageViewModel: ObservableObject {
 	}
 	
 	func forwardMessage() {
-		CoreContext.shared.doOnCoreQueue { _ in
-			if self.displayedConversation != nil && self.selectedMessage != nil {
-				if let messageToForward = self.selectedMessage!.eventModel.eventLog.chatMessage {
-					DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-						do {
-							let forwardedMessage = try self.displayedConversation!.chatRoom.createForwardMessage(message: messageToForward)
-							Log.info("\(ConversationForwardMessageViewModel.TAG) Sending forwarded message")
-							forwardedMessage.send()
-							
-						} catch let error {
-							print("\(#function) - Failed to create forward message: \(error)")
-						}
-						
-						self.selectedMessage = nil
-						self.displayedConversation = nil
-					}
-					/*
-					showGreenToastEvent.postValue(
-						Event(Pair(R.string.conversation_message_forwarded_toast, R.drawable.forward))
-					)
-					 */
+		guard let displayedConv = self.displayedConversation,
+			  let selectedMsg = self.selectedMessage else { return }
+		DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+			CoreContext.shared.doOnCoreQueue { _ in
+				guard let messageToForward = selectedMsg.eventModel.eventLog.chatMessage else { return }
+				do {
+					let forwardedMessage = try displayedConv.chatRoom.createForwardMessage(message: messageToForward)
+					Log.info("\(ConversationForwardMessageViewModel.TAG) Sending forwarded message")
+					forwardedMessage.send()
+				} catch let error {
+					print("\(#function) - Failed to create forward message: \(error)")
+				}
+				DispatchQueue.main.async {
+					self.selectedMessage = nil
+					self.displayedConversation = nil
 				}
 			}
 		}
- }
+	}
 }
 
 // swiftlint:enable line_length

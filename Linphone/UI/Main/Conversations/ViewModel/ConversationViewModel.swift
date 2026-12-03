@@ -522,39 +522,36 @@ class ConversationViewModel: ObservableObject {
 						}
 					}
 				}, onFileTransferProgressIndication: { (message: ChatMessage, content: Content, offset: Int, total: Int) in
-					if let indexMessage = self.conversationMessagesSection[0].rows.firstIndex(where: {$0.eventModel.eventLogId == message.messageId}) {
-						
-						let filePathSep = content.filePath!.components(separatedBy: "/Library/Images/")
-						guard filePathSep.count > 1 else { return }
-						let path = URL(string: self.getNewFilePath(name: filePathSep[1]))
-						if let contentTmp = self.conversationMessagesSection[0].rows[indexMessage].message.attachments.first(where: {$0.full == path || ($0.name == content.name && $0.transferProgressIndication < 100)}) {
-							DispatchQueue.main.async {
-								self.attachmentTransferInProgress = contentTmp
-								self.attachmentTransferInProgress!.transferProgressIndication = ((offset * 100) / total)
-							}
-							
-							if ((offset * 100) / total) >= 100 {
-								DispatchQueue.main.async {
-									self.attachmentTransferInProgress = nil
-								}
+					let filePathSep = content.filePath!.components(separatedBy: "/Library/Images/")
+					guard filePathSep.count > 1 else { return }
+					let path = URL(string: self.getNewFilePath(name: filePathSep[1]))
+					let progress = (offset * 100) / total
+					DispatchQueue.main.async {
+						guard let indexMessage = self.conversationMessagesSection[0].rows.firstIndex(where: {$0.eventModel.eventLogId == message.messageId}) else { return }
+						if let attachmentIndex = self.conversationMessagesSection[0].rows[indexMessage].message.attachments.firstIndex(where: {$0.full == path || ($0.name == content.name && $0.transferProgressIndication < 100)}) {
+							self.conversationMessagesSection[0].rows[indexMessage].message.attachments[attachmentIndex].transferProgressIndication = progress
+							if progress >= 100 {
+								self.attachmentTransferInProgress = nil
+							} else {
+								self.attachmentTransferInProgress = self.conversationMessagesSection[0].rows[indexMessage].message.attachments[attachmentIndex]
 							}
 						}
 					}
 				}, onEphemeralMessageTimerStarted: { (message: ChatMessage) in
-					if !self.conversationMessagesSection.isEmpty,
-					   !self.conversationMessagesSection[0].rows.isEmpty,
-					   let indexMessage = self.conversationMessagesSection[0].rows.firstIndex(where: { $0.eventModel.eventLogId == message.messageId }),
-					   indexMessage < self.conversationMessagesSection[0].rows.count {
-						
-						let ephemeralExpireTimeTmp = message.ephemeralExpireTime
-						
-						DispatchQueue.main.async {
+					let ephemeralExpireTimeTmp = message.ephemeralExpireTime
+					DispatchQueue.main.async {
+						if !self.conversationMessagesSection.isEmpty,
+						   !self.conversationMessagesSection[0].rows.isEmpty,
+						   let indexMessage = self.conversationMessagesSection[0].rows.firstIndex(where: { $0.eventModel.eventLogId == message.messageId }),
+						   indexMessage < self.conversationMessagesSection[0].rows.count {
 							self.conversationMessagesSection[0].rows[indexMessage].message.ephemeralExpireTime = ephemeralExpireTimeTmp
 						}
 					}
 				})
 				
-				self.chatMessageDelegateHolders.removeAll()
+				// Only remove a previous holder for this same message (re-attach case),
+				// keep holders of other messages so their status/IMDN keeps being updated
+				self.chatMessageDelegateHolders.removeAll { $0.chatMessage.messageId == message.messageId }
 				
 				self.chatMessageDelegateHolders.append(ChatMessageDelegateHolder(message: message, delegate: chatMessageDelegate))
 			}
@@ -2276,17 +2273,20 @@ class ConversationViewModel: ObservableObject {
 		self.resetMessage()
 		self.removeConversationDelegate()
 		CoreContext.shared.doOnCoreQueue { core in
-			let nilParams: ConferenceParams? = nil
-			if let newChatRoom = core.searchChatRoom(params: nilParams, localAddr: nil, remoteAddr: conversationModel.chatRoom.peerAddress, participants: nil) {
-				if LinphoneUtils.getChatRoomId(room: newChatRoom) == conversationModel.id {
-					self.addConversationDelegate(chatRoom: newChatRoom)
-					DispatchQueue.main.async {
-						withAnimation {
-							self.sharedMainViewModel.displayedConversation = conversationModel
-						}
-						self.getMessages()
+			// Search the room by identifier and rebuild the conversation model from it:
+			// the core may have been stopped/started (background/foreground) since the
+			// given model was created, in which case its ChatRoom reference is dead.
+			if let newChatRoom = core.searchChatRoomByIdentifier(identifier: conversationModel.id) {
+				self.addConversationDelegate(chatRoom: newChatRoom)
+				let conversation = ConversationModel(chatRoom: newChatRoom)
+				DispatchQueue.main.async {
+					withAnimation {
+						self.sharedMainViewModel.displayedConversation = conversation
 					}
+					self.getMessages()
 				}
+			} else {
+				Log.warn("\(ConversationViewModel.TAG) changeDisplayedChatRoom: no chat room found for identifier \(conversationModel.id)")
 			}
 		}
 	}
@@ -2294,22 +2294,25 @@ class ConversationViewModel: ObservableObject {
 	func resetDisplayedChatRoom() {
 		if let displayedConversation = self.sharedMainViewModel.displayedConversation {
 			CoreContext.shared.doOnCoreQueue { core in
-				let nilParams: ConferenceParams? = nil
-				if let newChatRoom = core.searchChatRoom(params: nilParams, localAddr: nil, remoteAddr: displayedConversation.chatRoom.peerAddress, participants: nil) {
-					if LinphoneUtils.getChatRoomId(room: newChatRoom) == displayedConversation.id {
-						self.addConversationDelegate(chatRoom: newChatRoom)
-						let conversation = ConversationModel(chatRoom: newChatRoom)
-						DispatchQueue.main.async {
-							self.sharedMainViewModel.displayedConversation = conversation
-						}
-						self.computeComposingLabel()
-						let historyEventsSizeTmp = newChatRoom.historyEventsSize
-						if self.displayedConversationHistorySize < historyEventsSizeTmp {
-							let eventLogList = newChatRoom.getHistoryRangeEvents(begin: 0, end: historyEventsSizeTmp - self.displayedConversationHistorySize)
-							
-							if !eventLogList.isEmpty {
-								self.getNewMessages(eventLogs: eventLogList)
-							}
+				// Search by identifier rather than through the displayed conversation's ChatRoom:
+				// after a core stop/start (background/foreground) that reference is dead.
+				if let newChatRoom = core.searchChatRoomByIdentifier(identifier: displayedConversation.id) {
+					self.addConversationDelegate(chatRoom: newChatRoom)
+					let conversation = ConversationModel(chatRoom: newChatRoom)
+					DispatchQueue.main.async {
+						self.sharedMainViewModel.displayedConversation = conversation
+					}
+					self.computeComposingLabel()
+					let historyEventsSizeTmp = newChatRoom.historyEventsSize
+					if self.conversationMessagesSection.isEmpty {
+						// The message list is empty (e.g. it was reset while the core was stopped):
+						// getNewMessages can't fill an empty list, so do a full reload.
+						self.getMessages()
+					} else if self.displayedConversationHistorySize < historyEventsSizeTmp {
+						let eventLogList = newChatRoom.getHistoryRangeEvents(begin: 0, end: historyEventsSizeTmp - self.displayedConversationHistorySize)
+						
+						if !eventLogList.isEmpty {
+							self.getNewMessages(eventLogs: eventLogList)
 						}
 					}
 				}
@@ -2321,6 +2324,21 @@ class ConversationViewModel: ObservableObject {
 		// Log.debug("[ConversationViewModel] Starting downloading content for file \(model.fileName)")
 		if self.sharedMainViewModel.displayedConversation != nil {
 			if let contentName = content.name {
+				if content.isFile {
+					Log.warn("[ConversationViewModel] Content \(contentName) is already a FileContent (downloaded by SDK), updating attachment. MessageID=\(chatMessage.messageId)")
+					self.markAttachmentAsDownloaded(chatMessage: chatMessage, content: content)
+					return
+				}
+				if let existingPath = content.filePath, !existingPath.isEmpty {
+					if FileManager.default.fileExists(atPath: existingPath) {
+						Log.warn("[ConversationViewModel] File \(contentName) already downloaded at \(existingPath), skipping re-download. MessageID=\(chatMessage.messageId)")
+						self.markAttachmentAsDownloaded(chatMessage: chatMessage, content: content)
+						return
+					}
+					Log.warn("[ConversationViewModel] File \(contentName) download already in progress (filePath set but file not yet on disk), skipping. MessageID=\(chatMessage.messageId)")
+					return
+				}
+
 				let baseURL = FileUtil.sharedContainerUrl()
 					.appendingPathComponent("Library")
 					.appendingPathComponent("Images")
@@ -2337,9 +2355,29 @@ class ConversationViewModel: ObservableObject {
 				Log.info(
 					"[ConversationViewModel] File \(contentName) will be downloaded at \(content.filePath ?? "NIL")"
 				)
+				// Core may have been stopped/started (background/foreground) since this message was
+				// displayed: re-attach the delegate so file transfer callbacks update the bubble.
+				self.addChatMessageDelegate(message: chatMessage)
 				self.sharedMainViewModel.displayedConversation!.downloadContent(chatMessage: chatMessage, content: content)
 			} else {
 				Log.error("[ConversationViewModel] Content name is null, can't download it!")
+			}
+		}
+	}
+	
+	private func markAttachmentAsDownloaded(chatMessage: ChatMessage, content: Content) {
+		let typeTmp = self.determineAttachmentType(content: content)
+		let filePathSep = content.filePath?.components(separatedBy: "/Library/Images/")
+		let fileName = filePathSep?.count ?? 0 > 1 ? filePathSep![1] : content.name ?? ""
+		let fullURL = URL(string: self.getNewFilePath(name: fileName))
+		DispatchQueue.main.async {
+			guard let indexMessage = self.conversationMessagesSection[0].rows.firstIndex(where: {$0.eventModel.eventLogId == chatMessage.messageId}) else { return }
+			if let attachmentIndex = self.conversationMessagesSection[0].rows[indexMessage].message.attachments.firstIndex(where: {$0.name == content.name}) {
+				self.conversationMessagesSection[0].rows[indexMessage].message.attachments[attachmentIndex].transferProgressIndication = 100
+				self.conversationMessagesSection[0].rows[indexMessage].message.attachments[attachmentIndex].type = typeTmp
+				if let url = fullURL {
+					self.conversationMessagesSection[0].rows[indexMessage].message.attachments[attachmentIndex].full = url
+				}
 			}
 		}
 	}
@@ -2692,18 +2730,18 @@ class ConversationViewModel: ObservableObject {
 	}
 	
 	func compose(stop: Bool, cachedConversation: ConversationModel? = nil) {
-		coreContext.doOnCoreQueue { _ in
-			if let displayedConversation = self.sharedMainViewModel.displayedConversation {
-				if stop {
-					displayedConversation.chatRoom.stopComposing()
-				} else {
-					displayedConversation.chatRoom.composeTextMessage()
-				}
-			} else if let displayedConversation = cachedConversation {
-				if stop {
-					displayedConversation.chatRoom.stopComposing()
-				} else {
-					displayedConversation.chatRoom.composeTextMessage()
+		coreContext.doOnCoreQueue { core in
+			if let displayedConversation = self.sharedMainViewModel.displayedConversation ?? cachedConversation {
+				// The core may have been stopped/started (background/foreground) since this
+				// conversation was displayed: always act on the live chat room, the model's
+				// own reference may be dead. This action can also have been queued while the
+				// core was stopped and replayed after it restarted.
+				if let chatRoom = core.searchChatRoomByIdentifier(identifier: displayedConversation.id) {
+					if stop {
+						chatRoom.stopComposing()
+					} else {
+						chatRoom.composeTextMessage()
+					}
 				}
 			}
 		}

@@ -30,6 +30,8 @@ class AccountModel: ObservableObject {
 	@Published var humanReadableRegistrationState: String = ""
 	@Published var summary: String = ""
 	@Published var registrationStateAssociatedUIColor: Color = .clear
+	@Published var registrationStateAssociatedTextColor: Color = .clear
+	@Published var registrationStateAssociatedBackgroundColor: Color = .clear
 	@Published var isRegistrered: Bool = false
 	@Published var notificationsCount: Int = 0
 	@Published var showMwi: Bool = false
@@ -57,9 +59,11 @@ class AccountModel: ObservableObject {
 		self.computeNotificationsCount()
 		
 		accountDelegate = AccountDelegateStub(
-			onRegistrationStateChanged: { (_: Account, _: RegistrationState, _: String) in
+			onRegistrationStateChanged: { [weak self] (_: Account, _: RegistrationState, _: String) in
+				guard let self = self else { return }
 				self.update()
-			}, onMessageWaitingIndicationChanged: { (account: Account, mwi: MessageWaitingIndication) in
+			}, onMessageWaitingIndicationChanged: { [weak self] (account: Account, mwi: MessageWaitingIndication) in
+				guard let self = self else { return }
 				Log.info("\(AccountModel.TAG) Account \(account.params?.identityAddress?.asStringUriOnly() ?? "Error") has received a MWI NOTIFY. \(mwi.hasMessageWaiting() ? "Message(s) are waiting." : "No message is waiting.")")
 				let showMwiTmp = mwi.hasMessageWaiting()
 				var voicemailCountTmp = 0
@@ -83,13 +87,17 @@ class AccountModel: ObservableObject {
 		account.addDelegate(delegate: accountDelegate!)
 		
 		coreDelegate = CoreDelegateStub(
-			onCallStateChanged: { (_: Core, _: Call, _: Call.State, _: String) in
+			onCallStateChanged: { [weak self] (_: Core, _: Call, _: Call.State, _: String) in
+				guard let self = self else { return }
 				self.computeNotificationsCount()
-			}, onMessagesReceived: { (_: Core, _: ChatRoom, _: [ChatMessage]) in
+			}, onMessagesReceived: { [weak self] (_: Core, _: ChatRoom, _: [ChatMessage]) in
+				guard let self = self else { return }
 				self.computeNotificationsCount()
-			}, onChatRoomRead: { (_: Core, _: ChatRoom) in
+			}, onChatRoomRead: { [weak self] (_: Core, _: ChatRoom) in
+				guard let self = self else { return }
 				self.computeNotificationsCount()
-			}, onMessageRetracted: { (_: Core, _: ChatRoom, _: ChatMessage) in
+			}, onMessageRetracted: { [weak self] (_: Core, _: ChatRoom, _: ChatMessage) in
+				guard let self = self else { return }
 				self.computeNotificationsCount()
 			}
 		)
@@ -101,12 +109,17 @@ class AccountModel: ObservableObject {
 	}
 	
 	deinit {
-		if let delegate = accountDelegate {
-			account.removeDelegate(delegate: delegate)
-		}
-		if let delegate = coreDelegate {
+		let account = self.account
+		let accountDelegate = self.accountDelegate
+		let coreDelegate = self.coreDelegate
+		DispatchQueue.main.async {
 			CoreContext.shared.doOnCoreQueue { core in
-				core.removeDelegate(delegate: delegate)
+				if let accountDelegate = accountDelegate {
+					account.removeDelegate(delegate: accountDelegate)
+				}
+				if let coreDelegate = coreDelegate {
+					core.removeDelegate(delegate: coreDelegate)
+				}
 			}
 		}
 	}
@@ -145,22 +158,32 @@ class AccountModel: ObservableObject {
 					humanReadableRegistrationState = "drawer_menu_account_connection_status_cleared".localized()
 					summary = "manage_account_status_cleared_summary".localized()
 					registrationStateAssociatedUIColor = .orangeWarning600
+					registrationStateAssociatedTextColor = .orangeWarning900
+					registrationStateAssociatedBackgroundColor = .orangeWarning100
 				case .Progress:
 					humanReadableRegistrationState = "drawer_menu_account_connection_status_progress".localized()
 					summary = "manage_account_status_progress_summary".localized()
 					registrationStateAssociatedUIColor = .greenSuccess500
+					registrationStateAssociatedTextColor = .greenSuccess900
+					registrationStateAssociatedBackgroundColor = .greenSuccess100
 				case .Failed:
 					humanReadableRegistrationState = "drawer_menu_account_connection_status_failed".localized()
 					summary = "manage_account_status_failed_summary".localized()
 					registrationStateAssociatedUIColor = .redDanger500
+					registrationStateAssociatedTextColor = .redDanger600
+					registrationStateAssociatedBackgroundColor = .redDanger100
 				case .Ok:
 					humanReadableRegistrationState = "drawer_menu_account_connection_status_connected".localized()
 					summary = "manage_account_status_connected_summary".localized()
 					registrationStateAssociatedUIColor = .greenSuccess500
+					registrationStateAssociatedTextColor = .greenSuccess900
+					registrationStateAssociatedBackgroundColor = .greenSuccess100
 				case .Refreshing:
 					humanReadableRegistrationState = "drawer_menu_account_connection_status_refreshing".localized()
 					summary = "manage_account_status_progress_summary".localized()
 					registrationStateAssociatedUIColor = .grayMain2c500
+					registrationStateAssociatedTextColor = .grayOffline900
+					registrationStateAssociatedBackgroundColor = .grayOffline100
 				}
 				
 				registrationState = state
@@ -231,21 +254,26 @@ class AccountModel: ObservableObject {
 	
 	func addDelegate(request: AccountManagerServicesRequest) {
 		self.requestDelegate = AccountManagerServicesRequestDelegateStub(
-			onRequestSuccessful: { (request: AccountManagerServicesRequest, data: String) in
+			onRequestSuccessful: { [weak self] (request: AccountManagerServicesRequest, data: String) in
+				guard let self = self else { return }
 				Log.info("\(AccountModel.TAG) Request \(request) was successful, data is \(data)")
-			}, onRequestError: { (request: AccountManagerServicesRequest, statusCode: Int, errorMessage: String, parameterErrors: Dictionary?) in
+			}, onRequestError: { [weak self] (request: AccountManagerServicesRequest, statusCode: Int, errorMessage: String, parameterErrors: Dictionary?) in
+				guard let self = self else { return }
 				Log.error(
 					"\(AccountModel.TAG) Request \(request) returned an error with status code \(statusCode) and message \(errorMessage)"
 				)
 				// TODO Display Error Toast
-			}, onDevicesListFetched: { (request: AccountManagerServicesRequest, accountDevices: [AccountDevice]) in
+			}, onDevicesListFetched: { [weak self] (request: AccountManagerServicesRequest, accountDevices: [AccountDevice]) in
+				guard let self = self else { return }
 				Log.info("\(AccountModel.TAG) Fetched \(accountDevices.count) devices for our account")
 				var devicesList: [AccountDeviceModel] = []
 				accountDevices.forEach { accountDevice in
 					devicesList.append(AccountDeviceModel(accountDevice: accountDevice))
 				}
-				
-				request.removeDelegate(delegate: self.requestDelegate!)
+
+				if let requestDelegate = self.requestDelegate {
+					request.removeDelegate(delegate: requestDelegate)
+				}
 				DispatchQueue.main.async {
 					self.devices = devicesList
 				}

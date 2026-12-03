@@ -11,7 +11,78 @@ Group changes to describe their impact on the project, as follows:
 	Security to invite users to upgrade in case of vulnerabilities.
 	
 	
-## [6.2.0] - Unreleased
+## [6.2.5] - 2026-11-26
+
+### Added
+- Call button with an empty dialer input now pre-fills the last manually dialed number (press again to call it)
+- All calls / Missed filter in the call history list
+- Open the chat room from the call log history details
+- Multi-step contact creation and edition flow
+
+### Changed
+- Account status badges in the side menu now use a light tinted background with dark text
+- Emoji-only chat messages displayed with a larger text size
+- Possibility to create Flexisip based chat rooms without end-to-end encryption
+- Updated translations from Weblate
+
+### Fixed
+- IMDN/status only updated on the last message when sending multiple messages in a row
+- SIP addresses popup no longer shown for single-address (e.g. LDAP) contacts, action buttons greyed out when the contact has no address
+- SIP address validation in the contact editor
+- Username extracted from the JWT access token for SSO auth info when missing
+- Third-party SIP accounts authentication
+- Local preview lost after switching call conference layout to mosaic
+- Chat room opening from notification tap
+- Contacts filter domain resolved against the current account
+- Stale chat room references in conversation view models and core-state checks in doOnCoreQueue serialized on the core queue
+- Fall back to outbound proxy when the registrar URI is empty
+
+
+## [6.2.3] - 2026-09-08
+
+### Changed
+- App extension now waits for IMDNs to be sent before exiting cleanly (with Flexisip 2.4 or older, a delay applies before the IMDN is sent and the notification is displayed)
+- Microphone mute writes routed through CallKit
+- Accept HTTP log upload URLs (in addition to HTTPS)
+- Set chat security level based on E2E availability
+
+### Fixed
+- Microphone mute desync between app and CallKit dialog
+- Meeting invitations not sent if LIME isn't enabled
+- Avatar flash by using file modification date instead of UUID for cache busting
+- ContactAvatarModel crash by releasing linphonesw objects on core queue
+- CorePreferences crash by caching values read from SwiftUI
+- Reentrant crash in doOnCoreQueue by snapshotting pending actions before iteration
+- MagicSearch zombie reference after core restart (recreated)
+- Group chat invite notification flood at first login
+
+
+## [6.2.2] - 2026-08-06
+
+### Changed
+- Updated translations from Weblate (Italian)
+
+### Fixed
+- Earpiece enforcement popup no longer shown when no call is active or on transient route changes
+
+
+## [6.2.1] - 2026-07-07
+
+### Added
+- New account recovery process
+- Confirmation popup before removing a participant from a conversation
+- Notifications received or generated in BFU mode displayed with timeSensitive interruption level
+
+### Changed
+- Updated translations from Weblate
+- Check E2EE availability before displaying encryption option
+
+### Fixed
+- Remote video not displayed after video activation
+- BFU mode: protected access to config, incoming call stopped after 4 seconds, PopupLoadingView no longer used (shared view model creating core)
+
+
+## [6.2.0] - 2026-06-02
 
 ### Added
 - Added the ability to edit/delete chat messages sent less than 24 hours ago

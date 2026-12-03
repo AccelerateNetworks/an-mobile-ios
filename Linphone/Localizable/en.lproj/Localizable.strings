@@ -182,6 +182,8 @@
 "connection_error_for_non_default_account" = "Account(s) connection error";
 "contact_call_action" = "Call";
 "contact_deleted_toast" = "Contact has been removed";
+"contact_needs_name_toast" = "A contact must have a name";
+"contact_invalid_sip_address_toast" = "The SIP address is invalid";
 "contact_details_actions_title" = "Other actions";
 "contact_details_add_to_favourites" = "Add to favourites";
 "contact_details_delete" = "Delete";
@@ -390,6 +392,9 @@
 "history_group_call_start_dialog_subject_hint" = "Group call subject";
 "history_list_empty_history" = "No call for the moment…";
 "history_list_empty_with_filter_history" = "No entries match your search";
+"history_list_empty_missed_history" = "No missed call for the moment…";
+"history_list_filter_all" = "All calls";
+"history_list_filter_missed" = "Missed";
 "history_title" = "Call History";
 "IM_MSG" = "You have received a message";
 "Interoperable" = "Interoperable";
@@ -540,6 +545,7 @@
 "settings_calls_enable_fec_title" = "Enable video FEC";
 "settings_calls_enable_video_title" = "Enable video";
 "settings_calls_title" = "Calls";
+"settings_calls_show_mic_speaker_vu_meter_title" = "Enable record/playback volume vu meters while in call";
 "settings_calls_vibrate_while_ringing_title" = "Vibrate while incoming call is ringing";
 "settings_contacts_add_carddav_server_title" = "Add CardDAV address book";
 "settings_contacts_add_ldap_server_title" = "Add LDAP server";
