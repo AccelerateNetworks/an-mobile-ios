@@ -139,9 +139,9 @@ class ConversationForwardMessageViewModel: ObservableObject {
 					return
 				}
 				
-				let participants = [remote]
+				let participants = [LinphoneUtils.getChatPeerAddress(address: remote)]
 				let localAddress = account?.params?.identityAddress
-				let existingChatRoom = core.searchChatRoom(params: params, localAddr: localAddress, remoteAddr: nil, participants: participants)
+				let existingChatRoom = LinphoneUtils.searchOneToOneChatRoom(core: core, params: params, localAddress: localAddress, participants: participants)
 				if existingChatRoom == nil {
 					Log.info(
 						"\(ConversationForwardMessageViewModel.TAG) No existing 1-1 conversation between local account \(localAddress?.asStringUriOnly() ?? "") and remote \(remote.asStringUriOnly()) was found for given parameters, let's create it"

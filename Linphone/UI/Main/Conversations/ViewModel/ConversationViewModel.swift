@@ -163,7 +163,7 @@ class ConversationViewModel: ObservableObject {
 				if displayedConversation.isGroup {
 					self.getEventMessage(eventLog: eventLog)
 				}
-				let isReadOnly = chatRoom.isReadOnly || displayedConversation.isDisabledBecauseNotSecured
+				let isReadOnly = chatRoom.isReadOnly || displayedConversation.isDisabledBecauseNotSecured || displayedConversation.supersedingChatPeer != nil
 				DispatchQueue.main.async {
 					displayedConversation.isReadOnly = isReadOnly
 				}
@@ -173,7 +173,7 @@ class ConversationViewModel: ObservableObject {
 				if displayedConversation.isGroup {
 					self.getEventMessage(eventLog: eventLog)
 				}
-				let isReadOnly = chatRoom.isReadOnly  || displayedConversation.isDisabledBecauseNotSecured
+				let isReadOnly = chatRoom.isReadOnly  || displayedConversation.isDisabledBecauseNotSecured || displayedConversation.supersedingChatPeer != nil
 				DispatchQueue.main.async {
 					displayedConversation.isReadOnly = isReadOnly
 				}
@@ -692,7 +692,7 @@ class ConversationViewModel: ObservableObject {
 			self.getEphemeralTime()
 			
 			if let displayedConversation = self.sharedMainViewModel.displayedConversation {
-				let isReadOnlyTmp = displayedConversation.chatRoom.isReadOnly || displayedConversation.isDisabledBecauseNotSecured
+				let isReadOnlyTmp = displayedConversation.chatRoom.isReadOnly || displayedConversation.isDisabledBecauseNotSecured || displayedConversation.supersedingChatPeer != nil
 				let peerAddressTmp = displayedConversation.chatRoom.peerAddress?.asStringUriOnly() ?? ""
 				
 				DispatchQueue.main.async {
@@ -2291,6 +2291,26 @@ class ConversationViewModel: ObservableObject {
 		}
 	}
 	
+	func openSupersedingConversation(chatPeer: Address) {
+		guard let current = self.sharedMainViewModel.displayedConversation else { return }
+		CoreContext.shared.doOnCoreQueue { core in
+			let chatRoom = current.chatRoom
+			let participants = [chatPeer]
+			var target = LinphoneUtils.searchOneToOneChatRoom(core: core, params: chatRoom.params, localAddress: chatRoom.localAddress, participants: participants)
+			if target == nil, let params = chatRoom.params {
+				target = try? core.createChatRoom(params: params, participants: participants)
+			}
+			guard let target = target else {
+				Log.error("\(ConversationViewModel.TAG) Failed to open conversation with [\(chatPeer.asStringUriOnly())]")
+				return
+			}
+			let model = ConversationModel(chatRoom: target)
+			DispatchQueue.main.async {
+				self.changeDisplayedChatRoom(conversationModel: model)
+			}
+		}
+	}
+
 	func resetDisplayedChatRoom() {
 		if let displayedConversation = self.sharedMainViewModel.displayedConversation {
 			CoreContext.shared.doOnCoreQueue { core in

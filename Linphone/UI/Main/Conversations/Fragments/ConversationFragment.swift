@@ -761,6 +761,37 @@ struct ConversationFragment: View {
 						.transition(.move(edge: .bottom))
 					}
 					
+					if let supersedingChatPeer = (SharedMainViewModel.shared.displayedConversation ?? cachedConversation)?.supersedingChatPeer, !isSearchVisible {
+						Button {
+							conversationViewModel.openSupersedingConversation(chatPeer: supersedingChatPeer)
+						} label: {
+							HStack(alignment: .center, spacing: 8) {
+								Image("arrow-right")
+									.renderingMode(.template)
+									.resizable()
+									.foregroundStyle(Color.grayMain2c600)
+									.frame(width: 20, height: 20)
+								VStack(alignment: .leading, spacing: 2) {
+									Text("conversation_warning_superseded_title")
+										.default_text_style_700(styleSize: 12)
+										.foregroundStyle(Color.grayMain2c600)
+									Text("conversation_warning_superseded_subtitle")
+										.default_text_style(styleSize: 12)
+										.foregroundStyle(Color.grayMain2c400)
+										.multilineTextAlignment(.leading)
+								}
+								Spacer()
+							}
+							.padding(10)
+							.overlay(
+								RoundedRectangle(cornerRadius: 15)
+									.stroke(Color.gray200, lineWidth: 1)
+							)
+							.padding(.horizontal, 15)
+							.padding(.vertical, 5)
+						}
+					}
+
                     if !(SharedMainViewModel.shared.displayedConversation?.isReadOnly ?? cachedConversation!.isReadOnly) && !isSearchVisible {
 						if conversationViewModel.messageToReply != nil {
 							ZStack(alignment: .top) {
