@@ -76,9 +76,9 @@ class ContactsListViewModel: ObservableObject {
 					return
 				}
 				
-				let participants = [remote]
+				let participants = [LinphoneUtils.getChatPeerAddress(address: remote)]
 				let localAddress = account?.params?.identityAddress
-				let existingChatRoom = core.searchChatRoom(params: params, localAddr: localAddress, remoteAddr: nil, participants: participants)
+				let existingChatRoom = LinphoneUtils.searchOneToOneChatRoom(core: core, params: params, localAddress: localAddress, participants: participants)
 				if existingChatRoom == nil {
 					Log.info(
 						"\(ConversationForwardMessageViewModel.TAG) No existing 1-1 conversation between local account \(localAddress?.asStringUriOnly() ?? "") and remote \(remote.asStringUriOnly()) was found for given parameters, let's create it"
@@ -331,10 +331,7 @@ class ContactsListViewModel: ObservableObject {
 						  contactAvatarModel.phoneNumbersWithLabel.count == 1 {
 
 					if let firstPhone = contactAvatarModel.phoneNumbersWithLabel.first,
-					   let address = core.interpretUrl(
-							url: firstPhone.phoneNumber,
-							applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core)
-					   ) {
+					   let address = LinphoneUtils.interpretUrl(core: core, url: firstPhone.phoneNumber) {
 						remote = address
 					}
 				}
@@ -365,9 +362,9 @@ class ContactsListViewModel: ObservableObject {
 						return
 					}
 					
-					let participants = [remote]
+					let participants = [LinphoneUtils.getChatPeerAddress(address: remote)]
 					let localAddress = account?.params?.identityAddress
-					if let existingChatRoomTmp = core.searchChatRoom(params: params, localAddr: localAddress, remoteAddr: nil, participants: participants) {
+					if let existingChatRoomTmp = LinphoneUtils.searchOneToOneChatRoom(core: core, params: params, localAddress: localAddress, participants: participants) {
 						Log.warn(
 							"\(ConversationForwardMessageViewModel.TAG) A 1-1 conversation between local account \(localAddress?.asStringUriOnly() ?? "") and remote \(remote.asStringUriOnly()) for given parameters already exists!"
 						)
