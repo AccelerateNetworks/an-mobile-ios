@@ -1427,12 +1427,9 @@ class CallViewModel: ObservableObject {
 		} else {
 			let params = getChatRoomParams(call: call)
 			let participants = [LinphoneUtils.getChatPeerAddress(address: remoteAddress!, account: localAddress.flatMap { LinphoneUtils.getAccountForAddress(address: $0) })]
-			existingConversation = call.core?.searchChatRoom(
-				params: params,
-				localAddr: localAddress,
-				remoteAddr: nil,
-				participants: participants
-			)
+			existingConversation = call.core.flatMap {
+				LinphoneUtils.searchOneToOneChatRoom(core: $0, params: params, localAddress: localAddress, participants: participants)
+			}
 		}
 		
 		if existingConversation != nil {

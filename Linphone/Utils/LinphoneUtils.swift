@@ -142,9 +142,51 @@ class LinphoneUtils: NSObject {
 			  (try? peer.setUsername(newValue: String(e164.dropFirst()))) != nil else {
 			return address
 		}
-		peer.secure = AppServices.config.getString(section: "app", key: "chat_peer_scheme", defaultString: "sip") == "sips"
+		peer.secure = isChatPeerSecure()
 		Log.info("\(#function) Using [\(peer.asStringUriOnly())] as chat peer for [\(address.asStringUriOnly())]")
 		return peer
+	}
+
+	/// Use instead of Core.searchChatRoom to find a 1-on-1 conversation with a participant from
+	/// getChatPeerAddress. The search matches participants ignoring the scheme, but incoming messages
+	/// are filed by exact scheme, so a basic conversation found under the other scheme is treated as
+	/// no match. Must be called on the core queue.
+	public class func searchOneToOneChatRoom(core: Core, params: ConferenceParams?, localAddress: Address?, participants: [Address]) -> ChatRoom? {
+		guard let chatRoom = core.searchChatRoom(params: params, localAddr: localAddress, remoteAddr: nil, participants: participants) else {
+			return nil
+		}
+		if let peer = participants.first,
+		   chatRoom.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
+		   let found = chatRoom.peerAddress,
+		   found.secure != peer.secure {
+			Log.info("\(#function) Ignoring conversation [\(found.asStringUriOnly())] found for [\(peer.asStringUriOnly())], its scheme differs")
+			return nil
+		}
+		return chatRoom
+	}
+
+	private class func isChatPeerSecure() -> Bool {
+		return AppServices.config.getString(section: "app", key: "chat_peer_scheme", defaultString: "sip") == "sips"
+	}
+
+	/// Returns the chat peer that new messages for a basic 1-on-1 conversation go to, when the
+	/// conversation's peer is a chat peer address under the other scheme; nil otherwise.
+	/// Must be called on the core queue.
+	public class func getSupersedingChatPeer(chatRoom: ChatRoom) -> Address? {
+		guard chatRoom.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
+			  chatRoom.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue),
+			  let peer = chatRoom.peerAddress,
+			  peer.secure != isChatPeerSecure(),
+			  let username = peer.username,
+			  username.hasPrefix("1"),
+			  let account = chatRoom.account ?? getDefaultAccount(),
+			  peer.domain?.caseInsensitiveCompare(account.params?.domain ?? "") == .orderedSame,
+			  getE164(number: username, account: account) == "+" + username,
+			  let chatPeer = peer.clone() else {
+			return nil
+		}
+		chatPeer.secure = isChatPeerSecure()
+		return chatPeer
 	}
 	
 	public class func isEndToEndEncryptedChatAvailable(core: Core) -> Bool {
