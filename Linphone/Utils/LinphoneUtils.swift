@@ -235,7 +235,20 @@ class LinphoneUtils: NSObject {
 		}
 		return hasLetter ? digits : nil
 	}
-	
+
+	/// Use instead of interpretUrl for what the user typed to place a call. A vanity number such as
+	/// 1-800-FLOWERS becomes its keypad digits only when those digits are a valid number for the
+	/// account's country; anything else, a SIP username such as 2fast4u included, is interpreted as
+	/// typed. Must be called on the core queue.
+	public class func interpretDialInput(core: Core, input: String, account: Account? = nil) -> Address? {
+		if let digits = vanityNumberToDigits(input),
+		   let dialAccount = account ?? getDefaultAccount(),
+		   getE164(number: digits, account: dialAccount) != nil {
+			return interpretUrl(core: core, url: digits, account: account)
+		}
+		return interpretUrl(core: core, url: input, account: account)
+	}
+
 	public class func isEndToEndEncryptedChatAvailable(core: Core) -> Bool {
 		return core.limeX3DhEnabled &&
 		core.defaultAccount?.params?.limeServerUrl != nil &&

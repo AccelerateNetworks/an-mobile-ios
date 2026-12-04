@@ -127,7 +127,7 @@ final class MagicSearchSingleton: ObservableObject {
 			
 			let lastSearchSuggestionAddresses: [Address?] = lastSearchSuggestions.map { searchResult in
 				if searchResult.hasSourceFlag(source: .Request),
-				   let address = LinphoneUtils.interpretUrl(core: core, url: self.activeFilter) {
+				   let address = LinphoneUtils.interpretDialInput(core: core, input: self.activeFilter) {
 					return address
 				}
 				return searchResult.address
