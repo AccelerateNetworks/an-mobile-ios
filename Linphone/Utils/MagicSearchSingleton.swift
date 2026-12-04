@@ -27,10 +27,28 @@ final class MagicSearchSingleton: ObservableObject {
 	private var coreContext = CoreContext.shared
 	private var contactsManager = ContactsManager.shared
 	
-	private var magicSearch: MagicSearch?
+	var magicSearch: MagicSearch?
 	
-	var currentFilter: String = ""
+	/// Written on the main thread on every keystroke, and read wherever searchForContacts()
+	/// is called from, which includes the core queue and the contacts store's queue.
+	private let filterLock = NSLock()
+	private var _currentFilter: String = ""
+	var currentFilter: String {
+		get {
+			filterLock.lock()
+			defer { filterLock.unlock() }
+			return _currentFilter
+		}
+		set {
+			filterLock.lock()
+			defer { filterLock.unlock() }
+			_currentFilter = newValue
+		}
+	}
 	var previousFilter: String?
+	/// The filter of the search in progress. Only read and written on the core queue:
+	/// currentFilter is written on the main thread on every keystroke.
+	private var activeFilter: String = ""
 	
 	var needUpdateLastSearchContacts = false
 	
@@ -39,7 +57,6 @@ final class MagicSearchSingleton: ObservableObject {
 	@Published var allContact = true
 	
 	var linphoneDomain = true
-	var domainDefaultAccount = ""
 	
 	var searchDelegate: MagicSearchDelegate?
     
@@ -55,65 +72,78 @@ final class MagicSearchSingleton: ObservableObject {
 		magicSearch = nil
 	}
 	
-	private init() {
-		allContact = AppServices.corePreferences.contactsFilter == ""
+	func recreateMagicSearch(core: Core) {
+		self.refreshLinphoneDomain(core: core)
 		
-		coreContext.doOnCoreQueue { core in
-			self.linphoneDomain = AppServices.corePreferences.defaultDomain == core.defaultAccount?.params?.domain
-			self.domainDefaultAccount = self.allContact ? "" : (core.defaultAccount?.params?.domain ?? "*")
+		self.magicSearch = try? core.createMagicSearch()
+		
+		guard let magicSearch = self.magicSearch else {
+			return
+		}
+		
+		magicSearch.limitedSearch = false
+		
+		self.searchDelegate = MagicSearchDelegateStub(onSearchResultsReceived: { (magicSearch: MagicSearch) in
+			print("[MagicSearchSingleton] [onSearchResultsReceived] Received search results")
+			self.needUpdateLastSearchContacts = true
 			
-			self.magicSearch = try? core.createMagicSearch()
+			var lastSearchFriend: [SearchResult] = []
+			var lastSearchSuggestions: [SearchResult] = []
 			
-			guard let magicSearch = self.magicSearch else {
-				return
+			magicSearch.lastSearch.forEach { searchResult in
+                    if searchResult.friend != nil && (searchResult.friend?.friendList?.displayName == self.nativeAddressBookFriendList || searchResult.friend?.friendList?.displayName == self.linphoneAddressBookFriendList || searchResult.friend?.friendList?.displayName == self.tempRemoteAddressBookFriendList) {
+					// Deduplicate per friend, not per address: distinct friends
+					// may share the same SIP address and must all be visible.
+					if let address = searchResult.address,
+					   !lastSearchFriend.contains(where: { $0.friend === searchResult.friend
+						&& ($0.address?.weakEqual(address2: address) ?? false) }) {
+						lastSearchFriend.append(searchResult)
+					} else if let phoneNumber = searchResult.phoneNumber,
+							  !lastSearchFriend.contains(where: { $0.friend === searchResult.friend
+								&& $0.phoneNumber == phoneNumber }) {
+						lastSearchFriend.append(searchResult)
+					} else if searchResult.address == nil && searchResult.phoneNumber == nil
+						&& !lastSearchFriend.contains(where: { $0.friend === searchResult.friend }) {
+						// Friend matching the filter but without any address or phone
+						// number: keep it so it is still visible in the contacts list.
+						lastSearchFriend.append(searchResult)
+					}
+				} else if searchResult.friend != nil && (searchResult.hasSourceFlag(source: .RemoteCardDAV) || searchResult.friend?.friendList?.type == .CardDAV || searchResult.friend?.friendList?.type == .VCard4 || searchResult.hasSourceFlag(source: .LdapServers)) {
+					lastSearchFriend.append(searchResult)
+				} else {
+					lastSearchSuggestions.append(searchResult)
+				}
 			}
 			
-			magicSearch.limitedSearch = false
+			lastSearchSuggestions.sort(by: {
+				($0.address?.asStringUriOnly() ?? "") < ($1.address?.asStringUriOnly() ?? "")
+			})
 			
-			self.searchDelegate = MagicSearchDelegateStub(onSearchResultsReceived: { (magicSearch: MagicSearch) in
-				print("[MagicSearchSingleton] [onSearchResultsReceived] Received search results")
-				self.needUpdateLastSearchContacts = true
-				
-				var lastSearchFriend: [SearchResult] = []
-				var lastSearchSuggestions: [SearchResult] = []
-				
-				magicSearch.lastSearch.forEach { searchResult in
-                    if searchResult.friend != nil && (searchResult.friend?.friendList?.displayName == self.nativeAddressBookFriendList || searchResult.friend?.friendList?.displayName == self.linphoneAddressBookFriendList || searchResult.friend?.friendList?.displayName == self.tempRemoteAddressBookFriendList) {
-						if let address = searchResult.address,
-						   !lastSearchFriend.contains(where: { $0.address?.weakEqual(address2: address) ?? false }) {
-							lastSearchFriend.append(searchResult)
-						} else if let phoneNumber = searchResult.phoneNumber,
-								  !lastSearchFriend.contains(where: { $0.phoneNumber == phoneNumber }) {
-							lastSearchFriend.append(searchResult)
-						}
-					} else if searchResult.friend != nil && (searchResult.hasSourceFlag(source: .RemoteCardDAV) || searchResult.friend?.friendList?.type == .CardDAV || searchResult.friend?.friendList?.type == .VCard4 || searchResult.hasSourceFlag(source: .LdapServers)) {
-						lastSearchFriend.append(searchResult)
-					} else {
-						lastSearchSuggestions.append(searchResult)
-					}
+			if let defaultAccount = core.defaultAccount, let contactAddress = defaultAccount.params?.identityAddress {
+				lastSearchSuggestions.removeAll {
+					$0.address?.weakEqual(address2: contactAddress) ?? false
 				}
-				
-				lastSearchSuggestions.sort(by: {
-					($0.address?.asStringUriOnly() ?? "") < ($1.address?.asStringUriOnly() ?? "")
-				})
-				
-				if let defaultAccount = core.defaultAccount, let contactAddress = defaultAccount.params?.identityAddress {
-					lastSearchSuggestions.removeAll {
-						$0.address?.weakEqual(address2: contactAddress) ?? false
-					}
+			}
+			
+			let lastSearchSuggestionAddresses: [Address?] = lastSearchSuggestions.map { searchResult in
+				if searchResult.hasSourceFlag(source: .Request),
+				   let address = LinphoneUtils.interpretDialInput(core: core, input: self.activeFilter) {
+					return address
 				}
-				
-				let sortedLastSearch = lastSearchFriend.sorted {
-					let name1 = $0.friend?.name?.lowercased()
-						.folding(options: .diacriticInsensitive, locale: .current) ?? ""
-					let name2 = $1.friend?.name?.lowercased()
-						.folding(options: .diacriticInsensitive, locale: .current) ?? ""
-					return name1 < name2
-				}
-				
-				var addedAvatarListModel: [ContactAvatarModel] = []
-				sortedLastSearch.forEach { searchResult in
-					if searchResult.friend != nil {
+				return searchResult.address
+			}
+
+			let sortedLastSearch = lastSearchFriend.sorted {
+				let name1 = $0.friend?.name?.lowercased()
+					.folding(options: .diacriticInsensitive, locale: .current) ?? ""
+				let name2 = $1.friend?.name?.lowercased()
+					.folding(options: .diacriticInsensitive, locale: .current) ?? ""
+				return name1 < name2
+			}
+			
+			var addedAvatarListModel: [ContactAvatarModel] = []
+			sortedLastSearch.forEach { searchResult in
+				if searchResult.friend != nil {
                         if (searchResult.friend?.friendList?.displayName == self.nativeAddressBookFriendList || searchResult.friend?.friendList?.displayName == self.linphoneAddressBookFriendList || searchResult.friend?.friendList?.displayName == self.tempRemoteAddressBookFriendList) {
                             addedAvatarListModel.append(
                                 ContactAvatarModel(
@@ -123,48 +153,85 @@ final class MagicSearchSingleton: ObservableObject {
                                     withPresence: true
                                 )
                             )
-						} else if searchResult.hasSourceFlag(source: .RemoteCardDAV) || searchResult.friend?.friendList?.type == .CardDAV || searchResult.friend?.friendList?.type == .VCard4 {
-							addedAvatarListModel.append(
-								ContactAvatarModel(
-									friend: searchResult.friend!,
-									name: searchResult.friend?.name ?? "",
-									address: searchResult.friend?.address?.clone()?.asStringUriOnly() ?? "",
-									withPresence: true
-								)
+					} else if searchResult.hasSourceFlag(source: .RemoteCardDAV) || searchResult.friend?.friendList?.type == .CardDAV || searchResult.friend?.friendList?.type == .VCard4 {
+						addedAvatarListModel.append(
+							ContactAvatarModel(
+								friend: searchResult.friend!,
+								name: searchResult.friend?.name ?? "",
+								address: searchResult.friend?.address?.clone()?.asStringUriOnly() ?? "",
+								withPresence: true
 							)
-						} else if searchResult.hasSourceFlag(source: .LdapServers) {
-							addedAvatarListModel.append(
-								ContactAvatarModel(
-									friend: searchResult.friend!,
-									name: searchResult.friend?.name ?? "",
-									address: searchResult.friend?.address?.clone()?.asStringUriOnly() ?? "",
-									withPresence: false
-								)
+						)
+					} else if searchResult.hasSourceFlag(source: .LdapServers) {
+						addedAvatarListModel.append(
+							ContactAvatarModel(
+								friend: searchResult.friend!,
+								name: searchResult.friend?.name ?? "",
+								address: searchResult.friend?.address?.clone()?.asStringUriOnly() ?? "",
+								withPresence: false
 							)
-						}
+						)
 					}
 				}
-				
-				self.contactsManager.avatarListModel.forEach { contactAvatarModel in
-					contactAvatarModel.removeFriendDelegate()
-				}
-                
-                self.updateContacts(sortedLastSearch: sortedLastSearch, lastSearchSuggestions: lastSearchSuggestions, addedAvatarListModel: addedAvatarListModel)
-			})
+			}
 			
-			magicSearch.addDelegate(delegate: self.searchDelegate!)
+			self.contactsManager.avatarListModel.forEach { contactAvatarModel in
+				contactAvatarModel.removeFriendDelegate()
+			}
+                
+                self.updateContacts(sortedLastSearch: sortedLastSearch, lastSearchSuggestions: lastSearchSuggestions, lastSearchSuggestionAddresses: lastSearchSuggestionAddresses, addedAvatarListModel: addedAvatarListModel)
+		})
+		
+		magicSearch.addDelegate(delegate: self.searchDelegate!)
+	}
+
+	private init() {
+		allContact = AppServices.corePreferences.contactsFilter == ""
+		coreContext.doOnCoreQueue { core in
+			self.recreateMagicSearch(core: core)
 		}
+	}
+	
+	private func computeLinphoneDomain(core: Core) -> Bool {
+		guard let accountDomain = core.defaultAccount?.params?.domain, !accountDomain.isEmpty else { return false }
+		return accountDomain == AppServices.corePreferences.defaultDomain
+	}
+	
+	// The filter must be resolved against the current default account.
+	// The persisted value may have been saved while logged on another account
+	// (e.g. "sip.linphone.org" from a sip.linphone.org account), in which case
+	// it must not hide every contact of the account now in use.
+	private func filterDomain(core: Core) -> String {
+		guard !allContact else { return "" }
+		
+		let storedFilter = AppServices.corePreferences.contactsFilter
+		if storedFilter.isEmpty { return "" }
+		// Restricted mode always follows the current default account,
+		// whichever account it was toggled on: "Linphone contacts only"
+		// when logged on the default domain, "SIP contacts only" otherwise.
+		// AN: outside the Linphone domain, restricted mode shows the current account's
+		// own domain (the PBX directory) rather than every SIP contact.
+		let accountDomain = core.defaultAccount?.params?.domain ?? ""
+		if storedFilter == "*" || storedFilter == AppServices.corePreferences.defaultDomain || storedFilter == accountDomain {
+			if computeLinphoneDomain(core: core) { return AppServices.corePreferences.defaultDomain }
+			return accountDomain.isEmpty ? "*" : accountDomain
+		}
+		return storedFilter
+	}
+	
+	func refreshLinphoneDomain(core: Core) {
+		self.linphoneDomain = computeLinphoneDomain(core: core)
 	}
 	
 	func changeAllContact(allContactBool: Bool) {
 		allContact = allContactBool
-		domainDefaultAccount = allContactBool ? "" : (CoreContext.shared.mCore.defaultAccount?.params?.domain ?? "*")
-		AppServices.corePreferences.contactsFilter = domainDefaultAccount
+		AppServices.corePreferences.contactsFilter = allContactBool ? "" : (linphoneDomain ? AppServices.corePreferences.defaultDomain : "*")
 	}
     
     func updateContacts(
         sortedLastSearch: [SearchResult],
         lastSearchSuggestions: [SearchResult],
+        lastSearchSuggestionAddresses: [Address?],
         addedAvatarListModel: [ContactAvatarModel]
     ) {
         DispatchQueue.main.async {			
@@ -175,6 +242,7 @@ final class MagicSearchSingleton: ObservableObject {
 			}
 			
             self.contactsManager.lastSearch = sortedLastSearch
+            self.contactsManager.lastSearchSuggestionAddresses = lastSearchSuggestionAddresses
             self.contactsManager.lastSearchSuggestions = lastSearchSuggestions
             
             self.contactsManager.avatarListModel.removeAll()
@@ -196,7 +264,8 @@ final class MagicSearchSingleton: ObservableObject {
     }
 	
 	func searchForContacts() {
-		coreContext.doOnCoreQueue { _ in
+		let filter = self.currentFilter
+		coreContext.doOnCoreQueue { core in
 			DispatchQueue.main.async {
 				self.isLoading = true
 			}
@@ -204,12 +273,13 @@ final class MagicSearchSingleton: ObservableObject {
 			var needResetCache = false
 			
 			if let oldFilter = self.previousFilter {
-				if oldFilter.count > self.currentFilter.count || oldFilter != self.currentFilter {
+				if oldFilter.count > filter.count || oldFilter != filter {
 					needResetCache = true
 				}
 			}
 			
-			self.previousFilter = self.currentFilter
+			self.previousFilter = filter
+			self.activeFilter = filter
 			
 			guard let magicSearch = self.magicSearch else {
 				return
@@ -218,10 +288,10 @@ final class MagicSearchSingleton: ObservableObject {
 			if needResetCache {
 				magicSearch.resetSearchCache()
 			}
-
+			
 			magicSearch.getContactsListAsync(
-				filter: self.currentFilter,
-				domain: self.allContact ? "" : self.domainDefaultAccount,
+				filter: filter,
+				domain: self.filterDomain(core: core),
 				sourceFlags: MagicSearch.Source.All.rawValue, //MagicSearch.Source.Friends.rawValue | MagicSearch.Source.LdapServers.rawValue | MagicSearch.Source.RemoteCardDAV.rawValue,
 				aggregation: MagicSearch.Aggregation.Friend
 			)

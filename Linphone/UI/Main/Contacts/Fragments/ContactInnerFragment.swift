@@ -47,6 +47,10 @@ struct ContactInnerFragment: View {
 	@Binding var isShowIncreaseTrustLevelPopup: Bool
 	@Binding var isShowEditContactFragmentInContactDetails: Bool
 	
+	private var hasAnyAddressOrPhoneNumber: Bool {
+		!contactAvatarModel.addresses.isEmpty || !contactAvatarModel.phoneNumbersWithLabel.isEmpty
+	}
+	
 	var body: some View {
 		NavigationView {
 			GeometryReader { geometry in
@@ -108,6 +112,7 @@ struct ContactInnerFragment: View {
 												isShowEditContactFragmentInContactDetails = true
 											}
 										)
+										.accessibilityIdentifier("contact_details_edit_button")
 								}
 							}
 						}
@@ -130,6 +135,7 @@ struct ContactInnerFragment: View {
 												.default_text_style(styleSize: 14)
 												.frame(maxWidth: .infinity)
 												.padding(.top, 10)
+												.accessibilityIdentifier("contact_details_name")
 											
 											Text(contactAvatarModel.lastPresenceInfo)
 												.foregroundStyle(contactAvatarModel.lastPresenceInfo == "Online"
@@ -150,7 +156,9 @@ struct ContactInnerFragment: View {
 										
 										Button(action: {
 											CoreContext.shared.doOnCoreQueue { core in
-												if contactAvatarModel.addresses.count == 1 && contactAvatarModel.phoneNumbersWithLabel.isEmpty {
+												if contactAvatarModel.addresses.isEmpty && contactAvatarModel.phoneNumbersWithLabel.isEmpty {
+												Log.info("[ContactInnerFragment] contact has no SIP address and no phone number, nothing to do")
+											} else if contactAvatarModel.addresses.count == 1 && contactAvatarModel.phoneNumbersWithLabel.isEmpty {
 													do {
 														let address = try Factory.Instance.createAddress(addr: contactAvatarModel.address)
 														telecomManager.doCallOrJoinConf(address: address, isVideo: false)
@@ -158,7 +166,7 @@ struct ContactInnerFragment: View {
 														Log.error("[ContactInnerFragment] unable to create address for a new outgoing call : \(contactAvatarModel.address) \(error) ")
 													}
 												} else if contactAvatarModel.addresses.isEmpty && contactAvatarModel.phoneNumbersWithLabel.count == 1 {
-													if let firstPhoneNumbersWithLabel = contactAvatarModel.phoneNumbersWithLabel.first, let address = core.interpretUrl(url: firstPhoneNumbersWithLabel.phoneNumber, applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core)) {
+													if let firstPhoneNumbersWithLabel = contactAvatarModel.phoneNumbersWithLabel.first, let address = LinphoneUtils.interpretUrl(core: core, url: firstPhoneNumbersWithLabel.phoneNumber) {
 														telecomManager.doCallOrJoinConf(address: address, isVideo: false)
 													}
 												} else {
@@ -183,15 +191,21 @@ struct ContactInnerFragment: View {
 												
 												Text("contact_call_action")
 													.default_text_style(styleSize: 14)
+													.frame(minWidth: 80)
 											}
 										})
+										.disabled(!hasAnyAddressOrPhoneNumber)
+										.opacity(hasAnyAddressOrPhoneNumber ? 1.0 : 0.35)
 										
+										Spacer()
+
 										if !AppServices.corePreferences.disableChatFeature {
-											Spacer()
 											
 											Button(action: {
 												CoreContext.shared.doOnCoreQueue { core in
-													if contactAvatarModel.addresses.count == 1 && contactAvatarModel.phoneNumbersWithLabel.isEmpty {
+													if contactAvatarModel.addresses.isEmpty && contactAvatarModel.phoneNumbersWithLabel.isEmpty {
+												Log.info("[ContactInnerFragment] contact has no SIP address and no phone number, nothing to do")
+											} else if contactAvatarModel.addresses.count == 1 && contactAvatarModel.phoneNumbersWithLabel.isEmpty {
 														do {
 															let address = try Factory.Instance.createAddress(addr: contactAvatarModel.address)
 															contactsListViewModel.createOneToOneChatRoomWith(remote: address)
@@ -199,7 +213,7 @@ struct ContactInnerFragment: View {
 															Log.error("[ContactInnerFragment] unable to create address for a new outgoing call : \(contactAvatarModel.address) \(error) ")
 														}
 													} else if contactAvatarModel.addresses.isEmpty && contactAvatarModel.phoneNumbersWithLabel.count == 1 {
-														if let firstPhoneNumbersWithLabel = contactAvatarModel.phoneNumbersWithLabel.first, let address = core.interpretUrl(url: firstPhoneNumbersWithLabel.phoneNumber, applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core)) {
+														if let firstPhoneNumbersWithLabel = contactAvatarModel.phoneNumbersWithLabel.first, let address = LinphoneUtils.interpretUrl(core: core, url: firstPhoneNumbersWithLabel.phoneNumber) {
 															contactsListViewModel.createOneToOneChatRoomWith(remote: address)
 														}
 													} else {
@@ -224,16 +238,22 @@ struct ContactInnerFragment: View {
 													
 													Text("contact_message_action")
 														.default_text_style(styleSize: 14)
+														.frame(minWidth: 80)
 												}
 											})
+										.disabled(!hasAnyAddressOrPhoneNumber)
+										.opacity(hasAnyAddressOrPhoneNumber ? 1.0 : 0.35)
 										}
 										
-										Spacer()
 										
+										Spacer()
+
 										if !SharedMainViewModel.shared.disableVideoCall {
 											Button(action: {
 												CoreContext.shared.doOnCoreQueue { core in
-													if contactAvatarModel.addresses.count == 1 && contactAvatarModel.phoneNumbersWithLabel.isEmpty {
+													if contactAvatarModel.addresses.isEmpty && contactAvatarModel.phoneNumbersWithLabel.isEmpty {
+												Log.info("[ContactInnerFragment] contact has no SIP address and no phone number, nothing to do")
+											} else if contactAvatarModel.addresses.count == 1 && contactAvatarModel.phoneNumbersWithLabel.isEmpty {
 														do {
 															let address = try Factory.Instance.createAddress(addr: contactAvatarModel.address)
 															telecomManager.doCallOrJoinConf(address: address, isVideo: true)
@@ -241,7 +261,7 @@ struct ContactInnerFragment: View {
 															Log.error("[ContactInnerFragment] unable to create address for a new outgoing call : \(contactAvatarModel.address) \(error) ")
 														}
 													} else if contactAvatarModel.addresses.isEmpty && contactAvatarModel.phoneNumbersWithLabel.count == 1 {
-														if let firstPhoneNumbersWithLabel = contactAvatarModel.phoneNumbersWithLabel.first, let address = core.interpretUrl(url: firstPhoneNumbersWithLabel.phoneNumber, applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core)) {
+														if let firstPhoneNumbersWithLabel = contactAvatarModel.phoneNumbersWithLabel.first, let address = LinphoneUtils.interpretUrl(core: core, url: firstPhoneNumbersWithLabel.phoneNumber) {
 															telecomManager.doCallOrJoinConf(address: address, isVideo: true)
 														}
 													} else {
@@ -266,11 +286,14 @@ struct ContactInnerFragment: View {
 													
 													Text("contact_video_call_action")
 														.default_text_style(styleSize: 14)
+														.frame(minWidth: 80)
 												}
 											})
+										.disabled(!hasAnyAddressOrPhoneNumber)
+										.opacity(hasAnyAddressOrPhoneNumber ? 1.0 : 0.35)
 											
-											Spacer()
 										}
+										Spacer()
 									}
 									.padding(.top, 20)
 									.frame(maxWidth: .infinity)

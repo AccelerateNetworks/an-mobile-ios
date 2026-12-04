@@ -30,12 +30,16 @@ class HistoryModel: ObservableObject, Identifiable {
 	
 	var callLog: CallLog
 	
+	let isMissed: Bool
+	
 	@Published var callLogId: String
 	@Published var subject: String
 	@Published var isConf: Bool
 	@Published var addressLinphone: Address
 	@Published var address: String
 	@Published var addressDisplay: String
+	/// The peer's username when it is a phone number, shown even when SIP addresses are hidden (#69)
+	@Published var phoneNumber: String
 	@Published var addressName: String
 	@Published var isOutgoing: Bool
 	@Published var status: Call.Status
@@ -43,9 +47,11 @@ class HistoryModel: ObservableObject, Identifiable {
 	@Published var duration: Int
 	@Published var isFriend: Bool = false
 	@Published var avatarModel: ContactAvatarModel?
+	@Published var chatRoom: ChatRoom?
 	
 	init(callLog: CallLog) {
 		self.callLog = callLog
+		self.isMissed = LinphoneUtils.isCallLogMissed(callLog: callLog)
 		self.callLogId = ""
 		self.subject = ""
 		self.isConf = false
@@ -53,6 +59,7 @@ class HistoryModel: ObservableObject, Identifiable {
 		self.addressLinphone = callLog.dir == .Outgoing && callLog.toAddress != nil ? callLog.toAddress! : callLog.fromAddress!
 		self.address = ""
 		self.addressDisplay = ""
+		self.phoneNumber = ""
 
 		self.addressName = ""
 		
@@ -63,6 +70,8 @@ class HistoryModel: ObservableObject, Identifiable {
 		self.startDate = 0
 		
 		self.duration = 0
+		
+		self.chatRoom = nil
 		
 		self.initValue(callLog: callLog)
 	}
@@ -85,6 +94,10 @@ class HistoryModel: ObservableObject, Identifiable {
 
 			let addressDisplayTmp = LinphoneUtils.getDisplayAddress(address: addressLinphoneTmp)
 
+			let usernameTmp = addressLinphoneTmp.username ?? ""
+			let usernameDigits = usernameTmp.hasPrefix("+") ? String(usernameTmp.dropFirst()) : usernameTmp
+			let phoneNumberTmp = !usernameDigits.isEmpty && usernameDigits.allSatisfy({ $0.isASCII && $0.isNumber }) ? usernameTmp : ""
+
 			let isOutgoingTmp = callLog.dir == .Outgoing
 			
 			let statusTmp = callLog.status
@@ -92,6 +105,8 @@ class HistoryModel: ObservableObject, Identifiable {
 			let startDateTmp = callLog.startDate
 			
 			let durationTmp = callLog.duration
+			
+			let chatRoomTmp = callLog.chatRoom
 			
 			DispatchQueue.main.async {
 				self.callLog = callLogTmp
@@ -102,6 +117,7 @@ class HistoryModel: ObservableObject, Identifiable {
 				self.addressLinphone = addressLinphoneTmp
 				self.address = addressTmp
 				self.addressDisplay = addressDisplayTmp
+				self.phoneNumber = phoneNumberTmp
 				
 				self.addressName = addressNameTmp
 				
@@ -112,6 +128,8 @@ class HistoryModel: ObservableObject, Identifiable {
 				self.startDate = startDateTmp
 				
 				self.duration = durationTmp
+				
+				self.chatRoom = chatRoomTmp
 			}
 			
 			self.refreshAvatarModel()
@@ -121,15 +139,19 @@ class HistoryModel: ObservableObject, Identifiable {
 	func refreshAvatarModel() {
 		guard let address = (self.callLog.dir == .Outgoing ? self.callLog.toAddress : self.callLog.fromAddress) else {
 			DispatchQueue.main.async {
+				let oldModel = self.avatarModel
 				self.avatarModel = ContactAvatarModel(friend: nil, name: self.addressName, address: self.address, withPresence: false)
+				CoreContext.shared.doOnCoreQueue { _ in
+					_ = oldModel
+				}
 			}
 			return
 		}
-		
+
 		let addressFriendTmp = ContactsManager.shared.getFriendWithAddress(address: address)
 		if let addressFriendTmp = addressFriendTmp {
 			let addressNameTmp = self.addressName
-			
+
 			let avatarModelTmp = ContactsManager.shared.avatarListModel.first(where: {
 				guard let friend = $0.friend else { return false }
 				return friend.name == addressFriendTmp.name &&
@@ -140,17 +162,27 @@ class HistoryModel: ObservableObject, Identifiable {
 				address: self.address,
 				withPresence: false
 			)
-			
+
 			let addressFriendNameTmp = addressFriendTmp.name ?? addressNameTmp
-			
+
 			DispatchQueue.main.async {
 				self.isFriend = true
 				self.addressName = addressFriendNameTmp
-				self.avatarModel = avatarModelTmp
+				if self.avatarModel !== avatarModelTmp {
+					let oldModel = self.avatarModel
+					self.avatarModel = avatarModelTmp
+					CoreContext.shared.doOnCoreQueue { _ in
+						_ = oldModel
+					}
+				}
 			}
 		} else {
 			DispatchQueue.main.async {
+				let oldModel = self.avatarModel
 				self.avatarModel = ContactAvatarModel(friend: nil, name: self.addressName, address: self.address, withPresence: false)
+				CoreContext.shared.doOnCoreQueue { _ in
+					_ = oldModel
+				}
 			}
 		}
 	}

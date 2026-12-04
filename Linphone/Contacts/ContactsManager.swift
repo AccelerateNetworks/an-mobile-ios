@@ -44,6 +44,15 @@ final class ContactsManager: ObservableObject {
 	
 	@Published var lastSearch: [SearchResult] = []
 	@Published var lastSearchSuggestions: [SearchResult] = []
+	@Published var lastSearchSuggestionAddresses: [Address?] = []
+
+	/// Use instead of lastSearchSuggestions[index].address, which for the typed-input row is liblinphone's dial-plan form.
+	func suggestionAddress(_ index: Int) -> Address? {
+		if index < lastSearchSuggestionAddresses.count {
+			return lastSearchSuggestionAddresses[index]
+		}
+		return index < lastSearchSuggestions.count ? lastSearchSuggestions[index].address : nil
+	}
 	@Published var avatarListModel: [ContactAvatarModel] = [] {
 		didSet {
 			setupSubscriptions()
@@ -58,6 +67,21 @@ final class ContactsManager: ObservableObject {
 	private var magicSearchDelegate: MagicSearchDelegate?
 	
 	private init() {}
+
+	// Display name of a contact: first and last name when available,
+	// falling back to the organization name when neither is set.
+	static func contactDisplayName(firstName: String, lastName: String, organization: String) -> String {
+		let fullName = [firstName, lastName]
+			.map { $0.trimmingCharacters(in: .whitespaces) }
+			.filter { !$0.isEmpty }
+			.joined(separator: " ")
+
+		if !fullName.isEmpty {
+			return fullName
+		}
+
+		return organization.trimmingCharacters(in: .whitespaces)
+	}
 	
 	func fetchContacts() {
 		self.coreContext.doOnCoreQueue { core in
@@ -115,6 +139,15 @@ final class ContactsManager: ObservableObject {
                 }
 				
 				self.refreshCardDavContacts()
+			}
+			
+			if !AppServices.corePreferences.importNativeContacts {
+				// The native friend list was emptied above, so previously imported contacts go too
+				Log.info("[ContactsManager] Native address book import is disabled, not reading device contacts")
+				self.addFriendListDelegate()
+				self.addCoreDelegate(core: core)
+				MagicSearchSingleton.shared.searchForContacts()
+				return
 			}
 			
 			let store = CNContactStore()
@@ -196,7 +229,7 @@ final class ContactsManager: ObservableObject {
 		}
 	}
 	
-	func textToImage(firstName: String?, lastName: String?) -> UIImage {
+	func textToImage(firstName: String?, lastName: String?, organization: String? = nil) -> UIImage {
 		let firstParts = firstName?
 			.split(separator: " ")
 			.map(String.init) ?? []
@@ -205,6 +238,7 @@ final class ContactsManager: ObservableObject {
 		let secondInitial = firstParts.count > 1 ? firstParts[1].first.map(String.init) ?? "" : ""
 
 		let lastInitial = lastName?.first.map(String.init) ?? ""
+		let organizationInitial = organization?.split(separator: " ").first?.first.map(String.init) ?? ""
 
 		let textToDisplay: String
 
@@ -212,8 +246,10 @@ final class ContactsManager: ObservableObject {
 			textToDisplay = firstInitial.uppercased() + secondInitial.uppercased()
 		} else if !firstInitial.isEmpty {
 			textToDisplay = firstInitial.uppercased() + lastInitial.uppercased()
-		} else {
+		} else if !lastInitial.isEmpty {
 			textToDisplay = lastInitial.uppercased()
+		} else {
+			textToDisplay = organizationInitial.uppercased()
 		}
 
 		let size = CGSize(width: 200, height: 200)
@@ -319,7 +355,12 @@ final class ContactsManager: ObservableObject {
 				friend.edit()
 				
 				friend.nativeUri = contact.identifier
-				try friend.setName(newValue: contact.firstName + " " + contact.lastName)
+				let displayName = ContactsManager.contactDisplayName(
+					firstName: contact.firstName,
+					lastName: contact.lastName,
+					organization: contact.organizationName
+				)
+				try friend.setName(newValue: displayName.isEmpty ? " " : displayName)
 				
 				// Safely update vCard
 				if let vcard = friend.vcard {
@@ -333,7 +374,7 @@ final class ContactsManager: ObservableObject {
 				// Clear existing addresses and add new ones
 				friend.addresses.forEach { friend.removeAddress(address: $0) }
 				for sipAddress in contact.sipAddresses where !sipAddress.isEmpty {
-					if let address = core.interpretUrl(url: sipAddress, applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core)),
+					if let address = LinphoneUtils.interpretUrl(core: core, url: sipAddress),
 					   !friend.addresses.contains(where: { $0.asString() == address.asString() }) {
 						friend.addAddress(address: address)
 					}
@@ -444,10 +485,17 @@ final class ContactsManager: ObservableObject {
 			account?.normalizePhoneNumber(username: $0)
 		}
 		
+		// Calls arrive as +14253338358, texts as 14253338358 and contacts hold whatever was typed,
+		// so an exact match misses the contact for one of them (android #36)
+		let incomingUsername = address.username ?? ""
+		let incomingDomain = address.domain
+		let incomingVariants = LinphoneUtils.nanpPhoneNumberVariants(incomingUsername)
+		
 		func matches(_ friend: Friend) -> Bool {
 			
 			let sipMatch = friend.addresses.contains {
 				$0.asStringUriOnly() == sipUri
+				|| (!incomingVariants.isEmpty && $0.domain == incomingDomain && incomingVariants.contains($0.username ?? ""))
 			}
 			
 			let phoneMatch = friend.phoneNumbers.contains { phone in
@@ -457,9 +505,9 @@ final class ContactsManager: ObservableObject {
 					let normalized = account?.normalizePhoneNumber(username: phone),
 					!normalized.isEmpty
 				else {
-					return false
+					return LinphoneUtils.phoneNumbersMatch(phone, incomingUsername)
 				}
-				return normalized == normalizedIncoming
+				return normalized == normalizedIncoming || LinphoneUtils.phoneNumbersMatch(phone, incomingUsername)
 			}
 			return sipMatch || phoneMatch
 		}
@@ -739,6 +787,7 @@ final class ContactsManager: ObservableObject {
 				}, onDefaultAccountChanged: { (_: Core, _: Account?) in
 					Log.info("\(ContactsManager.TAG) Default account changed, update all contacts' model showTrust value")
 					//updateContactsModelDependingOnDefaultAccountMode()
+					MagicSearchSingleton.shared.refreshLinphoneDomain(core: CoreContext.shared.mCore)
 				}
 			)
 			

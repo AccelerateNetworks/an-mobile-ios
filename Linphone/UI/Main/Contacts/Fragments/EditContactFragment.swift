@@ -98,34 +98,21 @@ struct EditContactFragment: View {
 						.padding(.top, 2)
 						.padding(.leading, -10)
 						.onTapGesture {
-							if editContactViewModel.selectedEditFriend == nil
-								&& editContactViewModel.firstName.isEmpty
-								&& editContactViewModel.lastName.isEmpty
-								&& editContactViewModel.sipAddresses.first?.isEmpty ?? true
-								&& editContactViewModel.phoneNumbers.first?.isEmpty ?? true
-								&& editContactViewModel.company.isEmpty
-								&& editContactViewModel.jobTitle.isEmpty {
+							if editContactViewModel.hasUnsavedChanges() {
+								isShowDismissPopup.toggle()
+							} else if editContactViewModel.selectedEditFriend == nil {
 								delayColorDismiss()
 								withAnimation {
 									isShowEditContactFragment.toggle()
 								}
-							} else if editContactViewModel.selectedEditFriend == nil {
-								isShowDismissPopup.toggle()
 							} else {
-								if editContactViewModel.firstName.isEmpty
-									&& editContactViewModel.lastName.isEmpty
-									&& editContactViewModel.sipAddresses.first?.isEmpty ?? true
-									&& editContactViewModel.phoneNumbers.first?.isEmpty ?? true
-									&& editContactViewModel.company.isEmpty
-									&& editContactViewModel.jobTitle.isEmpty {
-									withAnimation {
-										dismiss()
-									}
-								} else {
-									isShowDismissPopup.toggle()
+								withAnimation {
+									dismiss()
 								}
 							}
-						}
+							}
+							.accessibilityIdentifier("contact_editor_back_button")
+							.accessibilityAddTraits(.isButton)
 					
 					Text(editContactViewModel.selectedEditFriend == nil ? "contact_new_title" : "contact_edit_title")
 						.multilineTextAlignment(.leading)
@@ -138,16 +125,31 @@ struct EditContactFragment: View {
 						.resizable()
 						.foregroundStyle(
 							editContactViewModel.firstName.isEmpty
-							? Color.orangeMain100
-							: Color.orangeMain500
+								&& editContactViewModel.lastName.isEmpty
+								&& editContactViewModel.company.isEmpty
+								? Color.orangeMain100
+								: Color.orangeMain500
 						)
 						.frame(width: 25, height: 25, alignment: .leading)
 						.padding(.all, 10)
 						.padding(.top, 2)
 						.onTapGesture {
-							guard !editContactViewModel.firstName.isEmpty else { return }
-							addOrEditFriend()
+							guard !editContactViewModel.firstName.isEmpty
+								|| !editContactViewModel.lastName.isEmpty
+								|| !editContactViewModel.company.isEmpty else {
+								ToastViewModel.shared.show("Failed_contact_needs_name", duration: 5.0)
+								return
+							}
+							checkSipAddressesAreValid { hasInvalidAddress in
+								guard !hasInvalidAddress else {
+									ToastViewModel.shared.show("Failed_contact_invalid_sip_address", duration: 5.0)
+									return
+								}
+								addOrEditFriend()
+							}
 						}
+						.accessibilityIdentifier("contact_editor_save_button")
+						.accessibilityAddTraits(.isButton)
 				}
 				.frame(maxWidth: .infinity)
 				.frame(height: 50)
@@ -276,7 +278,7 @@ struct EditContactFragment: View {
 							.background(Color.gray100)
 							
 							VStack(alignment: .leading) {
-								Text(String(localized: "contact_editor_first_name") + "*")
+								Text("contact_editor_first_name")
 									.default_text_style_700(styleSize: 15)
 									.padding(.bottom, -5)
 								
@@ -294,6 +296,7 @@ struct EditContactFragment: View {
 									)
 									.padding(.bottom)
 									.focused($isFirstNameFocused)
+									.accessibilityIdentifier("contact_editor_first_name_field")
 							}
 							
 							VStack(alignment: .leading) {
@@ -315,6 +318,7 @@ struct EditContactFragment: View {
 									)
 									.padding(.bottom)
 									.focused($isLastNameFocused)
+									.accessibilityIdentifier("contact_editor_last_name_field")
 							}
 							
 							VStack(alignment: .leading) {
@@ -328,6 +332,7 @@ struct EditContactFragment: View {
 											.default_text_style(styleSize: 15)
 											.disableAutocorrection(true)
 											.autocapitalization(.none)
+											.keyboardType(.emailAddress)
 											.frame(height: 25)
 											.padding(.horizontal, 20)
 											.padding(.vertical, 15)
@@ -339,10 +344,12 @@ struct EditContactFragment: View {
 													.stroke(isSIPAddressFocused == index ? Color.orangeMain500 : Color.gray200, lineWidth: 1)
 											)
 											.focused($isSIPAddressFocused, equals: index)
+											.accessibilityIdentifier("contact_editor_sip_address_field_\(index)")
 											.onChange(of: editContactViewModel.sipAddresses[index]) { newValue in
 												if !newValue.isEmpty && index == editContactViewModel.sipAddresses.count - 1 {
 													editContactViewModel.sipAddresses.append("")
 												}
+												showInvalidAddressToastIfNeeded()
 											}
 										
 										Button(action: {
@@ -361,6 +368,7 @@ struct EditContactFragment: View {
 												.padding(.all, 10)
 										}
 										.disabled(editContactViewModel.sipAddresses[index].isEmpty && index == editContactViewModel.sipAddresses.count - 1)
+										.accessibilityIdentifier("contact_editor_remove_sip_address_button_\(index)")
 									}
 								}
 							}
@@ -438,6 +446,7 @@ struct EditContactFragment: View {
 									)
 									.padding(.bottom)
 									.focused($isCompanyFocused)
+								.accessibilityIdentifier("contact_editor_company_field")
 							}
 							
 							VStack(alignment: .leading) {
@@ -504,8 +513,49 @@ struct EditContactFragment: View {
 			}
 		}
 	}
+
+	// Debounced check of the typed SIP addresses: typing a valid address
+	// goes through invalid intermediate states ("sip", "sip:alice", ...)
+	// that must not trigger the toast, so it only fires once typing has
+	// been still for a moment.
+	@State private var invalidAddressToastTask: Task<Void, Never>?
+
+	private func showInvalidAddressToastIfNeeded() {
+		invalidAddressToastTask?.cancel()
+		invalidAddressToastTask = Task {
+			try? await Task.sleep(nanoseconds: 800_000_000)
+			guard !Task.isCancelled else { return }
+			checkSipAddressesAreValid { hasInvalidAddress in
+				guard !Task.isCancelled else { return }
+				if hasInvalidAddress {
+					ToastViewModel.shared.show("Failed_contact_invalid_sip_address", duration: 3.0)
+				}
+			}
+		}
+	}
+	
+	// SIP addresses are stored without the "sip:" prefix, so they must be
+	// validated the same way they are parsed when the contact is saved
+	// (core.interpretUrl, which accepts "alice", "alice@domain", ...),
+	// not with Factory.createAddress which requires a full SIP URI.
+	private func checkSipAddressesAreValid(completion: @escaping (Bool) -> Void) {
+		let addresses = editContactViewModel.sipAddresses.filter { !$0.isEmpty }
+		CoreContext.shared.doOnCoreQueue { core in
+			let hasInvalidAddress = addresses.contains {
+				core.interpretUrl(url: $0, applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core)) == nil
+			}
+			DispatchQueue.main.async {
+				completion(hasInvalidAddress)
+			}
+		}
+	}
 	
 	func addOrEditFriend() {
+		// Digits typed in a SIP address field are a phone number (android #36)
+		let entries = LinphoneUtils.movePhoneNumbersOutOfSipEntries(
+			sipAddresses: editContactViewModel.sipAddresses,
+			phoneNumbers: editContactViewModel.phoneNumbers
+		)
 		CoreContext.shared.doOnCoreQueue { core in
 			let newContact = Contact(
 				identifier: editContactViewModel.identifier,
@@ -514,8 +564,8 @@ struct EditContactFragment: View {
 				organizationName: editContactViewModel.company,
 				jobTitle: editContactViewModel.jobTitle,
 				displayName: "",
-				sipAddresses: editContactViewModel.sipAddresses,
-				phoneNumbers: editContactViewModel.phoneNumbers.map { PhoneNumber(numLabel: "", num: $0) },
+				sipAddresses: entries.sipAddresses,
+				phoneNumbers: entries.phoneNumbers.map { PhoneNumber(numLabel: "", num: $0) },
 				imageData: ""
 			)
 			
@@ -537,15 +587,21 @@ struct EditContactFragment: View {
 				
 			} else {
 				// Case: creating new friend or updating with a new image
+				let displayName = ContactsManager.contactDisplayName(
+					firstName: editContactViewModel.firstName,
+					lastName: editContactViewModel.lastName,
+					organization: editContactViewModel.company
+				)
 				let imageToSave = selectedImage ?? ContactsManager.shared.textToImage(
 					firstName: editContactViewModel.firstName,
-					lastName: editContactViewModel.lastName
+					lastName: editContactViewModel.lastName,
+					organization: editContactViewModel.company
 				)
 				let prefix = selectedImage == nil ? "-default" : ""
 				
 				saveImageThreadSafe(
 					image: imageToSave,
-					name: editContactViewModel.firstName + editContactViewModel.lastName,
+					name: displayName,
 					prefix: prefix,
 					contact: newContact,
 					existingFriend: existingFriend,

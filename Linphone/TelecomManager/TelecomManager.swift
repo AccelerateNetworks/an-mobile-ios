@@ -73,6 +73,8 @@ class TelecomManager: ObservableObject {
 	
 	var referedFromCall: String?
 	var referedToCall: String?
+	/// Call-ids of incoming calls turned away for Do not disturb (#22). Only touched on the core queue.
+	var doNotDisturbCallIds: Set<String> = []
 	var actionsToPerformOnceWhenCoreIsOn: [(() -> Void)] = []
 	
 	private init() {
@@ -161,12 +163,29 @@ class TelecomManager: ObservableObject {
 #endif
 	}
 	
+	func setMicMuted(core: Core, call: Call?, muted: Bool) {
+		if TelecomManager.callKitEnabled(core: core), let uuid = providerDelegate.uuids["\(call?.callLog?.callId ?? "")"] {
+			requestTransaction(CXTransaction(action: CXSetMutedCallAction(call: uuid, muted: muted)), action: "setMuted")
+		} else {
+			applyMicMuted(core: core, call: call, muted: muted)
+		}
+	}
+
+	func applyMicMuted(core: Core, call: Call?, muted: Bool) {
+		core.micEnabled = !muted
+		call?.microphoneMuted = muted
+		DispatchQueue.main.async {
+			NotificationCenter.default.post(name: Notification.Name("CallMicMutedChanged"), object: muted)
+		}
+	}
+	
 	func startCall(core: Core, addr: String, isSas: Bool = false, isVideo: Bool, isConference: Bool = false) {
 		do {
 			let address = try Factory.Instance.createAddress(addr: addr)
 			try startCallCallKit(core: core, addr: address, isSas: isSas, isVideo: isVideo, isConference: isConference)
 		} catch {
 			Log.error("[TelecomManager] unable to start outgoing call : \(addr) \(error) ")
+			reportOutgoingCallRefused(core: core)
 		}
 	}
 	
@@ -192,11 +211,42 @@ class TelecomManager: ObservableObject {
 	}
 	
 	func doCallWithCore(addr: Address, isVideo: Bool, isConference: Bool) {
+		// Ask for the microphone before the call exists (#17). If onboarding's permission step was
+		// skipped, the system prompt otherwise appears on top of a CallKit call the user can't
+		// easily get back to. Granted or not, the call then goes ahead as it did before.
+		if AVAudioSession.sharedInstance().recordPermission == .undetermined {
+			Log.info("[TelecomManager] Microphone permission not asked yet, asking before starting the call")
+			AVAudioSession.sharedInstance().requestRecordPermission { granted in
+				Log.info("[TelecomManager] Microphone permission \(granted ? "granted" : "denied"), starting the call")
+				DispatchQueue.main.async {
+					PermissionManager.shared.microphonePermissionGranted = granted
+				}
+				self.doCallWithCore(addr: addr, isVideo: isVideo, isConference: isConference)
+			}
+			return
+		}
 		CoreContext.shared.doOnCoreQueue { core in
 			do {
 				try self.startCallCallKit(core: core, addr: addr, isSas: false, isVideo: isVideo, isConference: isConference)
 			} catch {
 				Log.error("[TelecomManager] unable to start outgoing call : \(addr) \(error) ")
+				self.reportOutgoingCallRefused(core: core)
+			}
+		}
+	}
+	
+	/// Tells the user an outgoing call never started (#58). Without this, tapping call when the core
+	/// refuses the invite (most often: a second call while the first is still ringing) did nothing
+	/// visible. Also drops the call screen that startCallCallKit already requested when no other
+	/// call is left to show. Must be called on the core queue.
+	func reportOutgoingCallRefused(core: Core) {
+		let noCallLeft = core.callsNb == 0
+		DispatchQueue.main.async {
+			ToastViewModel.shared.show("Failed_toast_outgoing_call_refused")
+			if noCallLeft {
+				withAnimation {
+					self.callDisplayed = false
+				}
 			}
 		}
 	}
@@ -332,14 +382,16 @@ class TelecomManager: ObservableObject {
 			
 			try call.acceptWithParams(params: callParams)
 			
+			// Read on the core queue, not inside the main block (#48)
+			let callsCount = core.calls.count
 			DispatchQueue.main.async {
 				self.callStarted = true
 				if self.callDisplayed {
-					self.callDisplayed = core.calls.count <= 1
+					self.callDisplayed = callsCount <= 1
 				}
 			}
 			
-			if core.calls.count > 1 {
+			if callsCount > 1 {
 				DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
 					self.callDisplayed = true
 				}
@@ -373,6 +425,35 @@ class TelecomManager: ObservableObject {
 			} catch {
 				Log.error("Failed to terminate call failed because \(error)")
 			}
+		}
+	}
+	
+	/// Do not disturb (#22). A VoIP push must still be reported to CallKit, so it is reported and
+	/// ended at once; the INVITE that follows is declined with Busy so the PBX moves on. Neither
+	/// rings nor shows the call screen.
+	private func turnAwayForDoNotDisturb(call: Call, callId: String, action: DoNotDisturbPolicy.IncomingCallAction) {
+		let from = call.remoteAddress?.asStringUriOnly() ?? "unknown"
+		doNotDisturbCallIds.insert(callId)
+		
+		switch action {
+		case .reportToCallKitAndEnd:
+			Log.info("[TelecomManager] Do not disturb is on: push for call-id [\(callId)] reported to CallKit and ended at once")
+			providerDelegate.reportIncomingCallAndEndForDoNotDisturb(uuid: UUID(), callId: callId)
+		case .declineBusy:
+			Log.info("[TelecomManager] Do not disturb is on: declining incoming call-id [\(callId)] from [\(from)] with Busy")
+			// Do not disturb may have been turned on after the push for this call was shown normally.
+			if let uuid = providerDelegate.uuids[callId] {
+				providerDelegate.uuids.removeValue(forKey: callId)
+				providerDelegate.callInfos.removeValue(forKey: uuid)
+				providerDelegate.decline(uuid: uuid)
+			}
+			do {
+				try call.decline(reason: .Busy)
+			} catch {
+				Log.error("[TelecomManager] Do not disturb: failed to decline call-id [\(callId)]: \(error)")
+			}
+		case .ring:
+			break
 		}
 	}
 	
@@ -473,6 +554,15 @@ class TelecomManager: ObservableObject {
 		let callLog = call.callLog
 		let callId = callLog?.callId ?? ""
 		
+		// Do not disturb (#22): turn the call away before anything rings or is displayed.
+		if cstate == .PushIncomingReceived || cstate == .IncomingReceived {
+			let action = DoNotDisturbPolicy.incomingCallAction(doNotDisturb: AppServices.corePreferences.doNotDisturb, state: cstate)
+			if action != .ring {
+				turnAwayForDoNotDisturb(call: call, callId: callId, action: action)
+				return
+			}
+		}
+		
 		if !callInProgress && participantsInvited {
 			if let remoteAddress = call.remoteAddress {
 				let uuid = UUID()
@@ -521,7 +611,10 @@ class TelecomManager: ObservableObject {
 			} else {
 				var remConfVideoEnabled = false
 				if call.currentParams != nil {
-					remConfVideoEnabled = call.currentParams!.videoEnabled && call.currentParams!.videoDirection == .SendRecv || call.currentParams!.videoDirection == .RecvOnly
+					// Parenthesised: `a && b || c` made any RecvOnly direction count as video even with
+					// video disabled (android #30)
+					remConfVideoEnabled = core.videoEnabled && call.currentParams!.videoEnabled
+						&& (call.currentParams!.videoDirection == .SendRecv || call.currentParams!.videoDirection == .RecvOnly)
 				}
 				updateRemoteConfVideo(remConfVideoEnabled: remConfVideoEnabled)
 			}
@@ -612,7 +705,9 @@ class TelecomManager: ObservableObject {
 							// Tha app is now registered, updated the call already existed.
 							self.providerDelegate.updateCall(uuid: uuid!, handle: addr!.asStringUriOnly(), hasVideo: self.remoteConfVideo, displayName: displayName)
 						} else {
-							let videoEnabled = call.remoteParams?.videoEnabled ?? false
+							// An offer with a video stream (e.g. a ring group whose SIP profile adds one) isn't a
+							// video call when this device can't do video at all (android #30)
+							let videoEnabled = core.videoEnabled && (call.remoteParams?.videoEnabled ?? false)
 							let isConference = call.callLog?.wasConference() ?? false
 							let videoDir = call.remoteParams?.videoDirection != MediaDirection.Inactive
 							self.displayIncomingCall(call: call, handle: addr!.asStringUriOnly(), hasVideo: videoEnabled && videoDir && !isConference, callId: callId, displayName: displayName)
@@ -634,6 +729,11 @@ class TelecomManager: ObservableObject {
 							providerDelegate.reportOutgoingCallConnected(uuid: uuid!)
 							callInfo!.connected = true
 							providerDelegate.callInfos.updateValue(callInfo!, forKey: uuid!)
+						}
+
+						if call.microphoneMuted || !core.micEnabled {
+							applyMicMuted(core: core, call: call, muted: true)
+							requestTransaction(CXTransaction(action: CXSetMutedCallAction(call: uuid!, muted: true)), action: "setMuted")
 						}
 					}
 				}
@@ -684,14 +784,24 @@ class TelecomManager: ObservableObject {
 					} else { // if let addr = call.remoteAddress, let contactName = FastAddressBook.displayName(for: addr.getCobject) {
 						displayName = "TODOContactName"
 					}
+					// Still on the core queue here (#48): read and drive the core now, publish on main below
+					let noCallsLeft = core.callsNb == 0
+					var resumedRemainingCall = false
+					if noCallsLeft {
+						do {
+							try core.setVideodevice(newValue: "AV Capture: com.apple.avfoundation.avcapturedevice.built-in_video:1")
+						} catch _ {
+
+						}
+					} else if let lastCall = core.calls.last {
+						self.setHeld(call: lastCall, hold: false)
+						resumedRemainingCall = true
+					}
+					let callLogStatus = callLog?.status
+					let notifyMissedCall = callLog == nil || callLogStatus == .Missed || callLogStatus == .Aborted || callLogStatus == .EarlyAborted
+
 					DispatchQueue.main.async {
-						if core.callsNb == 0 {
-							do {
-								try core.setVideodevice(newValue: "AV Capture: com.apple.avfoundation.avcapturedevice.built-in_video:1")
-							} catch _ {
-
-							}
-
+						if noCallsLeft {
 							UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["linphone-earpiece-enforcement"])
 							UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["linphone-earpiece-enforcement"])
 
@@ -702,20 +812,16 @@ class TelecomManager: ObservableObject {
 								self.callStarted = false
 								self.callConnected = false
 							}
-						} else {
-							if core.calls.last != nil {
-								self.setHeld(call: core.calls.last!, hold: false)
-								
+						} else if resumedRemainingCall {
+							DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+								self.remainingCall = true
 								DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-									self.remainingCall = true
-									DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-										self.remainingCall = false
-									}
+									self.remainingCall = false
 								}
 							}
 						}
 						
-						if UIApplication.shared.applicationState != .active && (callLog == nil || callLog?.status == .Missed || callLog?.status == .Aborted || callLog?.status == .EarlyAborted) {
+						if UIApplication.shared.applicationState != .active && notifyMissedCall {
 							// Configure the notification's payload.
 							let content = UNMutableNotificationContent()
 							content.title = NSString.localizedUserNotificationString(forKey: NSLocalizedString("notification_missed_call_title", comment: ""), arguments: nil)
@@ -734,7 +840,9 @@ class TelecomManager: ObservableObject {
 				}
 				// }
 				
-				if TelecomManager.callKitEnabled(core: core) {
+				// A call turned away for Do not disturb has no CallKit entry of its own; without this
+				// check the fallback below could end an unrelated outgoing call that is still connecting.
+				if TelecomManager.callKitEnabled(core: core) && !doNotDisturbCallIds.contains(callId) {
 					var uuid = providerDelegate.uuids["\(callId)"]
 					if callId == referedToCall {
 						// refered call ended before connecting
@@ -768,6 +876,7 @@ class TelecomManager: ObservableObject {
 					}
 				}
 			case .Released:
+				doNotDisturbCallIds.remove(callId)
 				TelecomManager.setAppData(sCall: call, appData: nil)
 				if core.callsNb == 0 {
 					UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["linphone-earpiece-enforcement"])

@@ -135,7 +135,16 @@ struct DialerBottomSheet: View {
 							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
 							.default_text_style(styleSize: 32)
 							.multilineTextAlignment(.center)
+							.offset(y: -6)
 							.frame(width: 100, height: 60)
+							.overlay(alignment: .bottom) {
+								// T9 letters so vanity numbers can be dialed (#34)
+								Text(verbatim: "ABC")
+									.default_text_style(styleSize: 11)
+									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
+									.padding(.bottom, 6)
+									.accessibilityHidden(true)
+							}
 							.background(currentCall != nil ? Color.gray500 : .white)
 							.cornerRadius(40)
 							.shadow(color: .black.opacity(0.2), radius: 4)
@@ -156,7 +165,16 @@ struct DialerBottomSheet: View {
 							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
 							.default_text_style(styleSize: 32)
 							.multilineTextAlignment(.center)
+							.offset(y: -6)
 							.frame(width: 100, height: 60)
+							.overlay(alignment: .bottom) {
+								// T9 letters so vanity numbers can be dialed (#34)
+								Text(verbatim: "DEF")
+									.default_text_style(styleSize: 11)
+									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
+									.padding(.bottom, 6)
+									.accessibilityHidden(true)
+							}
 							.background(currentCall != nil ? Color.gray500 : .white)
 							.cornerRadius(40)
 							.shadow(color: .black.opacity(0.2), radius: 4)
@@ -179,7 +197,16 @@ struct DialerBottomSheet: View {
 							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
 							.default_text_style(styleSize: 32)
 							.multilineTextAlignment(.center)
+							.offset(y: -6)
 							.frame(width: 100, height: 60)
+							.overlay(alignment: .bottom) {
+								// T9 letters so vanity numbers can be dialed (#34)
+								Text(verbatim: "GHI")
+									.default_text_style(styleSize: 11)
+									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
+									.padding(.bottom, 6)
+									.accessibilityHidden(true)
+							}
 							.background(currentCall != nil ? Color.gray500 : .white)
 							.cornerRadius(40)
 							.shadow(color: .black.opacity(0.2), radius: 4)
@@ -200,7 +227,16 @@ struct DialerBottomSheet: View {
 							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
 							.default_text_style(styleSize: 32)
 							.multilineTextAlignment(.center)
+							.offset(y: -6)
 							.frame(width: 100, height: 60)
+							.overlay(alignment: .bottom) {
+								// T9 letters so vanity numbers can be dialed (#34)
+								Text(verbatim: "JKL")
+									.default_text_style(styleSize: 11)
+									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
+									.padding(.bottom, 6)
+									.accessibilityHidden(true)
+							}
 							.background(currentCall != nil ? Color.gray500 : .white)
 							.cornerRadius(40)
 							.shadow(color: .black.opacity(0.2), radius: 4)
@@ -221,7 +257,16 @@ struct DialerBottomSheet: View {
 							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
 							.default_text_style(styleSize: 32)
 							.multilineTextAlignment(.center)
+							.offset(y: -6)
 							.frame(width: 100, height: 60)
+							.overlay(alignment: .bottom) {
+								// T9 letters so vanity numbers can be dialed (#34)
+								Text(verbatim: "MNO")
+									.default_text_style(styleSize: 11)
+									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
+									.padding(.bottom, 6)
+									.accessibilityHidden(true)
+							}
 							.background(currentCall != nil ? Color.gray500 : .white)
 							.cornerRadius(40)
 							.shadow(color: .black.opacity(0.2), radius: 4)
@@ -245,7 +290,16 @@ struct DialerBottomSheet: View {
 							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
 							.default_text_style(styleSize: 32)
 							.multilineTextAlignment(.center)
+							.offset(y: -6)
 							.frame(width: 100, height: 60)
+							.overlay(alignment: .bottom) {
+								// T9 letters so vanity numbers can be dialed (#34)
+								Text(verbatim: "PQRS")
+									.default_text_style(styleSize: 11)
+									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
+									.padding(.bottom, 6)
+									.accessibilityHidden(true)
+							}
 							.background(currentCall != nil ? Color.gray500 : .white)
 							.cornerRadius(40)
 							.shadow(color: .black.opacity(0.2), radius: 4)
@@ -266,7 +320,16 @@ struct DialerBottomSheet: View {
 							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
 							.default_text_style(styleSize: 32)
 							.multilineTextAlignment(.center)
+							.offset(y: -6)
 							.frame(width: 100, height: 60)
+							.overlay(alignment: .bottom) {
+								// T9 letters so vanity numbers can be dialed (#34)
+								Text(verbatim: "TUV")
+									.default_text_style(styleSize: 11)
+									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
+									.padding(.bottom, 6)
+									.accessibilityHidden(true)
+							}
 							.background(currentCall != nil ? Color.gray500 : .white)
 							.cornerRadius(40)
 							.shadow(color: .black.opacity(0.2), radius: 4)
@@ -287,7 +350,16 @@ struct DialerBottomSheet: View {
 							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
 							.default_text_style(styleSize: 32)
 							.multilineTextAlignment(.center)
+							.offset(y: -6)
 							.frame(width: 100, height: 60)
+							.overlay(alignment: .bottom) {
+								// T9 letters so vanity numbers can be dialed (#34)
+								Text(verbatim: "WXYZ")
+									.default_text_style(styleSize: 11)
+									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
+									.padding(.bottom, 6)
+									.accessibilityHidden(true)
+							}
 							.background(currentCall != nil ? Color.gray500 : .white)
 							.cornerRadius(40)
 							.shadow(color: .black.opacity(0.2), radius: 4)
@@ -406,10 +478,15 @@ struct DialerBottomSheet: View {
 						Spacer()
 						
 						Button {
-							if !startCallViewModel.searchField.isEmpty {
+							switch RedialHelper.onCallButtonPressed(currentInput: startCallViewModel.searchField, lastManuallyDialedNumber: AppServices.corePreferences.lastManuallyDialedNumber) {
+							case .displayLastDialedNumber(let number):
+								startCallViewModel.searchField = number
+							case .doNothing:
+								break
+							case .call:
 								if callViewModel.isTransferInsteadCall {
 									CoreContext.shared.doOnCoreQueue { core in
-										if let transferAddressTmp = core.interpretUrl(url: startCallViewModel.searchField, applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core)) {
+										if let transferAddressTmp = LinphoneUtils.interpretDialInput(core: core, input: startCallViewModel.searchField) {
 											DispatchQueue.main.async {
 												showingDialer = false
 												self.transferAddress = transferAddressTmp
@@ -419,22 +496,22 @@ struct DialerBottomSheet: View {
 									}
 								} else {
 									showingDialer = false
-									
+
 									magicSearch.currentFilter = ""
-									
+
 									magicSearch.searchForContacts()
-									
+
 									if callViewModel.isTransferInsteadCall == true {
 										callViewModel.isTransferInsteadCall = false
 									}
-									
+
 										callViewModel.resetCallView()
-									
+
 									withAnimation {
 										isShowStartCallFragment.toggle()
 										startCallViewModel.interpretAndStartCall()
 									}
-									
+
 									startCallViewModel.searchField = ""
 								}
 							}

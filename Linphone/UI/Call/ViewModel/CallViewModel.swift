@@ -71,6 +71,10 @@ class CallViewModel: ObservableObject {
 	
 	@Published var qualityValue: Float = 0.0
 	@Published var qualityIcon = "cell-signal-full"
+	
+	@Published var micVuMeterLevel: Float = 0.0
+	@Published var speakerVuMeterLevel: Float = 0.0
+	private var vuMeterUpdatesRunning: Bool = false
 
 	private var conferenceDelegate: ConferenceDelegate?
 	private var waitingForConferenceDelegate: ConferenceDelegate?
@@ -98,14 +102,20 @@ class CallViewModel: ObservableObject {
 	private var chatRoomDelegate: ChatRoomDelegate?
 
 	private static let earpieceNotificationIdentifier = "linphone-earpiece-enforcement"
+	private static let earpieceNotificationDelay = 0.8
 	private var isEnforcingEarpiece: Bool = false
 	private var routeChangeObserver: Any?
+	private var pendingEarpieceNotification: DispatchWorkItem?
 
 	init() {
 		hasAudioRouteRestriction = AppServices.corePreferences.onlyAllowEarpieceDuringCall
 
 		NotificationCenter.default.addObserver(forName: Notification.Name("CallViewModelReset"), object: nil, queue: nil) { notification in
 			self.resetCallView()
+		}
+
+		NotificationCenter.default.addObserver(forName: Notification.Name("CallMicMutedChanged"), object: nil, queue: .main) { notification in
+			self.micMutted = notification.object as? Bool ?? self.micMutted
 		}
 
 		if hasAudioRouteRestriction {
@@ -120,8 +130,28 @@ class CallViewModel: ObservableObject {
 	}
 
 	deinit {
+		pendingEarpieceNotification?.cancel()
 		if let observer = routeChangeObserver {
 			NotificationCenter.default.removeObserver(observer)
+		}
+		let currentCall = self.currentCall
+		let callDelegate = self.callDelegate
+		let conferenceDelegate = self.conferenceDelegate
+		let waitingForConferenceDelegate = self.waitingForConferenceDelegate
+		DispatchQueue.main.async {
+			self.coreContext.doOnCoreQueue { _ in
+				if let callDelegate = callDelegate, let call = currentCall {
+					call.removeDelegate(delegate: callDelegate)
+				}
+				if let conference = currentCall?.conference {
+					if let conferenceDelegate = conferenceDelegate {
+						conference.removeDelegate(delegate: conferenceDelegate)
+					}
+					if let waitingForConferenceDelegate = waitingForConferenceDelegate {
+						conference.removeDelegate(delegate: waitingForConferenceDelegate)
+					}
+				}
+			}
 		}
 	}
 
@@ -134,18 +164,32 @@ class CallViewModel: ObservableObject {
 			|| portType == .lineOut
 	}
 
+	private func isCallActiveForEnforcement() -> Bool {
+		return currentCall != nil && (telecomManager.callInProgress || telecomManager.callStarted)
+	}
+
 	func enforceEarpieceIfNeeded() {
 		guard hasAudioRouteRestriction else { return }
 
+		guard isCallActiveForEnforcement() else {
+			isEnforcingEarpiece = false
+			cancelEarpieceNotification()
+			if audioMutedByEarpieceEnforcement {
+				DispatchQueue.main.async {
+					self.audioMutedByEarpieceEnforcement = false
+				}
+			}
+			return
+		}
+
 		if isRouteAllowed() {
+			cancelPendingEarpieceNotification()
 			if audioMutedByEarpieceEnforcement {
 				coreContext.doOnCoreQueue { core in
 					if let call = self.currentCall {
-						call.microphoneMuted = false
-						core.micEnabled = true
-						let micMuttedTmp = call.microphoneMuted || !core.micEnabled
+						self.telecomManager.setMicMuted(core: core, call: call, muted: false)
 						DispatchQueue.main.async {
-							self.micMutted = micMuttedTmp
+							self.micMutted = false
 							self.audioMutedByEarpieceEnforcement = false
 						}
 						Log.info("\(CallViewModel.TAG) Earpiece restored, unmuting audio")
@@ -165,7 +209,7 @@ class CallViewModel: ObservableObject {
 			}
 
 			self.forceEarpiece()
-			self.postEarpieceEnforcementNotification()
+			self.scheduleEarpieceEnforcementNotification()
 
 			DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
 				if !self.isRouteAllowed() {
@@ -182,7 +226,7 @@ class CallViewModel: ObservableObject {
 	private func forceEarpiece() {
 		coreContext.doOnCoreQueue { core in
 			if let call = self.currentCall {
-				call.microphoneMuted = true
+				self.telecomManager.setMicMuted(core: core, call: call, muted: true)
 				AudioRouteUtils.routeAudioToEarpiece(core: core, call: call)
 			}
 		}
@@ -196,6 +240,25 @@ class CallViewModel: ObservableObject {
 		} catch {
 			Log.error("\(CallViewModel.TAG) Failed to override audio port to earpiece: \(error)")
 		}
+	}
+
+	private func scheduleEarpieceEnforcementNotification() {
+		pendingEarpieceNotification?.cancel()
+
+		let workItem = DispatchWorkItem { [weak self] in
+			guard let self = self else { return }
+			self.pendingEarpieceNotification = nil
+			guard self.isCallActiveForEnforcement(), !self.isRouteAllowed() else { return }
+			self.postEarpieceEnforcementNotification()
+		}
+
+		pendingEarpieceNotification = workItem
+		DispatchQueue.main.asyncAfter(deadline: .now() + CallViewModel.earpieceNotificationDelay, execute: workItem)
+	}
+
+	private func cancelPendingEarpieceNotification() {
+		pendingEarpieceNotification?.cancel()
+		pendingEarpieceNotification = nil
 	}
 
 	private func postEarpieceEnforcementNotification() {
@@ -218,6 +281,7 @@ class CallViewModel: ObservableObject {
 	}
 
 	private func cancelEarpieceNotification() {
+		cancelPendingEarpieceNotification()
 		UNUserNotificationCenter.current().removeDeliveredNotifications(
 			withIdentifiers: [CallViewModel.earpieceNotificationIdentifier]
 		)
@@ -232,7 +296,11 @@ class CallViewModel: ObservableObject {
 
 		DispatchQueue.main.async {
 			self.displayName = ""
+			let oldModel = self.avatarModel
 			self.avatarModel = nil
+			CoreContext.shared.doOnCoreQueue { _ in
+				_ = oldModel
+			}
 		}
 		
 		coreContext.doOnCoreQueue { core in
@@ -323,7 +391,11 @@ class CallViewModel: ObservableObject {
 					
 					ContactAvatarModel.getAvatarModelFromAddress(address: self.currentCall!.remoteAddress!) { avatarResult in
 						DispatchQueue.main.async {
+							let oldModel = self.avatarModel
 							self.avatarModel = avatarResult
+							CoreContext.shared.doOnCoreQueue { _ in
+								_ = oldModel
+							}
 						}
 					}
 				}
@@ -363,6 +435,8 @@ class CallViewModel: ObservableObject {
 					self.isRecording = isRecordingTmp
 					self.isPaused = isPausedTmp
 					self.timeElapsed = timeElapsedTmp
+					self.micVuMeterLevel = 0
+					self.speakerVuMeterLevel = 0
 					
 					self.isRemoteDeviceTrusted = isRemoteDeviceTrustedTmp
 					self.activeSpeakerParticipant = nil
@@ -400,37 +474,41 @@ class CallViewModel: ObservableObject {
 					}
 				}
 				
-				self.callDelegate = CallDelegateStub(onEncryptionChanged: { (_: Call, _: Bool, _: String) in
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                        self.updateEncryption(withToast: false)
-                    }
-					if self.currentCall != nil {
-						self.callMediaEncryptionModel.update(call: self.currentCall!)
-					}
-				}, onAuthenticationTokenVerified: { (_, verified: Bool) in
-					Log.warn("[CallViewModel][ZRTPPopup] Notified that authentication token is \(verified ? "verified" : "not verified!")")
-					if verified {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                            self.updateEncryption(withToast: true)
-                            if self.currentCall != nil {
-                                self.callMediaEncryptionModel.update(call: self.currentCall!)
-                            }
-                        }
-					} else {
-                        DispatchQueue.main.async {
-                            self.isNotVerified = true
-                            self.zrtpPopupDisplayed = true
-                        }
-					}
-				}, onStatsUpdated: { (_: Call, stats: CallStats) in
-					DispatchQueue.main.async {
+				self.callDelegate = CallDelegateStub(onEncryptionChanged: { [weak self] (_: Call, _: Bool, _: String) in
+				guard let self = self else { return }
+				DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+					self.updateEncryption(withToast: false)
+				}
+				if self.currentCall != nil {
+					self.callMediaEncryptionModel.update(call: self.currentCall!)
+				}
+			}, onAuthenticationTokenVerified: { [weak self] (_, verified: Bool) in
+				guard let self = self else { return }
+				Log.warn("[CallViewModel][ZRTPPopup] Notified that authentication token is \(verified ? "verified" : "not verified!")")
+				if verified {
+					DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+						self.updateEncryption(withToast: true)
 						if self.currentCall != nil {
-							self.callStatsModel.update(call: self.currentCall!, stats: stats)
+							self.callMediaEncryptionModel.update(call: self.currentCall!)
 						}
 					}
-				})
+				} else {
+					DispatchQueue.main.async {
+						self.isNotVerified = true
+						self.zrtpPopupDisplayed = true
+					}
+				}
+			}, onStatsUpdated: { [weak self] (_: Call, stats: CallStats) in
+				guard let self = self else { return }
+				DispatchQueue.main.async {
+					if self.currentCall != nil {
+						self.callStatsModel.update(call: self.currentCall!, stats: stats)
+					}
+				}
+			})
 				self.currentCall!.addDelegate(delegate: self.callDelegate!)
 				self.updateCallQualityIcon()
+				self.startVuMeterUpdates()
 			}
 		}
 	}
@@ -551,7 +629,8 @@ class CallViewModel: ObservableObject {
 	
 	func waitingForCreatedStateConference() {
 		if let conference = self.currentCall?.conference {
-			self.waitingForConferenceDelegate = ConferenceDelegateStub(onStateChanged: { (_: Conference, newState: Conference.State) in
+			self.waitingForConferenceDelegate = ConferenceDelegateStub(onStateChanged: { [weak self] (_: Conference, newState: Conference.State) in
+				guard let self = self else { return }
 				if newState == .Created {
 					DispatchQueue.main.async {
 						self.getConference()
@@ -566,7 +645,8 @@ class CallViewModel: ObservableObject {
 		coreContext.doOnCoreQueue { _ in
 			guard let conference = self.currentCall?.conference else { return }
 			
-			self.conferenceDelegate = ConferenceDelegateStub(onParticipantDeviceAdded: { (conference: Conference, participantDevice: ParticipantDevice) in
+			self.conferenceDelegate = ConferenceDelegateStub(onParticipantDeviceAdded: { [weak self] (conference: Conference, participantDevice: ParticipantDevice) in
+				guard let self = self else { return }
 				if participantDevice.address != nil {
 					var participantListTmp: [ParticipantModel] = []
 					conference.participantDeviceList.forEach({ pDevice in
@@ -646,7 +726,8 @@ class CallViewModel: ObservableObject {
 						self.participantList = participantListTmp
 					}
 				}
-			}, onParticipantDeviceRemoved: { (conference: Conference, participantDevice: ParticipantDevice) in
+			}, onParticipantDeviceRemoved: { [weak self] (conference: Conference, participantDevice: ParticipantDevice) in
+				guard let self = self else { return }
 				if participantDevice.address != nil {
 					var participantListTmp: [ParticipantModel] = []
 					conference.participantDeviceList.forEach({ pDevice in
@@ -677,7 +758,8 @@ class CallViewModel: ObservableObject {
 						}
 					}
 				}
-			}, onParticipantAdminStatusChanged: { (_: Conference, participant: Participant) in
+			}, onParticipantAdminStatusChanged: { [weak self] (_: Conference, participant: Participant) in
+				guard let self = self else { return }
 				let isAdmin = participant.isAdmin
 				if self.myParticipantModel != nil && self.myParticipantModel!.address.clone()!.equal(address2: participant.address!) {
 					DispatchQueue.main.async {
@@ -691,7 +773,8 @@ class CallViewModel: ObservableObject {
 						}
 					}
 				})
-			}, onParticipantDeviceStateChanged: { (_: Conference, device: ParticipantDevice, state: ParticipantDevice.State) in
+			}, onParticipantDeviceStateChanged: { [weak self] (_: Conference, device: ParticipantDevice, state: ParticipantDevice.State) in
+				guard let self = self else { return }
 				Log.info(
 					"[CallViewModel] Participant device \(device.address!.asStringUriOnly()) state changed \(state)"
 				)
@@ -709,7 +792,8 @@ class CallViewModel: ObservableObject {
 						}
 					}
 				})
-			}, onParticipantDeviceScreenSharingChanged: { (_: Conference, device: ParticipantDevice, enabled: Bool) in
+			}, onParticipantDeviceScreenSharingChanged: { [weak self] (_: Conference, device: ParticipantDevice, enabled: Bool) in
+				guard let self = self else { return }
 				self.toggleVideoMode(isAudioOnlyMode: false)
 				
                 let activeSpeakerParticipantTmp = ParticipantModel(
@@ -759,7 +843,8 @@ class CallViewModel: ObservableObject {
                     self.activeSpeakerName = activeSpeakerNameTmp
                     self.participantList = participantListTmp
                 }
-			} , onParticipantDeviceIsSpeakingChanged: { (_: Conference, device: ParticipantDevice, isSpeaking: Bool) in
+			} , onParticipantDeviceIsSpeakingChanged: { [weak self] (_: Conference, device: ParticipantDevice, isSpeaking: Bool) in
+				guard let self = self else { return }
 				let isSpeaking = device.isSpeaking
 				if self.myParticipantModel != nil && self.myParticipantModel!.address.clone()!.equal(address2: device.address!) {
 					DispatchQueue.main.async {
@@ -773,7 +858,8 @@ class CallViewModel: ObservableObject {
 						}
 					}
 				})
-			}, onParticipantDeviceIsMuted: { (_: Conference, device: ParticipantDevice, isMuted: Bool) in
+			}, onParticipantDeviceIsMuted: { [weak self] (_: Conference, device: ParticipantDevice, isMuted: Bool) in
+				guard let self = self else { return }
 				if self.activeSpeakerParticipant != nil && self.activeSpeakerParticipant!.address.equal(address2: device.address!) {
 					DispatchQueue.main.async {
 						self.activeSpeakerParticipant!.isMuted = isMuted
@@ -786,7 +872,8 @@ class CallViewModel: ObservableObject {
 						}
 					}
 				})
-			}, onActiveSpeakerParticipantDevice: { (conference: Conference, participantDevice: ParticipantDevice?) in
+			}, onActiveSpeakerParticipantDevice: { [weak self] (conference: Conference, participantDevice: ParticipantDevice?) in
+				guard let self = self else { return }
 				if participantDevice != nil && participantDevice!.address != nil {
 					let activeSpeakerParticipantBis = self.activeSpeakerParticipant
 					
@@ -884,19 +971,15 @@ class CallViewModel: ObservableObject {
 	func toggleMuteMicrophone() {
 		coreContext.doOnCoreQueue { core in
 			if self.currentCall != nil {
-				if !core.micEnabled && !self.currentCall!.microphoneMuted {
-					core.micEnabled = true
-				} else {
-					self.currentCall!.microphoneMuted = !self.currentCall!.microphoneMuted
-				}
+				let micMuttedTmp = !(self.currentCall!.microphoneMuted || !core.micEnabled)
+				self.telecomManager.setMicMuted(core: core, call: self.currentCall!, muted: micMuttedTmp)
 				
-				let micMuttedTmp = self.currentCall!.microphoneMuted || !core.micEnabled
 				DispatchQueue.main.async {
 					self.micMutted = micMuttedTmp
 				}
 				
 				Log.info(
-					"[CallViewModel] Microphone mute switch \(self.micMutted)"
+					"[CallViewModel] Microphone mute switch \(micMuttedTmp)"
 				)
 			}
 		}
@@ -1263,38 +1346,48 @@ class CallViewModel: ObservableObject {
 		}
 	}
 	
+	// Both are called from the transfer confirmation popup on the main thread; the call objects
+	// must only be touched on the core queue (#32, same class of bug as #48).
 	func blindTransferCallTo(toAddress: Address) {
-		if self.currentCall != nil && self.currentCall!.remoteAddress != nil {
+		coreContext.doOnCoreQueue { _ in
+			guard let currentCall = self.currentCall, let remoteAddress = currentCall.remoteAddress else {
+				Log.error("[CallViewModel] No current call to blindly transfer to \(toAddress.asStringUriOnly())")
+				return
+			}
 			Log.info(
-				"[CallViewModel] Call \(self.currentCall!.remoteAddress!.asStringUriOnly()) is being blindly transferred to \(toAddress.asStringUriOnly())"
+				"[CallViewModel] Call \(remoteAddress.asStringUriOnly()) is being blindly transferred to \(toAddress.asStringUriOnly())"
 			)
 			
 			do {
-				try self.currentCall!.transferTo(referTo: toAddress)
+				try currentCall.transferTo(referTo: toAddress)
 				Log.info("[CallViewModel] Blind call transfer is successful")
-			} catch _ {
+			} catch {
 				DispatchQueue.main.async {
 					ToastViewModel.shared.show("Failed_toast_call_transfer_failed")
 				}
-				Log.error("[CallViewModel] Failed to make blind call transfer!")
+				Log.error("[CallViewModel] Failed to make blind call transfer: \(error)")
 			}
 		}
 	}
 	
 	func attendedTransferCallTo(to: Call) {
-		if self.currentCall != nil && self.currentCall!.remoteAddress != nil {
+		coreContext.doOnCoreQueue { _ in
+			guard let currentCall = self.currentCall, let remoteAddress = currentCall.remoteAddress else {
+				Log.error("[CallViewModel] No current call to transfer to \(to.remoteAddress?.asStringUriOnly() ?? "")")
+				return
+			}
 			Log.info(
-				"[CallViewModel] Call \(self.currentCall!.remoteAddress!.asStringUriOnly()) is being transferred to \(to.remoteAddress?.asStringUriOnly() ?? "")"
+				"[CallViewModel] Call \(remoteAddress.asStringUriOnly()) is being transferred (attended) to \(to.remoteAddress?.asStringUriOnly() ?? "") in state [\(to.state)]"
 			)
 			
 			do {
-				try self.currentCall!.transferToAnother(dest: to)
-				Log.info("[CallViewModel] Blind call transfer is successful")
-			} catch _ {
+				try currentCall.transferToAnother(dest: to)
+				Log.info("[CallViewModel] Attended call transfer is successful")
+			} catch {
 				DispatchQueue.main.async {
 					ToastViewModel.shared.show("Failed_toast_call_transfer_failed")
 				}
-				Log.error("[CallViewModel] Failed to make blind call transfer!")
+				Log.error("[CallViewModel] Failed to make attended call transfer: \(error)")
 			}
 		}
 	}
@@ -1343,6 +1436,54 @@ class CallViewModel: ObservableObject {
 					
 					if core.callsNb > 0 {
 						self.updateCallQualityIcon()
+					}
+				}
+			}
+		}
+	}
+	
+	private static let vuMeterMin: Float = -20
+	private static let vuMeterMax: Float = 0
+	
+	func computeVuMeterValue(volume: Float) -> Float {
+		if volume < CallViewModel.vuMeterMin { return 0 }
+		if volume > CallViewModel.vuMeterMax { return 1 }
+		return (volume - CallViewModel.vuMeterMin) / (CallViewModel.vuMeterMax - CallViewModel.vuMeterMin)
+	}
+	
+	func startVuMeterUpdates() {
+		guard !vuMeterUpdatesRunning else { return }
+		vuMeterUpdatesRunning = true
+		updateVuMeters()
+	}
+	
+	private func updateVuMeters() {
+		guard vuMeterUpdatesRunning else { return }
+		
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+			self.coreContext.doOnCoreQueue { core in
+				if self.currentCall != nil && core.callsNb > 0 {
+					if AppServices.corePreferences.showMicSpeakerVuMeter {
+						let recordVolume = self.currentCall!.recordVolume
+						let playVolume = self.currentCall!.playVolume
+						
+						DispatchQueue.main.async {
+							self.micVuMeterLevel = self.computeVuMeterValue(volume: recordVolume)
+							self.speakerVuMeterLevel = self.computeVuMeterValue(volume: playVolume)
+						}
+					} else {
+						DispatchQueue.main.async {
+							self.micVuMeterLevel = 0
+							self.speakerVuMeterLevel = 0
+						}
+					}
+					
+					self.updateVuMeters()
+				} else {
+					self.vuMeterUpdatesRunning = false
+					DispatchQueue.main.async {
+						self.micVuMeterLevel = 0
+						self.speakerVuMeterLevel = 0
 					}
 				}
 			}
@@ -1426,13 +1567,10 @@ class CallViewModel: ObservableObject {
 			existingConversation = call.conference?.chatRoom
 		} else {
 			let params = getChatRoomParams(call: call)
-			let participants = [remoteAddress!]
-			existingConversation = call.core?.searchChatRoom(
-				params: params,
-				localAddr: localAddress,
-				remoteAddr: nil,
-				participants: participants
-			)
+			let participants = [LinphoneUtils.getChatPeerAddress(address: remoteAddress!, account: localAddress.flatMap { LinphoneUtils.getAccountForAddress(address: $0) })]
+			existingConversation = call.core.flatMap {
+				LinphoneUtils.searchOneToOneChatRoom(core: $0, params: params, localAddress: localAddress, participants: participants)
+			}
 		}
 		
 		if existingConversation != nil {
@@ -1446,7 +1584,7 @@ class CallViewModel: ObservableObject {
 	
 	func createCurrentCallConversation(call: Call) {
 		if let remoteAddress = call.remoteAddress {
-			let participants = [remoteAddress]
+			let participants = [LinphoneUtils.getChatPeerAddress(address: remoteAddress, account: (call.callLog?.localAddress).flatMap { LinphoneUtils.getAccountForAddress(address: $0) })]
 			let core = call.core
 			DispatchQueue.main.async {
 				self.operationInProgress = true
@@ -1495,58 +1633,17 @@ class CallViewModel: ObservableObject {
 	}
 	
 	func getChatRoomParams(call: Call) -> ConferenceParams? {
-		let localAddress = call.callLog?.localAddress
 		let remoteAddress = call.remoteAddress
-		let core = call.core
-		if let account = LinphoneUtils.getAccountForAddress(address: localAddress!) ?? LinphoneUtils.getDefaultAccount() {
-			do {
-				let params = try coreContext.mCore.createConferenceParams(conference: call.conference)
-				params.chatEnabled = true
-				params.groupEnabled = false
-				params.subject = NSLocalizedString("conversation_one_to_one_hidden_subject", comment: "")
-				params.account = account
-				
-				if let chatParams = params.chatParams {
-					chatParams.ephemeralLifetime = 0 // Make sure ephemeral is disabled by default
-					
-					let sameDomain = remoteAddress?.domain == AppServices.corePreferences.defaultDomain && remoteAddress?.domain == account.params?.domain
-					if account.params != nil && (account.params!.instantMessagingEncryptionMandatory && sameDomain) {
-						Log.info(
-							"\(CallViewModel.TAG) Account is in secure mode & domain matches, requesting E2E encryption"
-						)
-						chatParams.backend = ChatRoom.Backend.FlexisipChat
-						params.securityLevel = Conference.SecurityLevel.EndToEnd
-					} else if account.params != nil && !account.params!.instantMessagingEncryptionMandatory {
-						if core != nil && LinphoneUtils.isEndToEndEncryptedChatAvailable(core: core!) {
-							Log.info(
-								"\(CallViewModel.TAG) Account is in interop mode but LIME is available, requesting E2E encryption"
-							)
-							chatParams.backend = ChatRoom.Backend.FlexisipChat
-							params.securityLevel = Conference.SecurityLevel.EndToEnd
-						} else {
-							Log.info(
-								"\(CallViewModel.TAG) Account is in interop mode but LIME isn't available, disabling E2E encryption"
-							)
-							chatParams.backend = ChatRoom.Backend.Basic
-							params.securityLevel = Conference.SecurityLevel.None
-						}
-					} else {
-						Log.error(
-							"\(CallViewModel.TAG) Account is in secure mode, can't chat with SIP address of different domain \(remoteAddress?.asStringUriOnly() ?? "")"
-						)
-						return nil
-					}
-					return params
-				} else {
-					return nil
-				}
-			} catch {
-				Log.error("\(CallViewModel.TAG) Can't create ConferenceParams \(remoteAddress?.asStringUriOnly() ?? "")")
-				return nil
-			}
-		} else {
+		let params = remoteAddress != nil
+			? LinphoneUtils.getChatRoomParamsForOneToOneConversationWithAddress(address: remoteAddress!, conference: call.conference)
+			: nil
+		if params == nil {
+			Log.error(
+				"\(CallViewModel.TAG) Account is in secure mode, can't chat with SIP address of different domain \(remoteAddress?.asStringUriOnly() ?? "")"
+			)
 			return nil
 		}
+		return params
 	}
 	
 	func goToConversation(model: ConversationModel) {
@@ -1568,7 +1665,8 @@ class CallViewModel: ObservableObject {
 	}
 	
 	func chatRoomAddDelegate(core: Core, chatRoom: ChatRoom) {
-		self.chatRoomDelegate = ChatRoomDelegateStub(onStateChanged: { (chatRoom: ChatRoom, state: ChatRoom.State) in
+		self.chatRoomDelegate = ChatRoomDelegateStub(onStateChanged: { [weak self] (chatRoom: ChatRoom, state: ChatRoom.State) in
+			guard let self = self else { return }
 			let state = chatRoom.state
 			let id = LinphoneUtils.getChatRoomId(room: chatRoom)
 			if state == ChatRoom.State.CreationFailed {
@@ -1580,7 +1678,8 @@ class CallViewModel: ObservableObject {
 					ToastViewModel.shared.show("Failed_to_create_conversation_error")
 				}
 			}
-		}, onConferenceJoined: { (chatRoom: ChatRoom, _: EventLog) in
+		}, onConferenceJoined: { [weak self] (chatRoom: ChatRoom, _: EventLog) in
+			guard let self = self else { return }
 			let state = chatRoom.state
 			let id = LinphoneUtils.getChatRoomId(room: chatRoom)
 			Log.info("\(StartConversationViewModel.TAG) Conversation \(id) \(chatRoom.subject ?? "") state changed: \(state)")
@@ -1620,8 +1719,9 @@ class CallViewModel: ObservableObject {
 	
 	func changeDisplayedChatRoom(conversationModel: ConversationModel) {
 		CoreContext.shared.doOnCoreQueue { core in
-			let nilParams: ConferenceParams? = nil
-			if let newChatRoom = core.searchChatRoom(params: nilParams, localAddr: nil, remoteAddr: conversationModel.chatRoom.peerAddress, participants: nil) {
+			// By identifier: a search by peer ignores the scheme and can return the conversation
+			// under the other scheme when both exist.
+			if let newChatRoom = core.searchChatRoomByIdentifier(identifier: conversationModel.id) {
 				if LinphoneUtils.getChatRoomId(room: newChatRoom) == conversationModel.id {
 					if self.sharedMainViewModel.displayedConversation == nil {
 						DispatchQueue.main.async {

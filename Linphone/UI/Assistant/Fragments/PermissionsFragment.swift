@@ -25,6 +25,12 @@ struct PermissionsFragment: View {
 	
 	@Environment(\.dismiss) var dismiss
 	
+	// #23: the contacts row offers "No" / "Import contacts" unless provisioning turned import off.
+	@State private var showContactsChoice = AppServices.corePreferences.showImportNativeContactsChoice
+	// nil until the user picks; then whether they chose to import.
+	@State private var contactsChoice: Bool? = AppServices.corePreferences.importNativeContactsChosenByUser
+		? AppServices.corePreferences.importNativeContacts : nil
+	
 	var body: some View {
 		GeometryReader { geometry in
 			if #available(iOS 16.4, *) {
@@ -101,22 +107,84 @@ struct PermissionsFragment: View {
 				}
 				.padding(.bottom)
 				
-				HStack {
-					HStack(alignment: .center) {
-						Image("address-book")
-							.renderingMode(.template)
-							.resizable()
-							.foregroundStyle(Color.grayMain2c500)
-							.frame(width: 20, height: 20, alignment: .leading)
-					}
-					.padding(16)
-					.background(Color.grayMain2c200)
-					.cornerRadius(40)
-					Text(.init(String(format: String(localized: "assistant_permissions_read_contacts_title"), Bundle.main.displayName)))
-						.default_text_style(styleSize: 15)
+				if showContactsChoice {
+					HStack {
+						HStack(alignment: .center) {
+							Image("address-book")
+								.renderingMode(.template)
+								.resizable()
+								.foregroundStyle(Color.grayMain2c500)
+								.frame(width: 20, height: 20, alignment: .leading)
+						}
+						.padding(16)
+						.background(Color.grayMain2c200)
+						.cornerRadius(40)
+						
+						VStack(alignment: .leading, spacing: 8) {
+							Text(.init(String(format: String(localized: "assistant_permissions_read_contacts_title"), Bundle.main.displayName)))
+								.default_text_style(styleSize: 15)
+							
+							if let importContacts = contactsChoice {
+								HStack(spacing: 6) {
+									Image(importContacts ? "check" : "x")
+										.renderingMode(.template)
+										.resizable()
+										.foregroundStyle(Color.grayMain2c500)
+										.frame(width: 16, height: 16)
+									
+									if importContacts {
+										Text("assistant_permissions_contacts_import_chosen")
+											.default_text_style(styleSize: 14)
+									} else {
+										Text("assistant_permissions_contacts_import_skipped")
+											.default_text_style(styleSize: 14)
+									}
+								}
+								.accessibilityIdentifier("permissions_contacts_choice_status")
+							} else {
+								HStack(spacing: 10) {
+									Button {
+										permissionManager.chooseNotToImportContacts()
+										withAnimation {
+											contactsChoice = false
+										}
+									} label: {
+										Text("assistant_permissions_contacts_import_no")
+											.default_text_style_orange_600(styleSize: 15)
+											.frame(height: 20)
+									}
+									.padding(.horizontal, 16)
+									.padding(.vertical, 6)
+									.cornerRadius(60)
+									.overlay(
+										RoundedRectangle(cornerRadius: 60)
+											.inset(by: 0.5)
+											.stroke(Color.orangeMain500, lineWidth: 1)
+									)
+									.accessibilityIdentifier("permissions_contacts_no_button")
+									
+									Button {
+										permissionManager.chooseToImportContacts()
+										withAnimation {
+											contactsChoice = true
+										}
+									} label: {
+										Text("assistant_permissions_contacts_import_yes")
+											.default_text_style_white_600(styleSize: 15)
+											.frame(height: 20)
+									}
+									.padding(.horizontal, 16)
+									.padding(.vertical, 6)
+									.background(Color.orangeMain500)
+									.cornerRadius(60)
+									.accessibilityIdentifier("permissions_contacts_import_button")
+								}
+							}
+						}
 						.padding(.leading, 10)
+					}
+					.padding(.bottom)
 				}
-				.padding(.bottom)
 				
 				HStack {
 					HStack(alignment: .center) {

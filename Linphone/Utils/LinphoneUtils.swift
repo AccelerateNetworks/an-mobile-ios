@@ -19,6 +19,7 @@
 
 import Foundation
 import linphonesw
+import PhoneNumberKit
 
 class LinphoneUtils: NSObject {
 	static let RECORDING_FILE_NAME_HEADER = "call_recording_sip_"
@@ -70,7 +71,184 @@ class LinphoneUtils: NSObject {
 		return	account?.params?.useInternationalPrefixForCallsAndChats == true 
 		|| core.defaultAccount?.params?.useInternationalPrefixForCallsAndChats == true
 	}
+
+	private static let phoneNumberUtility = PhoneNumberUtility()
+
+	/// Parses `number` in the account's country with libphonenumber's rules. Returns nil when the
+	/// number isn't valid there, instead of trimming it to fit as liblinphone's dial plan does.
+	public class func getE164(number: String, account: Account) -> String? {
+		guard let parsed = try? phoneNumberUtility.parse(number, withRegion: getCountryIso(account: account), ignoreType: false) else {
+			return nil
+		}
+		return phoneNumberUtility.format(parsed, toType: .e164)
+	}
+
+	private class func getCountryIso(account: Account) -> String {
+		if let iso = account.params?.internationalPrefixIsoCountryCode, iso.count == 2 {
+			return iso
+		}
+		let prefix = account.params?.internationalPrefix ?? ""
+		if prefix.isEmpty || prefix == "1" {
+			return "US"
+		}
+		return Factory.Instance.dialPlans.first(where: { $0.countryCallingCode == prefix })?.isoCountryCode ?? "US"
+	}
+
+	/// Use instead of Core.interpretUrl for typed and contact input. When liblinphone applies the
+	/// international prefix it keeps only the last national-length digits, so a mistyped
+	/// 42533383589 would become +12533383589. Here a valid number becomes E.164 and anything else
+	/// is kept as typed. Must be called on the core queue.
+	public class func interpretUrl(core: Core, url: String, account: Account? = nil) -> Address? {
+		let applyPrefix = applyInternationalPrefix(core: core, account: account)
+		guard applyPrefix, let account = account ?? getDefaultAccount(), account.isPhoneNumber(username: url) else {
+			return core.interpretUrl(url: url, applyInternationalPrefix: applyPrefix)
+		}
+		guard let e164 = getE164(number: url, account: account) else {
+			return core.interpretUrl(url: url, applyInternationalPrefix: false)
+		}
+		guard let address = account.params?.identityAddress?.clone(),
+			  (try? address.setUsername(newValue: e164)) != nil,
+			  (try? address.setDisplayname(newValue: nil)) != nil else {
+			return core.interpretUrl(url: e164, applyInternationalPrefix: false)
+		}
+		address.clean()
+		return address
+	}
+
+	/// AN's messaging service delivers inbound texts from, and keys server-side threads on, a
+	/// +1 number's E.164 form without the plus (14253338358), under the scheme in
+	/// [app] chat_peer_scheme ("sip", the default, or "sips") whatever the account's identity uses;
+	/// it must match the server's, as liblinphone treats sip: and sips: peers as different
+	/// conversations. Other countries' numbers are returned unchanged. A 1-on-1 conversation must
+	/// be both searched for and created with the address returned here, or it splits from its
+	/// inbound half.
+	/// Must be called on the core queue.
+	public class func getChatPeerAddress(address: Address, account: Account? = nil) -> Address {
+		guard let account = account ?? getDefaultAccount(),
+			  account.params?.useInternationalPrefixForCallsAndChats == true,
+			  let username = address.username,
+			  address.domain?.caseInsensitiveCompare(account.params?.domain ?? "") == .orderedSame,
+			  account.isPhoneNumber(username: username) else {
+			return address
+		}
+		guard let e164 = getE164(number: username, account: account) else {
+			Log.info("\(#function) [\(username)] isn't a valid number for the account's country, using it as typed for chat peer [\(address.asStringUriOnly())]")
+			return address
+		}
+		guard e164.hasPrefix("+1"),
+			  let peer = address.clone(),
+			  (try? peer.setUsername(newValue: String(e164.dropFirst()))) != nil else {
+			return address
+		}
+		peer.secure = isChatPeerSecure()
+		Log.info("\(#function) Using [\(peer.asStringUriOnly())] as chat peer for [\(address.asStringUriOnly())]")
+		return peer
+	}
+
+	/// Use instead of Core.searchChatRoom to find a 1-on-1 conversation with a participant from
+	/// getChatPeerAddress. The search matches participants ignoring the scheme, but incoming messages
+	/// are filed by exact scheme, so a basic conversation found under the other scheme is treated as
+	/// no match. Must be called on the core queue.
+	public class func searchOneToOneChatRoom(core: Core, params: ConferenceParams?, localAddress: Address?, participants: [Address]) -> ChatRoom? {
+		guard let chatRoom = core.searchChatRoom(params: params, localAddr: localAddress, remoteAddr: nil, participants: participants) else {
+			return nil
+		}
+		if let peer = participants.first,
+		   chatRoom.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
+		   let found = chatRoom.peerAddress,
+		   found.secure != peer.secure {
+			// The search returns its first match only. When conversations exist under both
+			// schemes it can return the other-scheme one, so look for the exact one directly.
+			let exact = core.chatRooms.first { room in
+				guard room.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
+					  room.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue),
+					  room.state != ChatRoom.State.Deleted,
+					  let roomPeer = room.peerAddress,
+					  roomPeer.weakEqual(address2: peer),
+					  roomPeer.secure == peer.secure else {
+					return false
+				}
+				if let localAddress = localAddress {
+					return room.localAddress?.weakEqual(address2: localAddress) ?? false
+				}
+				return true
+			}
+			if let exact = exact {
+				Log.info("\(#function) Found conversation [\(exact.peerAddress?.asStringUriOnly() ?? "")] for [\(peer.asStringUriOnly())] after skipping [\(found.asStringUriOnly())], its scheme differs")
+				return exact
+			}
+			Log.info("\(#function) Ignoring conversation [\(found.asStringUriOnly())] found for [\(peer.asStringUriOnly())], its scheme differs")
+			return nil
+		}
+		return chatRoom
+	}
+
+	private class func isChatPeerSecure() -> Bool {
+		return AppServices.config.getString(section: "app", key: "chat_peer_scheme", defaultString: "sip") == "sips"
+	}
+
+	/// Returns the chat peer that new messages for a basic 1-on-1 conversation go to, when the
+	/// conversation's peer is a chat peer address under the other scheme; nil otherwise.
+	/// Must be called on the core queue.
+	public class func getSupersedingChatPeer(chatRoom: ChatRoom) -> Address? {
+		guard chatRoom.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
+			  chatRoom.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue),
+			  let peer = chatRoom.peerAddress,
+			  peer.secure != isChatPeerSecure(),
+			  let username = peer.username,
+			  username.hasPrefix("1"),
+			  let account = chatRoom.account ?? getDefaultAccount(),
+			  peer.domain?.caseInsensitiveCompare(account.params?.domain ?? "") == .orderedSame,
+			  getE164(number: username, account: account) == "+" + username,
+			  let chatPeer = peer.clone() else {
+			return nil
+		}
+		chatPeer.secure = isChatPeerSecure()
+		return chatPeer
+	}
 	
+	/// Turns a typed vanity number such as "1-800-FLOWERS" into digits with the standard
+	/// keypad letter mapping (#34). Returns nil for anything that doesn't look like a number with
+	/// letters in it (SIP usernames, addresses, plain digits), so callers can use it as is.
+	public class func vanityNumberToDigits(_ input: String) -> String? {
+		let trimmed = input.trimmingCharacters(in: .whitespaces)
+		guard let first = trimmed.first, first.isASCII, first.isNumber || first == "+" else { return nil }
+		let keypad: [Character: Character] = [
+			"A": "2", "B": "2", "C": "2", "D": "3", "E": "3", "F": "3",
+			"G": "4", "H": "4", "I": "4", "J": "5", "K": "5", "L": "5",
+			"M": "6", "N": "6", "O": "6", "P": "7", "Q": "7", "R": "7", "S": "7",
+			"T": "8", "U": "8", "V": "8", "W": "9", "X": "9", "Y": "9", "Z": "9"
+		]
+		var digits = ""
+		var hasLetter = false
+		for char in trimmed {
+			if char.isASCII && (char.isNumber || char == "+" || char == "*" || char == "#") {
+				digits.append(char)
+			} else if char.isASCII, let digit = keypad[Character(char.uppercased())] {
+				digits.append(digit)
+				hasLetter = true
+			} else if char == " " || char == "-" || char == "." || char == "(" || char == ")" {
+				continue
+			} else {
+				return nil
+			}
+		}
+		return hasLetter ? digits : nil
+	}
+
+	/// Use instead of interpretUrl for what the user typed to place a call. A vanity number such as
+	/// 1-800-FLOWERS becomes its keypad digits only when those digits are a valid number for the
+	/// account's country; anything else, a SIP username such as 2fast4u included, is interpreted as
+	/// typed. Must be called on the core queue.
+	public class func interpretDialInput(core: Core, input: String, account: Account? = nil) -> Address? {
+		if let digits = vanityNumberToDigits(input),
+		   let dialAccount = account ?? getDefaultAccount(),
+		   getE164(number: digits, account: dialAccount) != nil {
+			return interpretUrl(core: core, url: digits, account: account)
+		}
+		return interpretUrl(core: core, url: input, account: account)
+	}
+
 	public class func isEndToEndEncryptedChatAvailable(core: Core) -> Bool {
 		return core.limeX3DhEnabled &&
 		core.defaultAccount?.params?.limeServerUrl != nil &&
@@ -103,6 +281,71 @@ class LinphoneUtils: NSObject {
 		return conferenceScheduler
 	}
 	
+	public class func getChatRoomParamsForMeetingInvitationsAndUpdates(core: Core) -> ConferenceParams? {
+		if let chatRoomParams = try? core.createConferenceParams(conference: nil) {
+			chatRoomParams.chatEnabled = true
+			chatRoomParams.groupEnabled = false
+			chatRoomParams.subject = "Meeting invitation" // Won't be used
+
+			if let chatParams = chatRoomParams.chatParams {
+				chatParams.ephemeralLifetime = 0 // Make sure ephemeral messages are disabled by default
+
+				if isEndToEndEncryptedChatAvailable(core: core) {
+					Log.info("\(#function) LIME is available, sending invitation through 1-1 E2E-encrypted chat rooms with each participant")
+
+					chatParams.backend = ChatRoom.Backend.FlexisipChat
+					chatRoomParams.securityLevel = Conference.SecurityLevel.EndToEnd
+				} else {
+					Log.warn("\(#function) LIME is not available, sending invitation through 1-1 clear-text chat rooms with each participant")
+
+					chatParams.backend = ChatRoom.Backend.Basic
+					chatRoomParams.securityLevel = Conference.SecurityLevel.None
+				}
+			}
+
+			return chatRoomParams
+		}
+
+		return nil
+	}
+
+	public class func getChatRoomParamsForOneToOneConversationWithAddress(address: Address, conference: Conference? = nil) -> ConferenceParams? {
+		guard let core = CoreContext.shared.mCore, let account = getDefaultAccount(), let accountParams = account.params else { return nil }
+
+		guard let params = try? core.createConferenceParams(conference: conference) else { return nil }
+		params.chatEnabled = true
+		params.groupEnabled = false
+		params.subject = NSLocalizedString("conversation_one_to_one_hidden_subject", comment: "")
+		params.account = account
+
+		guard let chatParams = params.chatParams else { return nil }
+		chatParams.ephemeralLifetime = 0 // Make sure ephemeral is disabled by default
+
+		let sameDomain = address.domain == AppServices.corePreferences.defaultDomain && address.domain == accountParams.domain
+		if accountParams.instantMessagingEncryptionMandatory && sameDomain {
+			Log.info("\(#function) Account is in secure mode & domain matches, requesting E2E encryption")
+			chatParams.backend = ChatRoom.Backend.FlexisipChat
+			params.securityLevel = Conference.SecurityLevel.EndToEnd
+		} else if !accountParams.instantMessagingEncryptionMandatory {
+			if isEndToEndEncryptedChatAvailable(core: core) {
+				Log.info("\(#function) Account is in interop mode but LIME is available, requesting E2E encryption")
+				chatParams.backend = ChatRoom.Backend.FlexisipChat
+				params.securityLevel = Conference.SecurityLevel.EndToEnd
+			} else if isGroupChatAvailable(core: core) {
+				Log.info("\(#function) Account is in interop mode but LIME isn't available, creating a Flexisip chat room without end-to-end encryption")
+				chatParams.backend = ChatRoom.Backend.FlexisipChat
+				params.securityLevel = Conference.SecurityLevel.None
+			} else {
+				Log.info("\(#function) Account is in interop mode but LIME isn't available, creating a SIP simple conversation")
+				chatParams.backend = ChatRoom.Backend.Basic
+				params.securityLevel = Conference.SecurityLevel.None
+			}
+		} else {
+			return nil
+		}
+		return params
+	}
+
 	public class func createGroupCall(core: Core, account: Account?, subject: String) -> Conference? {
 		do {
 			let conferenceParams = try core.createConferenceParams(conference: nil)
@@ -151,8 +394,76 @@ class LinphoneUtils: NSObject {
 		return cleaned.asStringUriOnly()
 	}
 
+	/// The phone number in a SIP address field entry, or nil. "4253338358", "sip:+1 425-333-8358@domain"
+	/// and "(425) 333.8358@domain" all qualify: the part before "@" (scheme removed) must be digits with
+	/// an optional leading "+", ignoring spaces, dashes, dots and parentheses (android #36).
+	public class func phoneNumberFromSipEntry(_ entry: String) -> String? {
+		var value = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+		for scheme in ["sips:", "sip:"] where value.lowercased().hasPrefix(scheme) {
+			value = String(value.dropFirst(scheme.count))
+			break
+		}
+		if let at = value.firstIndex(of: "@") {
+			value = String(value[..<at])
+		}
+		let separators: Set<Character> = [" ", "-", ".", "(", ")"]
+		value = String(value.filter { !separators.contains($0) })
+		let digits = value.hasPrefix("+") ? String(value.dropFirst()) : value
+		guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+			return nil
+		}
+		return value
+	}
+
+	/// The spellings a North American number may be stored or received under: +14253338358,
+	/// 14253338358 (how AN delivers texts) and 4253338358. Excludes `number` itself; empty for
+	/// anything that isn't a 10-digit, or 11-digit starting with 1, number (android #36).
+	public class func nanpPhoneNumberVariants(_ number: String) -> [String] {
+		guard let cleaned = phoneNumberFromSipEntry(number), !cleaned.contains("@") else { return [] }
+		let digits = cleaned.hasPrefix("+") ? String(cleaned.dropFirst()) : cleaned
+		let national: String
+		if digits.count == 10 && !cleaned.hasPrefix("+") {
+			national = digits
+		} else if digits.count == 11 && digits.hasPrefix("1") {
+			national = String(digits.dropFirst())
+		} else {
+			return []
+		}
+		return ["+1" + national, "1" + national, national].filter { $0 != number }
+	}
+
+	/// True when two phone numbers are the same once separators are ignored, including the NANP
+	/// +1 / 1 / national spellings.
+	public class func phoneNumbersMatch(_ first: String, _ second: String) -> Bool {
+		guard let lhs = phoneNumberFromSipEntry(first), let rhs = phoneNumberFromSipEntry(second) else {
+			return false
+		}
+		return lhs == rhs || nanpPhoneNumberVariants(lhs).contains(rhs)
+	}
+
+	/// Moves SIP address field entries that are really phone numbers to the phone numbers, skipping
+	/// numbers the contact already has (android #36). Other entries and their order are kept.
+	public class func movePhoneNumbersOutOfSipEntries(sipAddresses: [String], phoneNumbers: [String]) -> (sipAddresses: [String], phoneNumbers: [String]) {
+		var keptSipAddresses: [String] = []
+		var allPhoneNumbers = phoneNumbers
+		for entry in sipAddresses {
+			guard !entry.isEmpty, let number = phoneNumberFromSipEntry(entry) else {
+				keptSipAddresses.append(entry)
+				continue
+			}
+			if !allPhoneNumbers.contains(where: { phoneNumbersMatch($0, number) }) {
+				allPhoneNumbers.append(number)
+			}
+		}
+		return (keptSipAddresses, allPhoneNumbers)
+	}
+
 	public class func getDisplayAddress(address: Address) -> String {
 		let username = address.username ?? ""
+		if AppServices.corePreferences.hideSipAddresses && !username.isEmpty {
+			// AN: never show a full SIP URI when they are hidden, only the number/extension (android #25)
+			return username
+		}
 		if !AppServices.corePreferences.onlyDisplaySipUriUsername || username.isEmpty {
 			return getAddressAsCleanStringUriOnly(address: address)
 		}
@@ -173,5 +484,61 @@ class LinphoneUtils: NSObject {
 	
 	public class func isGroupChatAvailable(core: Core) -> Bool {
 		return core.defaultAccount?.params?.conferenceFactoryUri != nil
+	}
+	
+	public class func isCallLogMissed(callLog: CallLog) -> Bool {
+		return callLog.dir == .Incoming && (callLog.status == .Missed || callLog.status == .Aborted || callLog.status == .EarlyAborted)
+	}
+	
+	public class func jwtTokenToJson(token: String) -> [String: Any]? {
+		let parts = token.components(separatedBy: ".")
+		guard parts.count >= 2 else {
+			return nil
+		}
+		
+		var payload = parts[1]
+			.replacingOccurrences(of: "-", with: "+")
+			.replacingOccurrences(of: "_", with: "/")
+		let padding = (4 - payload.count % 4) % 4
+		if padding > 0 {
+			payload += String(repeating: "=", count: padding)
+		}
+		
+		guard let data = Data(base64Encoded: payload),
+			  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+			return nil
+		}
+		return json
+	}
+}
+
+/// The decisions behind Do not disturb (#22), kept apart from CallKit, the core and the
+/// notification center so they can be unit tested.
+enum DoNotDisturbPolicy {
+	enum IncomingCallAction: Equatable {
+		/// Handle the call as usual.
+		case ring
+		/// A VoIP push arrived but the INVITE has not yet. PushKit requires every VoIP push to be
+		/// reported to CallKit, so report the call and end it at once as unanswered.
+		case reportToCallKitAndEnd
+		/// The INVITE arrived: decline it with 486 Busy so the PBX moves on (voicemail, next device).
+		case declineBusy
+	}
+	
+	static func incomingCallAction(doNotDisturb: Bool, state: Call.State) -> IncomingCallAction {
+		guard doNotDisturb else { return .ring }
+		switch state {
+		case .PushIncomingReceived:
+			return .reportToCallKitAndEnd
+		case .IncomingReceived:
+			return .declineBusy
+		default:
+			return .ring
+		}
+	}
+	
+	/// Message notifications still arrive while Do not disturb is on, but silently.
+	static func playsMessageSound(doNotDisturb: Bool) -> Bool {
+		return !doNotDisturb
 	}
 }

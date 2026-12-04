@@ -352,6 +352,7 @@ struct ContentView: View {
 											}
 										})
 										.padding(.top)
+										.accessibilityIdentifier("bottom_bar_contacts_button")
 										
 										Spacer()
 										
@@ -544,7 +545,8 @@ struct ContentView: View {
                                                     
                                                     let account = coreContext.accounts[index]
                                                     let imagePath = account.getImagePath()
-                                                    let finalUrl = imagePath.appendingQueryItem("v", value: UUID().uuidString)
+                                                    let modDate = (try? FileManager.default.attributesOfItem(atPath: imagePath.path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+                                                    let finalUrl = imagePath.appendingQueryItem("v", value: String(modDate))
 
                                                     AsyncImage(url: finalUrl)
                                                         { image in
@@ -999,6 +1001,7 @@ struct ContentView: View {
 									})
 									.padding(.top)
 									.frame(width: 66)
+									.accessibilityIdentifier("bottom_bar_contacts_button")
 									
 									Spacer()
 									
@@ -1535,7 +1538,7 @@ struct ContentView: View {
 						}
 					}
 					
-					if let contactsListVM = contactsListViewModel, let displayedFriend = sharedMainViewModel.displayedFriend, isShowSipAddressesPopup {
+					if let contactsListVM = contactsListViewModel, let displayedFriend = sharedMainViewModel.displayedFriend, isShowSipAddressesPopup, !displayedFriend.addresses.isEmpty || !displayedFriend.phoneNumbersWithLabel.isEmpty {
 						SipAddressesPopup(
 							isShowSipAddressesPopup: $isShowSipAddressesPopup,
 							isShowSipAddressesPopupType: $isShowSipAddressesPopupType
@@ -2038,7 +2041,7 @@ struct ContentView: View {
                 accountProfileViewModel.defaultAccountModelIndex = CoreContext.shared.accounts.firstIndex(where: {$0.isDefaultAccount})
 								
 				accountProfileViewModel.accountError = CoreContext.shared.accounts.contains {
-					($0.registrationState == .Cleared && $0.isDefaultAccount) ||
+					($0.registrationState == .Cleared && $0.isDefaultAccount && UIApplication.shared.applicationState == .active) ||
 					$0.registrationState == .Failed
 				}
 				

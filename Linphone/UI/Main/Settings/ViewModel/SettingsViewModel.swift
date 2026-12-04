@@ -31,15 +31,19 @@ class SettingsViewModel: ObservableObject {
 	// @Published var preventScreenshots: Bool = false
 	
 	// Calls settings
+	@Published var doNotDisturb: Bool = false
 	@Published var adaptiveRateControl: Bool = false
 	@Published var enableVideo: Bool = false
 	@Published var autoRecord: Bool = false
+	@Published var showVuMeters: Bool = false
 	
 	// Conversations settings
 	@Published var autoDownload: Bool = false
 	@Published var hideNotificationContent: Bool = false
 	
 	// Contacts settings
+	@Published var importNativeContacts: Bool = true
+	@Published var showImportNativeContacts: Bool = false
 	@Published var ldapServers: [String] = []
 	@Published var cardDavFriendsLists: [String] = []
 	
@@ -83,9 +87,14 @@ class SettingsViewModel: ObservableObject {
 			
 			let enableVfsTmp = AppServices.corePreferences.vfsEnabled
 			
+			let doNotDisturbTmp = AppServices.corePreferences.doNotDisturb
 			let adaptiveRateControlTmp = core.adaptiveRateControlEnabled
 			let enableVideoTmp = core.videoEnabled
 			let autoRecordTmp = AppServices.corePreferences.automaticallyStartCallRecording
+			let showVuMetersTmp = AppServices.corePreferences.showMicSpeakerVuMeter
+			
+			let importNativeContactsTmp = AppServices.corePreferences.importNativeContacts
+			let showImportNativeContactsTmp = AppServices.corePreferences.showImportNativeContactsChoice
 			
 			let autoDownloadTmp = core.maxSizeForAutoDownloadIncomingFiles == 0
 			let hideNotificationContentTmp = !AppServices.corePreferences.showChatMessageContentInNotification
@@ -124,9 +133,14 @@ class SettingsViewModel: ObservableObject {
 			DispatchQueue.main.async {
 				self.enableVfs = enableVfsTmp
 				
+				self.doNotDisturb = doNotDisturbTmp
 				self.adaptiveRateControl = adaptiveRateControlTmp
 				self.enableVideo = enableVideoTmp
 				self.autoRecord = autoRecordTmp
+				self.showVuMeters = showVuMetersTmp
+				
+				self.importNativeContacts = importNativeContactsTmp
+				self.showImportNativeContacts = showImportNativeContactsTmp
 				
 				self.autoDownload = autoDownloadTmp
 				self.hideNotificationContent = hideNotificationContentTmp
@@ -223,15 +237,27 @@ class SettingsViewModel: ObservableObject {
 	func downloadAndApplyRemoteProvisioning() {
 		Log.info("\(SettingsViewModel.TAG) Updating remote provisioning URI now and then download/apply it")
 		
+		let input = self.remoteProvisioningUrl
 		CoreContext.shared.doOnCoreQueue { core in
-			if core.provisioningUri != self.remoteProvisioningUrl && !(core.provisioningUri == nil && self.remoteProvisioningUrl.isEmpty) {
-				try? core.setProvisioninguri(newValue: self.remoteProvisioningUrl)
-				
-				Log.info("\(SettingsViewModel.TAG) Restarting the Core to apply configuration changes")
-				core.stop()
-				Log.info("\(SettingsViewModel.TAG) Core has been stopped, restarting it")
-				try? core.start()
-				Log.info("\(SettingsViewModel.TAG) Core has been restarted")
+			if input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+				if core.provisioningUri != nil {
+					Log.info("\(SettingsViewModel.TAG) Clearing remote provisioning URI")
+					CoreContext.shared.disableRemoteProvisioning(core: core)
+				}
+				return
+			}
+
+			guard let url = ProvisioningUrl.parse(input) else {
+				Log.error("\(SettingsViewModel.TAG) Couldn't parse [\(input)] into a valid remote provisioning URL")
+				DispatchQueue.main.async {
+					ToastViewModel.shared.show("Failed_remote_provisioning_bad_uri")
+				}
+				return
+			}
+
+			if core.provisioningUri != url {
+				// CoreContext displays the outcome
+				CoreContext.shared.applyRemoteProvisioning(core: core, url: url)
 			}
 		}
 	}
@@ -421,6 +447,12 @@ class SettingsViewModel: ObservableObject {
 				AppServices.corePreferences.vfsEnabled = self.enableVfs
 			}
 			
+			if AppServices.corePreferences.doNotDisturb != self.doNotDisturb {
+				AppServices.corePreferences.doNotDisturb = self.doNotDisturb
+				Log.info("\(SettingsViewModel.TAG) Do not disturb turned \(self.doNotDisturb ? "on" : "off")")
+				SharedMainViewModel.shared.updateDoNotDisturb()
+			}
+			
 			if core.adaptiveRateControlEnabled != self.adaptiveRateControl {
 				core.adaptiveRateControlEnabled = self.adaptiveRateControl
 			}
@@ -432,6 +464,17 @@ class SettingsViewModel: ObservableObject {
 			
 			if AppServices.corePreferences.automaticallyStartCallRecording != self.autoRecord {
 				AppServices.corePreferences.automaticallyStartCallRecording = self.autoRecord
+			}
+			
+			if AppServices.corePreferences.showMicSpeakerVuMeter != self.showVuMeters {
+				AppServices.corePreferences.showMicSpeakerVuMeter = self.showVuMeters
+			}
+			
+			if AppServices.corePreferences.importNativeContacts != self.importNativeContacts {
+				AppServices.corePreferences.chooseImportNativeContacts(self.importNativeContacts)
+				Log.info("\(SettingsViewModel.TAG) Import of device contacts turned \(self.importNativeContacts ? "on" : "off")")
+				// Imports the device contacts, or clears the ones imported before (#23)
+				ContactsManager.shared.fetchContacts()
 			}
 			
 			if (core.maxSizeForAutoDownloadIncomingFiles == 0) != self.autoDownload {

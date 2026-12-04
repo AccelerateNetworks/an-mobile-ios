@@ -132,7 +132,11 @@ struct BottomSheetContent: View {
                     Button {
                         callViewModel.toggleMuteMicrophone()
                     } label: {
-                        HStack {
+                        ZStack {
+                            if AppServices.corePreferences.showMicSpeakerVuMeter {
+                                VuMeterView(percentage: CGFloat(callViewModel.micVuMeterLevel))
+                                    .frame(width: buttonSize, height: buttonSize)
+                            }
                             Image(callViewModel.micMutted ? "microphone-slash" : "microphone")
                                 .renderingMode(.template)
                                 .resizable()
@@ -162,7 +166,11 @@ struct BottomSheetContent: View {
                             }
                             
                         } label: {
-                            HStack {
+                            ZStack {
+                                if AppServices.corePreferences.showMicSpeakerVuMeter {
+                                    VuMeterView(percentage: CGFloat(callViewModel.speakerVuMeterLevel))
+                                        .frame(width: buttonSize, height: buttonSize)
+                                }
                                 Image(imageAudioRoute)
                                     .renderingMode(.template)
                                     .resizable()
@@ -228,6 +236,8 @@ struct BottomSheetContent: View {
 									Text("call_action_blind_transfer")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: basePortraitSize, height: buttonPortraitDimension)
 								
@@ -260,6 +270,8 @@ struct BottomSheetContent: View {
 									Text("call_action_start_new_call")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: basePortraitSize, height: buttonPortraitDimension)
 							} else {
@@ -371,6 +383,8 @@ struct BottomSheetContent: View {
 								Text("call_action_go_to_calls_list")
 									.foregroundStyle(.white)
 									.default_text_style(styleSize: 15)
+									.lineLimit(1)
+									.minimumScaleFactor(0.6)
 							}
 							.frame(width: basePortraitSize, height: buttonPortraitDimension)
 							
@@ -401,6 +415,8 @@ struct BottomSheetContent: View {
 									Text("call_action_show_dialer")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: basePortraitSize, height: buttonPortraitDimension)
 							} else {
@@ -426,6 +442,8 @@ struct BottomSheetContent: View {
 										Text("call_action_change_layout")
 											.foregroundStyle(.white)
 											.default_text_style(styleSize: 15)
+											.lineLimit(1)
+											.minimumScaleFactor(0.6)
 									}
 									.frame(width: basePortraitSize, height: buttonPortraitDimension)
 									
@@ -477,6 +495,8 @@ struct BottomSheetContent: View {
 									Text("call_action_show_messages")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: basePortraitSize, height: buttonPortraitDimension)
 							}
@@ -503,6 +523,8 @@ struct BottomSheetContent: View {
 									Text("call_action_pause_call")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: basePortraitSize, height: buttonPortraitDimension)
 								
@@ -536,6 +558,8 @@ struct BottomSheetContent: View {
 										Text("call_action_record_call")
 											.foregroundStyle(.white)
 											.default_text_style(styleSize: 15)
+											.lineLimit(1)
+											.minimumScaleFactor(0.6)
 									}
 									.frame(width: basePortraitSize, height: buttonPortraitDimension)
 									
@@ -567,6 +591,8 @@ struct BottomSheetContent: View {
 										Text("call_action_record_call")
 											.foregroundStyle(.white)
 											.default_text_style(styleSize: 15)
+											.lineLimit(1)
+											.minimumScaleFactor(0.6)
 									}
 									.frame(width: basePortraitSize, height: buttonPortraitDimension)
 									
@@ -595,6 +621,8 @@ struct BottomSheetContent: View {
 								Text("call_action_change_layout")
 									.foregroundStyle(.white)
 									.default_text_style(styleSize: 15)
+									.lineLimit(1)
+									.minimumScaleFactor(0.6)
 							}
 							.frame(width: basePortraitSize, height: buttonPortraitDimension)
 							.hidden()
@@ -619,6 +647,8 @@ struct BottomSheetContent: View {
 									Text("call_action_change_layout")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: basePortraitSize, height: buttonPortraitDimension)
 								.hidden()
@@ -657,6 +687,8 @@ struct BottomSheetContent: View {
 									Text("call_action_blind_transfer")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 								
@@ -689,6 +721,8 @@ struct BottomSheetContent: View {
 									Text("call_action_start_new_call")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 							} else {
@@ -803,6 +837,8 @@ struct BottomSheetContent: View {
 								Text("call_action_go_to_calls_list")
 									.foregroundStyle(.white)
 									.default_text_style(styleSize: 15)
+									.lineLimit(1)
+									.minimumScaleFactor(0.6)
 							}
 							.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 							
@@ -833,6 +869,8 @@ struct BottomSheetContent: View {
 									Text("call_action_show_dialer")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 							} else {
@@ -856,6 +894,8 @@ struct BottomSheetContent: View {
 									Text("call_action_change_layout")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 							}
@@ -898,6 +938,8 @@ struct BottomSheetContent: View {
 									Text("call_action_show_messages")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 							}
@@ -924,6 +966,8 @@ struct BottomSheetContent: View {
 									Text("call_action_pause_call")
 										.foregroundStyle(.white)
 										.default_text_style(styleSize: 15)
+										.lineLimit(1)
+										.minimumScaleFactor(0.6)
 								}
 								.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 								
@@ -957,6 +1001,8 @@ struct BottomSheetContent: View {
 										Text("call_action_record_call")
 											.foregroundStyle(.white)
 											.default_text_style(styleSize: 15)
+											.lineLimit(1)
+											.minimumScaleFactor(0.6)
 									}
 									.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 									
@@ -988,6 +1034,8 @@ struct BottomSheetContent: View {
 										Text("call_action_record_call")
 											.foregroundStyle(.white)
 											.default_text_style(styleSize: 15)
+											.lineLimit(1)
+											.minimumScaleFactor(0.6)
 									}
 									.frame(width: baseLandscapeSize, height: buttonLandscapeDimension)
 									
@@ -1118,5 +1166,24 @@ struct PressedButtonStyle: ButtonStyle {
 		.frame(width: buttonSize, height: buttonSize)
 		.background(configuration.isPressed ? .white : .clear)
 		.cornerRadius(40)
+	}
+}
+
+struct VuMeterView: View {
+	var percentage: CGFloat
+	
+	var body: some View {
+		GeometryReader { geo in
+			let size = min(geo.size.width, geo.size.height)
+			let clampedPercentage = max(0, min(1, percentage))
+			Circle()
+				.fill(Color.white.opacity(0.24))
+				.frame(width: size, height: size)
+				.mask(
+					Rectangle()
+						.frame(width: size, height: size * clampedPercentage)
+						.frame(width: size, height: size, alignment: .bottom)
+				)
+		}
 	}
 }

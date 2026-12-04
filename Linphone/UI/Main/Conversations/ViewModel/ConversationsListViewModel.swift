@@ -67,13 +67,18 @@ class ConversationsListViewModel: ObservableObject {
 	}
 	
 	func updateChatRoomsList() {
+		let conversationsListSnapshot = self.conversationsList
+		let avatarListModelSnapshot = self.contactsManager.avatarListModel
+		// Snapshot @Published element properties to avoid reading them on the core queue
+		let participantsByConversation = conversationsListSnapshot.map { (model: $0, participants: $0.participantsAddress) }
+		let avatarAddresses = avatarListModelSnapshot.map { (avatar: $0, address: $0.address) }
 		CoreContext.shared.doOnCoreQueue { _ in
-			if !self.conversationsList.isEmpty {
-				self.contactsManager.avatarListModel.forEach { contactAvatarModel in
-					self.conversationsList.forEach { conversationModel in
-						if conversationModel.participantsAddress.contains(contactAvatarModel.address) {
-							if conversationModel.isGroup && conversationModel.participantsAddress.count > 1 {
-								if let lastMessage = conversationModel.chatRoom.lastMessageInHistory, let fromAddress = lastMessage.fromAddress, fromAddress.asStringUriOnly().contains(contactAvatarModel.address) {
+			if !participantsByConversation.isEmpty {
+				avatarAddresses.forEach { contactAvatarModel, contactAddress in
+					participantsByConversation.forEach { conversationModel, participantsAddress in
+						if participantsAddress.contains(contactAddress) {
+							if conversationModel.isGroup && participantsAddress.count > 1 {
+								if let lastMessage = conversationModel.chatRoom.lastMessageInHistory, let fromAddress = lastMessage.fromAddress, fromAddress.asStringUriOnly().contains(contactAddress) {
 									var fromAddressFriend = self.contactsManager.getFriendWithAddress(address: fromAddress)?.name
 									
 									if !lastMessage.isOutgoing && lastMessage.chatRoom != nil && !lastMessage.chatRoom!.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue) {
@@ -94,32 +99,28 @@ class ConversationsListViewModel: ObservableObject {
 									
 									let lastMessagePrefixTextTmp = (fromAddressFriend ?? "")
 									
-									if let index = self.conversationsList.firstIndex(where: { $0.chatRoom === conversationModel.chatRoom }) {
-										DispatchQueue.main.async {
+									DispatchQueue.main.async {
+										if let index = self.conversationsList.firstIndex(where: { $0.chatRoom === conversationModel.chatRoom }) {
 											conversationModel.lastMessagePrefixText = lastMessagePrefixTextTmp
 											self.conversationsList[index].lastMessagePrefixText = lastMessagePrefixTextTmp
-										}
-									} else {
-										DispatchQueue.main.async {
+										} else {
 											conversationModel.lastMessagePrefixText = lastMessagePrefixTextTmp
 										}
 									}
 								}
-							} else if !conversationModel.isGroup, let firstParticipantAddress = conversationModel.participantsAddress.first, firstParticipantAddress.contains(contactAvatarModel.address) {
-								if let index = self.conversationsList.firstIndex(where: { $0.chatRoom === conversationModel.chatRoom }) {
-									DispatchQueue.main.async {
+							} else if !conversationModel.isGroup, let firstParticipantAddress = participantsAddress.first, firstParticipantAddress.contains(contactAddress) {
+								DispatchQueue.main.async {
+									if let index = self.conversationsList.firstIndex(where: { $0.chatRoom === conversationModel.chatRoom }) {
 										conversationModel.avatarModel = contactAvatarModel
 										conversationModel.subject = contactAvatarModel.name
 										self.conversationsList[index].avatarModel = contactAvatarModel
-									}
-								} else {
-									DispatchQueue.main.async {
+									} else {
 										conversationModel.avatarModel = contactAvatarModel
 										conversationModel.subject = contactAvatarModel.name
 									}
 								}
-                            }
-                        }
+							}
+						}
 					}
 				}
 			}
@@ -127,55 +128,55 @@ class ConversationsListViewModel: ObservableObject {
 	}
 	
 	func updateChatRoom(address: String) {
+		let conversationsListSnapshot = self.conversationsList
+		let avatarListModelSnapshot = self.contactsManager.avatarListModel
+		// Snapshot @Published element properties to avoid reading them on the core queue
+		let participantsByConversation = conversationsListSnapshot.map { (model: $0, participants: $0.participantsAddress) }
+		guard let contactAvatarModel = avatarListModelSnapshot.first(where: { $0.addresses.contains(address) }) else { return }
+		let contactAddress = contactAvatarModel.address
 		CoreContext.shared.doOnCoreQueue { _ in
-			if let contactAvatarModel = self.contactsManager.avatarListModel.first(where: { $0.addresses.contains(address) }) {
-				self.conversationsList.forEach { conversationModel in
-					if conversationModel.participantsAddress.contains(contactAvatarModel.address) {
-						if conversationModel.isGroup && conversationModel.participantsAddress.count > 1 {
-							if let lastMessage = conversationModel.chatRoom.lastMessageInHistory, let fromAddress = lastMessage.fromAddress, fromAddress.asStringUriOnly().contains(contactAvatarModel.address) {
-								var fromAddressFriend = self.contactsManager.getFriendWithAddress(address: fromAddress)?.name
-								
-								if !lastMessage.isOutgoing && lastMessage.chatRoom != nil && !lastMessage.chatRoom!.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue) {
-									if fromAddressFriend == nil {
-										if let displayName = fromAddress.displayName {
-											fromAddressFriend = displayName + ": "
-										} else if let username = fromAddress.username {
-											fromAddressFriend = username + ": "
-										} else {
-											fromAddressFriend = String(fromAddress.asStringUriOnly().dropFirst(4)) + ": "
-										}
+			participantsByConversation.forEach { conversationModel, participantsAddress in
+				if participantsAddress.contains(contactAddress) {
+					if conversationModel.isGroup && participantsAddress.count > 1 {
+						if let lastMessage = conversationModel.chatRoom.lastMessageInHistory, let fromAddress = lastMessage.fromAddress, fromAddress.asStringUriOnly().contains(contactAddress) {
+							var fromAddressFriend = self.contactsManager.getFriendWithAddress(address: fromAddress)?.name
+							
+							if !lastMessage.isOutgoing && lastMessage.chatRoom != nil && !lastMessage.chatRoom!.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue) {
+								if fromAddressFriend == nil {
+									if let displayName = fromAddress.displayName {
+										fromAddressFriend = displayName + ": "
+									} else if let username = fromAddress.username {
+										fromAddressFriend = username + ": "
 									} else {
-										fromAddressFriend! += ": "
+										fromAddressFriend = String(fromAddress.asStringUriOnly().dropFirst(4)) + ": "
 									}
 								} else {
-									fromAddressFriend = nil
-								}
-								
-								let lastMessagePrefixTextTmp = (fromAddressFriend ?? "")
-								
-								if let index = self.conversationsList.firstIndex(where: { $0.chatRoom === conversationModel.chatRoom }) {
-									DispatchQueue.main.async {
-										conversationModel.lastMessagePrefixText = lastMessagePrefixTextTmp
-										self.conversationsList[index].lastMessagePrefixText = lastMessagePrefixTextTmp
-									}
-								} else {
-									DispatchQueue.main.async {
-										conversationModel.lastMessagePrefixText = lastMessagePrefixTextTmp
-									}
-								}
-							}
-						} else if !conversationModel.isGroup, let firstParticipantAddress = conversationModel.participantsAddress.first, firstParticipantAddress.contains(contactAvatarModel.address) {
-							if let index = self.conversationsList.firstIndex(where: { $0.chatRoom === conversationModel.chatRoom }) {
-								DispatchQueue.main.async {
-									conversationModel.avatarModel = contactAvatarModel
-									conversationModel.subject = contactAvatarModel.name
-									self.conversationsList[index].avatarModel = contactAvatarModel
+									fromAddressFriend! += ": "
 								}
 							} else {
-								DispatchQueue.main.async {
-									conversationModel.avatarModel = contactAvatarModel
-									conversationModel.subject = contactAvatarModel.name
+								fromAddressFriend = nil
+							}
+							
+							let lastMessagePrefixTextTmp = (fromAddressFriend ?? "")
+							
+							DispatchQueue.main.async {
+								if let index = self.conversationsList.firstIndex(where: { $0.chatRoom === conversationModel.chatRoom }) {
+									conversationModel.lastMessagePrefixText = lastMessagePrefixTextTmp
+									self.conversationsList[index].lastMessagePrefixText = lastMessagePrefixTextTmp
+								} else {
+									conversationModel.lastMessagePrefixText = lastMessagePrefixTextTmp
 								}
+							}
+						}
+					} else if !conversationModel.isGroup, let firstParticipantAddress = participantsAddress.first, firstParticipantAddress.contains(contactAddress) {
+						DispatchQueue.main.async {
+							if let index = self.conversationsList.firstIndex(where: { $0.chatRoom === conversationModel.chatRoom }) {
+								conversationModel.avatarModel = contactAvatarModel
+								conversationModel.subject = contactAvatarModel.name
+								self.conversationsList[index].avatarModel = contactAvatarModel
+							} else {
+								conversationModel.avatarModel = contactAvatarModel
+								conversationModel.subject = contactAvatarModel.name
 							}
 						}
 					}
@@ -192,12 +193,11 @@ class ConversationsListViewModel: ObservableObject {
 					   let localAddress = chatRoom.localAddress,
 					   defaultAddress.weakEqual(address2: localAddress) {
 						let idTmp = LinphoneUtils.getChatRoomId(room: chatRoom)
-						let model = self.conversationsList.first(where: { $0.id == idTmp }) ?? ConversationModel(chatRoom: chatRoom)
+						let model = ConversationModel(chatRoom: chatRoom)
 						model.getContentTextMessage(chatRoom: chatRoom)
-						let index = self.conversationsList.firstIndex(where: { $0.id == idTmp })
 						DispatchQueue.main.async {
-							if index != nil {
-								self.conversationsList.remove(at: index!)
+							if let index = self.conversationsList.firstIndex(where: { $0.id == idTmp }) {
+								self.conversationsList.remove(at: index)
 							}
 							self.conversationsList.insert(model, at: 0)
 						}
@@ -208,15 +208,13 @@ class ConversationsListViewModel: ObservableObject {
 					   let localAddress = chatRoom.localAddress,
 					   defaultAddress.weakEqual(address2: localAddress) {
 						let idTmp = LinphoneUtils.getChatRoomId(room: chatRoom)
-						let model = self.conversationsList.first(where: { $0.id == idTmp }) ?? ConversationModel(chatRoom: chatRoom)
+						let model = ConversationModel(chatRoom: chatRoom)
 						model.getContentTextMessage(chatRoom: chatRoom)
-						let index = self.conversationsList.firstIndex(where: { $0.id == idTmp })
-						if index != nil {
-							self.conversationsList[index!].chatMessageRemoveDelegate()
-						}
+						model.chatMessageRemoveDelegate()
 						DispatchQueue.main.async {
-							if index != nil {
-								self.conversationsList.remove(at: index!)
+							if let index = self.conversationsList.firstIndex(where: { $0.id == idTmp }) {
+								self.conversationsList[index].chatMessageRemoveDelegate()
+								self.conversationsList.remove(at: index)
 							}
 							self.conversationsList.insert(model, at: 0)
 						}
@@ -224,10 +222,10 @@ class ConversationsListViewModel: ObservableObject {
 					}
 				}, onChatRoomRead: { (_: Core, chatRoom: ChatRoom) in
 					let idTmp = LinphoneUtils.getChatRoomId(room: chatRoom)
-					let model = self.conversationsList.first(where: { $0.id == idTmp }) ?? ConversationModel(chatRoom: chatRoom)
+					let model = ConversationModel(chatRoom: chatRoom)
 					model.getContentTextMessage(chatRoom: chatRoom)
-					if let index = self.conversationsList.firstIndex(where: { $0.id == idTmp }) {
-						DispatchQueue.main.async {
+					DispatchQueue.main.async {
+						if let index = self.conversationsList.firstIndex(where: { $0.id == idTmp }) {
 							self.conversationsList.remove(at: index)
 							self.conversationsList.insert(model, at: index)
 						}
@@ -251,8 +249,10 @@ class ConversationsListViewModel: ObservableObject {
 					}
 				}, onMessageRetracted: { (core: Core, chatRoom: ChatRoom, message: ChatMessage) in
 					let idTmp = LinphoneUtils.getChatRoomId(room: chatRoom)
-					let model = self.conversationsList.first(where: { $0.id == idTmp }) ?? ConversationModel(chatRoom: chatRoom)
-					model.getContentTextMessage(chatRoom: chatRoom)
+					DispatchQueue.main.async {
+						let model = self.conversationsList.first(where: { $0.id == idTmp }) ?? ConversationModel(chatRoom: chatRoom)
+						model.getContentTextMessage(chatRoom: chatRoom)
+					}
 					SharedMainViewModel.shared.updateUnreadMessagesCount()
 				}
 			)
@@ -279,49 +279,49 @@ class ConversationsListViewModel: ObservableObject {
 			return
 		}
 		
-		let currentList = conversationsList
-		let found = currentList.first(where: {$0.chatRoom.identifier == identifier})
-		if (found != nil) {
-			Log.warn("\(ConversationsListViewModel.TAG) Created chat room with identifier \(identifier ?? "Identifier error") is already in the list, skipping")
-			return
-		}
-		
-		if !currentFilter.isEmpty {
-			let filteredRooms = defaultAccount!.filterChatRooms(filter: currentFilter)
-			let found = filteredRooms.first(where: {$0.identifier == chatRoom.identifier})
-			if found == nil {
+		DispatchQueue.main.async {
+			let currentList = self.conversationsList
+			let found = currentList.first(where: {$0.chatRoom.identifier == identifier})
+			if (found != nil) {
+				Log.warn("\(ConversationsListViewModel.TAG) Created chat room with identifier \(identifier ?? "Identifier error") is already in the list, skipping")
 				return
 			}
-		}
-		
-		var newList: [ConversationModel] = []
-		let model = ConversationModel(chatRoom: chatRoom)
-		newList.append(model)
-		newList.append(contentsOf: currentList)
-		Log.info("\(ConversationsListViewModel.TAG) Adding chat room with identifier \(identifier ?? "Identifier error") to list")
-		
-		DispatchQueue.main.async {
+			
+			if !self.currentFilter.isEmpty {
+				let filteredRooms = defaultAccount!.filterChatRooms(filter: self.currentFilter)
+				let found = filteredRooms.first(where: {$0.identifier == chatRoom.identifier})
+				if found == nil {
+					return
+				}
+			}
+			
+			var newList: [ConversationModel] = []
+			let model = ConversationModel(chatRoom: chatRoom)
+			newList.append(model)
+			newList.append(contentsOf: currentList)
+			Log.info("\(ConversationsListViewModel.TAG) Adding chat room with identifier \(identifier ?? "Identifier error") to list")
+			
 			self.conversationsList = newList
 		}
 	}
-	
+
 	private func removeChatRoom(chatRoom: ChatRoom) {
-		let currentList = conversationsList
 		let identifier = chatRoom.identifier
-		let foundIndex = currentList.firstIndex(where: {$0.chatRoom.identifier == identifier})
-		if foundIndex != nil {
-			var newList: [ConversationModel] = []
-			newList.append(contentsOf: currentList)
-			newList.remove(at: foundIndex!)
-			Log.info("\(ConversationsListViewModel.TAG) Removing chat room with identifier \(identifier ?? "Identifier error") from list")
-			
-			DispatchQueue.main.async {
+		DispatchQueue.main.async {
+			let currentList = self.conversationsList
+			let foundIndex = currentList.firstIndex(where: {$0.chatRoom.identifier == identifier})
+			if foundIndex != nil {
+				var newList: [ConversationModel] = []
+				newList.append(contentsOf: currentList)
+				newList.remove(at: foundIndex!)
+				Log.info("\(ConversationsListViewModel.TAG) Removing chat room with identifier \(identifier ?? "Identifier error") from list")
+				
 				self.conversationsList = newList
+			} else {
+				Log.warn(
+					"\(ConversationsListViewModel.TAG) Failed to find item in list matching deleted chat room identifier \(identifier ?? "Identifier error")"
+				)
 			}
-		} else {
-			Log.warn(
-				"\(ConversationsListViewModel.TAG) Failed to find item in list matching deleted chat room identifier \(identifier ?? "Identifier error")"
-			)
 		}
 	}
 	
@@ -436,21 +436,17 @@ class ConversationsListViewModel: ObservableObject {
 	}
 	
 	func getChatRoomWithStringAddress(stringAddr: String) {
-		CoreContext.shared.doOnCoreQueue { _ in
+		CoreContext.shared.doOnCoreQueue { core in
 			do {
 				let stringAddrCleaned = stringAddr.components(separatedBy: ";gr=")
 				let address = try Factory.Instance.createAddress(addr: stringAddrCleaned[0])
 				if let dispChatRoom = self.conversationsList.first(where: {$0.chatRoom.peerAddress != nil && $0.chatRoom.peerAddress!.equal(address2: address)}) {
 					if self.sharedMainViewModel.displayedConversation != nil {
 						if dispChatRoom.id != self.sharedMainViewModel.displayedConversation!.id {
-							DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-								self.changeDisplayedChatRoom(conversationModel: dispChatRoom)
-							}
+							self.changeDisplayedChatRoomWithoutCore(core: core, conversationModel: dispChatRoom)
 						}
 					} else {
-						DispatchQueue.main.async {
-							self.changeDisplayedChatRoom(conversationModel: dispChatRoom)
-						}
+						self.changeDisplayedChatRoomWithoutCore(core: core, conversationModel: dispChatRoom)
 					}
 				}
 			} catch {
@@ -458,14 +454,44 @@ class ConversationsListViewModel: ObservableObject {
 		}
 	}
 	
+	func changeDisplayedChatRoomWithoutCore(core: Core, conversationModel: ConversationModel) {
+		if let newChatRoom = core.searchChatRoomByIdentifier(identifier: conversationModel.id) {
+			// Rebuild the conversation model from the freshly searched chat room:
+			// after a core stop/start (background/foreground) the given model's
+			// ChatRoom reference is dead and would yield an empty history.
+			let freshConversation = ConversationModel(chatRoom: newChatRoom)
+			if self.sharedMainViewModel.displayedConversation == nil {
+				DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+					withAnimation {
+						self.sharedMainViewModel.displayedConversation = freshConversation
+					}
+				}
+			} else {
+				DispatchQueue.main.async {
+					self.sharedMainViewModel.displayedConversation = nil
+					DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+						withAnimation {
+							self.sharedMainViewModel.displayedConversation = freshConversation
+						}
+					}
+				}
+			}
+		} else {
+			Log.warn("\(ConversationsListViewModel.TAG) changeDisplayedChatRoom: no chat room found for identifier \(conversationModel.id)")
+		}
+	}
+	
 	func changeDisplayedChatRoom(conversationModel: ConversationModel) {
 		CoreContext.shared.doOnCoreQueue { core in
-			let nilParams: ConferenceParams? = nil
 			if let newChatRoom = core.searchChatRoomByIdentifier(identifier: conversationModel.id) {
+				// Rebuild the conversation model from the freshly searched chat room:
+				// after a core stop/start (background/foreground) the given model's
+				// ChatRoom reference is dead and would yield an empty history.
+				let freshConversation = ConversationModel(chatRoom: newChatRoom)
 				if self.sharedMainViewModel.displayedConversation == nil {
 					DispatchQueue.main.async {
 						withAnimation {
-							self.sharedMainViewModel.displayedConversation = conversationModel
+							self.sharedMainViewModel.displayedConversation = freshConversation
 						}
 					}
 				} else {
@@ -473,7 +499,7 @@ class ConversationsListViewModel: ObservableObject {
 						self.sharedMainViewModel.displayedConversation = nil
 						DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
 							withAnimation {
-								self.sharedMainViewModel.displayedConversation = conversationModel
+								self.sharedMainViewModel.displayedConversation = freshConversation
 							}
 						}
 					}
@@ -499,35 +525,7 @@ class ConversationsListViewModel: ObservableObject {
 			}
 			
 			do {
-				let params = try core.createConferenceParams(conference: nil)
-				params.chatEnabled = true
-				params.groupEnabled = false
-				params.subject = NSLocalizedString("conversation_one_to_one_hidden_subject", comment: "")
-				params.account = account
-				
-				guard let chatParams = params.chatParams else { return }
-				chatParams.ephemeralLifetime = 0 // Make sure ephemeral is disabled by default
-				
-				let sameDomain = remote.domain == AppServices.corePreferences.defaultDomain && remote.domain == account!.params?.domain
-				if account!.params != nil && (account!.params!.instantMessagingEncryptionMandatory && sameDomain) {
-					Log.info("\(ConversationsListViewModel.TAG) Account is in secure mode & domain matches, creating an E2E encrypted conversation")
-					chatParams.backend = ChatRoom.Backend.FlexisipChat
-					params.securityLevel = Conference.SecurityLevel.EndToEnd
-				} else if account!.params != nil && (!account!.params!.instantMessagingEncryptionMandatory) {
-					if LinphoneUtils.isEndToEndEncryptedChatAvailable(core: core) {
-						Log.info(
-							"\(ConversationsListViewModel.TAG) Account is in interop mode but LIME is available, creating an E2E encrypted conversation"
-						)
-						chatParams.backend = ChatRoom.Backend.FlexisipChat
-						params.securityLevel = Conference.SecurityLevel.EndToEnd
-					} else {
-						Log.info(
-							"\(ConversationsListViewModel.TAG) Account is in interop mode but LIME isn't available, creating a SIP simple conversation"
-						)
-						chatParams.backend = ChatRoom.Backend.Basic
-						params.securityLevel = Conference.SecurityLevel.None
-					}
-				} else {
+				guard let params = LinphoneUtils.getChatRoomParamsForOneToOneConversationWithAddress(address: remote) else {
 					Log.error(
 						"\(ConversationsListViewModel.TAG) Account is in secure mode, can't chat with SIP address of different domain \(remote.asStringUriOnly())"
 					)
@@ -539,9 +537,9 @@ class ConversationsListViewModel: ObservableObject {
 					return
 				}
 				
-				let participants = [remote]
+				let participants = [LinphoneUtils.getChatPeerAddress(address: remote)]
 				let localAddress = account?.params?.identityAddress
-				let existingChatRoom = core.searchChatRoom(params: params, localAddr: localAddress, remoteAddr: nil, participants: participants)
+				let existingChatRoom = LinphoneUtils.searchOneToOneChatRoom(core: core, params: params, localAddress: localAddress, participants: participants)
 				if existingChatRoom == nil {
 					Log.info(
 						"\(ConversationsListViewModel.TAG) No existing 1-1 conversation between local account \(localAddress?.asStringUriOnly() ?? "") and remote \(remote.asStringUriOnly()) was found for given parameters, let's create it"
@@ -549,7 +547,7 @@ class ConversationsListViewModel: ObservableObject {
 					
 					do {
 						let chatRoom = try core.createChatRoom(params: params, participants: participants)
-						if chatParams.backend == ChatRoom.Backend.FlexisipChat {
+						if params.chatParams?.backend == ChatRoom.Backend.FlexisipChat {
 							let state = chatRoom.state
 							if state == ChatRoom.State.Created {
 								let chatRoomId = LinphoneUtils.getConversationId(chatRoom: chatRoom)

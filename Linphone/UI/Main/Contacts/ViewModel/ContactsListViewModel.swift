@@ -64,35 +64,7 @@ class ContactsListViewModel: ObservableObject {
 			}
 			
 			do {
-				let params = try core.createConferenceParams(conference: nil)
-				params.chatEnabled = true
-				params.groupEnabled = false
-				params.subject = NSLocalizedString("conversation_one_to_one_hidden_subject", comment: "")
-				params.account = account
-				
-				guard let chatParams = params.chatParams else { return }
-				chatParams.ephemeralLifetime = 0 // Make sure ephemeral is disabled by default
-				
-				let sameDomain = remote.domain == AppServices.corePreferences.defaultDomain && remote.domain == account!.params?.domain
-				if account!.params != nil && (account!.params!.instantMessagingEncryptionMandatory && sameDomain) {
-					Log.info("\(ConversationForwardMessageViewModel.TAG) Account is in secure mode & domain matches, creating an E2E encrypted conversation")
-					chatParams.backend = ChatRoom.Backend.FlexisipChat
-					params.securityLevel = Conference.SecurityLevel.EndToEnd
-				} else if account!.params != nil && (!account!.params!.instantMessagingEncryptionMandatory) {
-					if LinphoneUtils.isEndToEndEncryptedChatAvailable(core: core) {
-						Log.info(
-							"\(ConversationForwardMessageViewModel.TAG) Account is in interop mode but LIME is available, creating an E2E encrypted conversation"
-						)
-						chatParams.backend = ChatRoom.Backend.FlexisipChat
-						params.securityLevel = Conference.SecurityLevel.EndToEnd
-					} else {
-						Log.info(
-							"\(ConversationForwardMessageViewModel.TAG) Account is in interop mode but LIME isn't available, creating a SIP simple conversation"
-						)
-						chatParams.backend = ChatRoom.Backend.Basic
-						params.securityLevel = Conference.SecurityLevel.None
-					}
-				} else {
+				guard let params = LinphoneUtils.getChatRoomParamsForOneToOneConversationWithAddress(address: remote) else {
 					Log.error(
 						"\(ConversationForwardMessageViewModel.TAG) Account is in secure mode, can't chat with SIP address of different domain \(remote.asStringUriOnly())"
 					)
@@ -104,9 +76,9 @@ class ContactsListViewModel: ObservableObject {
 					return
 				}
 				
-				let participants = [remote]
+				let participants = [LinphoneUtils.getChatPeerAddress(address: remote)]
 				let localAddress = account?.params?.identityAddress
-				let existingChatRoom = core.searchChatRoom(params: params, localAddr: localAddress, remoteAddr: nil, participants: participants)
+				let existingChatRoom = LinphoneUtils.searchOneToOneChatRoom(core: core, params: params, localAddress: localAddress, participants: participants)
 				if existingChatRoom == nil {
 					Log.info(
 						"\(ConversationForwardMessageViewModel.TAG) No existing 1-1 conversation between local account \(localAddress?.asStringUriOnly() ?? "") and remote \(remote.asStringUriOnly()) was found for given parameters, let's create it"
@@ -114,7 +86,7 @@ class ContactsListViewModel: ObservableObject {
 					
 					do {
 						let chatRoom = try core.createChatRoom(params: params, participants: participants)
-						if chatParams.backend == ChatRoom.Backend.FlexisipChat {
+						if params.chatParams?.backend == ChatRoom.Backend.FlexisipChat {
 							let state = chatRoom.state
 							if state == ChatRoom.State.Created {
 								let chatRoomId = LinphoneUtils.getConversationId(chatRoom: chatRoom)
@@ -359,10 +331,7 @@ class ContactsListViewModel: ObservableObject {
 						  contactAvatarModel.phoneNumbersWithLabel.count == 1 {
 
 					if let firstPhone = contactAvatarModel.phoneNumbersWithLabel.first,
-					   let address = core.interpretUrl(
-							url: firstPhone.phoneNumber,
-							applyInternationalPrefix: LinphoneUtils.applyInternationalPrefix(core: core)
-					   ) {
+					   let address = LinphoneUtils.interpretUrl(core: core, url: firstPhone.phoneNumber) {
 						remote = address
 					}
 				}
@@ -381,35 +350,7 @@ class ContactsListViewModel: ObservableObject {
 				}
 				
 				do {
-					let params = try core.createConferenceParams(conference: nil)
-					params.chatEnabled = true
-					params.groupEnabled = false
-					params.subject = NSLocalizedString("conversation_one_to_one_hidden_subject", comment: "")
-					params.account = account
-					
-					guard let chatParams = params.chatParams else { return }
-					chatParams.ephemeralLifetime = 0 // Make sure ephemeral is disabled by default
-					
-					let sameDomain = remote.domain == AppServices.corePreferences.defaultDomain && remote.domain == account!.params?.domain
-					if account!.params != nil && (account!.params!.instantMessagingEncryptionMandatory && sameDomain) {
-						Log.info("\(ConversationForwardMessageViewModel.TAG) Account is in secure mode & domain matches, creating an E2E encrypted conversation")
-						chatParams.backend = ChatRoom.Backend.FlexisipChat
-						params.securityLevel = Conference.SecurityLevel.EndToEnd
-					} else if account!.params != nil && (!account!.params!.instantMessagingEncryptionMandatory) {
-						if LinphoneUtils.isEndToEndEncryptedChatAvailable(core: core) {
-							Log.info(
-								"\(ConversationForwardMessageViewModel.TAG) Account is in interop mode but LIME is available, creating an E2E encrypted conversation"
-							)
-							chatParams.backend = ChatRoom.Backend.FlexisipChat
-							params.securityLevel = Conference.SecurityLevel.EndToEnd
-						} else {
-							Log.info(
-								"\(ConversationForwardMessageViewModel.TAG) Account is in interop mode but LIME isn't available, creating a SIP simple conversation"
-							)
-							chatParams.backend = ChatRoom.Backend.Basic
-							params.securityLevel = Conference.SecurityLevel.None
-						}
-					} else {
+					guard let params = LinphoneUtils.getChatRoomParamsForOneToOneConversationWithAddress(address: remote) else {
 						Log.error(
 							"\(ConversationForwardMessageViewModel.TAG) Account is in secure mode, can't chat with SIP address of different domain \(remote.asStringUriOnly())"
 						)
@@ -421,9 +362,9 @@ class ContactsListViewModel: ObservableObject {
 						return
 					}
 					
-					let participants = [remote]
+					let participants = [LinphoneUtils.getChatPeerAddress(address: remote)]
 					let localAddress = account?.params?.identityAddress
-					if let existingChatRoomTmp = core.searchChatRoom(params: params, localAddr: localAddress, remoteAddr: nil, participants: participants) {
+					if let existingChatRoomTmp = LinphoneUtils.searchOneToOneChatRoom(core: core, params: params, localAddress: localAddress, participants: participants) {
 						Log.warn(
 							"\(ConversationForwardMessageViewModel.TAG) A 1-1 conversation between local account \(localAddress?.asStringUriOnly() ?? "") and remote \(remote.asStringUriOnly()) for given parameters already exists!"
 						)

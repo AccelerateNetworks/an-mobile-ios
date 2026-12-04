@@ -23,6 +23,7 @@ import UniformTypeIdentifiers
 
 struct SideMenuAccountRow: View {
 	@ObservedObject var contactsManager = ContactsManager.shared
+	@ObservedObject var sharedMainViewModel = SharedMainViewModel.shared
 	
 	@ObservedObject var model: AccountModel
 	@EnvironmentObject var accountProfileViewModel: AccountProfileViewModel
@@ -68,21 +69,31 @@ struct SideMenuAccountRow: View {
 				VStack {
 					Text(model.humanReadableRegistrationState)
 						.default_text_style_uncolored(styleSize: 12)
-						.foregroundStyle(model.registrationStateAssociatedUIColor)
+						.foregroundStyle(model.registrationStateAssociatedTextColor)
 						.onChange(of: model.registrationStateAssociatedUIColor) { _ in
 							accountProfileViewModel.accountError = CoreContext.shared.accounts.contains {
-								($0.registrationState == .Cleared && $0.isDefaultAccount) ||
+								($0.registrationState == .Cleared && $0.isDefaultAccount && UIApplication.shared.applicationState == .active) ||
 								$0.registrationState == .Failed
 							}
 						}
 				}
 				.padding(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
-				.background(Color.grayMain2c200)
+				.background(model.registrationStateAssociatedBackgroundColor)
 				.cornerRadius(12)
 				.frame(height: 20)
 				.frame(maxWidth: .infinity, alignment: .leading)
 				.onTapGesture {
 					model.refreshRegiter()
+				}
+				
+				// Do not disturb (#22) applies to every account, so each row shows it.
+				if sharedMainViewModel.doNotDisturb {
+					Text("drawer_menu_do_not_disturb")
+						.default_text_style_uncolored(styleSize: 12)
+						.foregroundStyle(Color.grayMain2c500)
+						.lineLimit(1)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.padding(.leading, 8)
 				}
 			}
 			.padding(.leading, 4)
