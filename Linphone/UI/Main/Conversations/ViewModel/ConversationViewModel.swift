@@ -2294,10 +2294,15 @@ class ConversationViewModel: ObservableObject {
 	func openSupersedingConversation(chatPeer: Address) {
 		guard let current = self.sharedMainViewModel.displayedConversation else { return }
 		CoreContext.shared.doOnCoreQueue { core in
-			let chatRoom = current.chatRoom
+			// current.chatRoom can be stale if the core restarted (background/foreground) since
+			let chatRoom = core.searchChatRoomByIdentifier(identifier: current.id) ?? current.chatRoom
 			let participants = [chatPeer]
-			var target = LinphoneUtils.searchOneToOneChatRoom(core: core, params: chatRoom.params, localAddress: chatRoom.localAddress, participants: participants)
-			if target == nil, let params = chatRoom.params {
+			// A stored conversation's params don't carry its account; without it the new
+			// conversation would be created under the default account.
+			let params = chatRoom.params?.clone()
+			params?.account = chatRoom.account ?? LinphoneUtils.getDefaultAccount()
+			var target = LinphoneUtils.searchOneToOneChatRoom(core: core, params: params, localAddress: chatRoom.localAddress, participants: participants)
+			if target == nil, let params = params {
 				target = try? core.createChatRoom(params: params, participants: participants)
 			}
 			guard let target = target else {

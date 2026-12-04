@@ -157,6 +157,26 @@ class LinphoneUtils: NSObject {
 		   chatRoom.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
 		   let found = chatRoom.peerAddress,
 		   found.secure != peer.secure {
+			// The search returns its first match only. When conversations exist under both
+			// schemes it can return the other-scheme one, so look for the exact one directly.
+			let exact = core.chatRooms.first { room in
+				guard room.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
+					  room.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue),
+					  room.state != ChatRoom.State.Deleted,
+					  let roomPeer = room.peerAddress,
+					  roomPeer.weakEqual(address2: peer),
+					  roomPeer.secure == peer.secure else {
+					return false
+				}
+				if let localAddress = localAddress {
+					return room.localAddress?.weakEqual(address2: localAddress) ?? false
+				}
+				return true
+			}
+			if let exact = exact {
+				Log.info("\(#function) Found conversation [\(exact.peerAddress?.asStringUriOnly() ?? "")] for [\(peer.asStringUriOnly())] after skipping [\(found.asStringUriOnly())], its scheme differs")
+				return exact
+			}
 			Log.info("\(#function) Ignoring conversation [\(found.asStringUriOnly())] found for [\(peer.asStringUriOnly())], its scheme differs")
 			return nil
 		}

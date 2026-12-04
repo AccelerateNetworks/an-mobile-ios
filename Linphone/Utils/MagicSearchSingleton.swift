@@ -29,8 +29,26 @@ final class MagicSearchSingleton: ObservableObject {
 	
 	var magicSearch: MagicSearch?
 	
-	var currentFilter: String = ""
+	/// Written on the main thread on every keystroke, and read wherever searchForContacts()
+	/// is called from, which includes the core queue and the contacts store's queue.
+	private let filterLock = NSLock()
+	private var _currentFilter: String = ""
+	var currentFilter: String {
+		get {
+			filterLock.lock()
+			defer { filterLock.unlock() }
+			return _currentFilter
+		}
+		set {
+			filterLock.lock()
+			defer { filterLock.unlock() }
+			_currentFilter = newValue
+		}
+	}
 	var previousFilter: String?
+	/// The filter of the search in progress. Only read and written on the core queue:
+	/// currentFilter is written on the main thread on every keystroke.
+	private var activeFilter: String = ""
 	
 	var needUpdateLastSearchContacts = false
 	
@@ -109,7 +127,7 @@ final class MagicSearchSingleton: ObservableObject {
 			
 			let lastSearchSuggestionAddresses: [Address?] = lastSearchSuggestions.map { searchResult in
 				if searchResult.hasSourceFlag(source: .Request),
-				   let address = LinphoneUtils.interpretUrl(core: core, url: self.currentFilter) {
+				   let address = LinphoneUtils.interpretUrl(core: core, url: self.activeFilter) {
 					return address
 				}
 				return searchResult.address
@@ -246,6 +264,7 @@ final class MagicSearchSingleton: ObservableObject {
     }
 	
 	func searchForContacts() {
+		let filter = self.currentFilter
 		coreContext.doOnCoreQueue { core in
 			DispatchQueue.main.async {
 				self.isLoading = true
@@ -254,12 +273,13 @@ final class MagicSearchSingleton: ObservableObject {
 			var needResetCache = false
 			
 			if let oldFilter = self.previousFilter {
-				if oldFilter.count > self.currentFilter.count || oldFilter != self.currentFilter {
+				if oldFilter.count > filter.count || oldFilter != filter {
 					needResetCache = true
 				}
 			}
 			
-			self.previousFilter = self.currentFilter
+			self.previousFilter = filter
+			self.activeFilter = filter
 			
 			guard let magicSearch = self.magicSearch else {
 				return
@@ -270,7 +290,7 @@ final class MagicSearchSingleton: ObservableObject {
 			}
 			
 			magicSearch.getContactsListAsync(
-				filter: self.currentFilter,
+				filter: filter,
 				domain: self.filterDomain(core: core),
 				sourceFlags: MagicSearch.Source.All.rawValue, //MagicSearch.Source.Friends.rawValue | MagicSearch.Source.LdapServers.rawValue | MagicSearch.Source.RemoteCardDAV.rawValue,
 				aggregation: MagicSearch.Aggregation.Friend

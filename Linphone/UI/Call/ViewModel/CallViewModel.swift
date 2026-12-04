@@ -1719,8 +1719,9 @@ class CallViewModel: ObservableObject {
 	
 	func changeDisplayedChatRoom(conversationModel: ConversationModel) {
 		CoreContext.shared.doOnCoreQueue { core in
-			let nilParams: ConferenceParams? = nil
-			if let newChatRoom = core.searchChatRoom(params: nilParams, localAddr: nil, remoteAddr: conversationModel.chatRoom.peerAddress, participants: nil) {
+			// By identifier: a search by peer ignores the scheme and can return the conversation
+			// under the other scheme when both exist.
+			if let newChatRoom = core.searchChatRoomByIdentifier(identifier: conversationModel.id) {
 				if LinphoneUtils.getChatRoomId(room: newChatRoom) == conversationModel.id {
 					if self.sharedMainViewModel.displayedConversation == nil {
 						DispatchQueue.main.async {

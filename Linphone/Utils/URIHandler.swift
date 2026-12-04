@@ -70,10 +70,29 @@ class URIHandler {
 		}
 	}
 	
+	/// The number in a tel: or callto: URL ("tel:+1-425-333-8358;phone-context=..." gives
+	/// "+1-425-333-8358"), or nil for other schemes. It must reach LinphoneUtils.interpretUrl
+	/// as a bare number: with a sip: scheme in front it isn't seen as a phone number at all.
+	private static func phoneNumber(from url: URL) -> String? {
+		guard let scheme = url.scheme?.lowercased(), scheme == "tel" || scheme == "callto" else {
+			return nil
+		}
+		var number = url.resourceSpecifier
+		if number.hasPrefix("//") {
+			number = String(number.dropFirst(2))
+		}
+		number = number.removingPercentEncoding ?? number
+		if let parameters = number.firstIndex(of: ";") {
+			number = String(number[..<parameters])
+		}
+		return number.isEmpty ? nil : number
+	}
+	
 	private static func initiateCall(url: URL, withScheme newScheme: String) {
+		let typedNumber = phoneNumber(from: url)
 		CoreContext.shared.doOnCoreQueue { core in
-			if let newSchemeUrl = url.withNewScheme(newScheme),
-			   let address = LinphoneUtils.interpretUrl(core: core, url: newSchemeUrl.absoluteString) {
+			if let target = typedNumber ?? url.withNewScheme(newScheme)?.absoluteString,
+			   let address = LinphoneUtils.interpretUrl(core: core, url: target) {
 				Log.info("[URIHandler] initiating call to address : \(address.asString())")
 				addCoreDelegate()
 				TelecomManager.shared.doCallWithCore(addr: address, isVideo: false, isConference: false)
