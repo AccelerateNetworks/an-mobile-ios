@@ -179,6 +179,9 @@ class CoreContext: ObservableObject {
 
 	/// Shared handler for configuration changes (both from core provisioning and MDM).
 	private func handleConfigurationChanged(status: ConfiguringState) {
+		if status == .Successful {
+			AppServices.corePreferences.reloadFromConfig()
+		}
 		let themeMainColor = AppServices.corePreferences.themeMainColor
 		SharedMainViewModel.shared.updateConfigChanges()
 		if status == .Successful {
