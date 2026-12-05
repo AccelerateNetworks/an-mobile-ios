@@ -198,6 +198,7 @@ class LinphoneUtils: NSObject {
 			  let username = peer.username,
 			  username.hasPrefix("1"),
 			  let account = chatRoom.account ?? getDefaultAccount(),
+			  account.params?.useInternationalPrefixForCallsAndChats == true,
 			  peer.domain?.caseInsensitiveCompare(account.params?.domain ?? "") == .orderedSame,
 			  getE164(number: username, account: account) == "+" + username,
 			  let chatPeer = peer.clone() else {
