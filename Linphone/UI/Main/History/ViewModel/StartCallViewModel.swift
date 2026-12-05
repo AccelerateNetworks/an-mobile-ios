@@ -157,7 +157,7 @@ class StartCallViewModel: ObservableObject {
 	func interpretAndStartCall() {
 		let numberToCall = self.searchField
 		CoreContext.shared.doOnCoreQueue { core in
-			let address = LinphoneUtils.interpretDialInput(core: core, input: numberToCall)
+			let address = LinphoneUtils.interpretUrl(core: core, url: numberToCall)
 			if address != nil {
 				AppServices.corePreferences.lastManuallyDialedNumber = numberToCall
 				TelecomManager.shared.doCallOrJoinConf(address: address!)

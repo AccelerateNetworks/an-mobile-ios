@@ -97,8 +97,14 @@ class LinphoneUtils: NSObject {
 	/// Use instead of Core.interpretUrl for typed and contact input. When liblinphone applies the
 	/// international prefix it keeps only the last national-length digits, so a mistyped
 	/// 42533383589 would become +12533383589. Here a valid number becomes E.164 and anything else
-	/// is kept as typed. Must be called on the core queue.
+	/// is kept as typed. A NANP vanity number (see vanityNumberToDigits) becomes its keypad digits
+	/// when those form a valid number for the account's country. Must be called on the core queue.
 	public class func interpretUrl(core: Core, url: String, account: Account? = nil) -> Address? {
+		if let vanityDigits = vanityNumberToDigits(url),
+		   let vanityAccount = account ?? getDefaultAccount(),
+		   getE164(number: vanityDigits, account: vanityAccount) != nil {
+			return interpretUrl(core: core, url: vanityDigits, account: account)
+		}
 		let applyPrefix = applyInternationalPrefix(core: core, account: account)
 		guard applyPrefix, let account = account ?? getDefaultAccount(), account.isPhoneNumber(username: url) else {
 			return core.interpretUrl(url: url, applyInternationalPrefix: applyPrefix)
@@ -208,46 +214,49 @@ class LinphoneUtils: NSObject {
 		return chatPeer
 	}
 	
-	/// Turns a typed vanity number such as "1-800-FLOWERS" into digits with the standard
-	/// keypad letter mapping (#34). Returns nil for anything that doesn't look like a number with
-	/// letters in it (SIP usernames, addresses, plain digits), so callers can use it as is.
+	/// Turns a NANP vanity number such as "1-800-FLOWERS" into digits with the standard keypad
+	/// letter mapping (#34): an optional +1 or 1, a three-digit area code typed as digits, then
+	/// exactly seven digits or letters with at least one letter, separators allowed anywhere.
+	/// Returns nil for anything else (names, SIP usernames such as 3dprinters, plain digits,
+	/// numbers with extra letters), so callers can use the input as is.
 	public class func vanityNumberToDigits(_ input: String) -> String? {
-		let trimmed = input.trimmingCharacters(in: .whitespaces)
-		guard let first = trimmed.first, first.isASCII, first.isNumber || first == "+" else { return nil }
+		let separators: Set<Character> = [" ", "-", ".", "(", ")"]
+		let stripped = String(input.trimmingCharacters(in: .whitespaces).filter { !separators.contains($0) })
+		let prefix: String
+		let national: Substring
+		if stripped.hasPrefix("+1") {
+			prefix = "+1"
+			national = stripped.dropFirst(2)
+		} else if stripped.count == 11 && stripped.hasPrefix("1") {
+			prefix = "1"
+			national = stripped.dropFirst(1)
+		} else {
+			prefix = ""
+			national = Substring(stripped)
+		}
+		guard national.count == 10 else { return nil }
+		let areaCode = national.prefix(3)
+		guard let first = areaCode.first, ("2"..."9").contains(first),
+			  areaCode.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
 		let keypad: [Character: Character] = [
 			"A": "2", "B": "2", "C": "2", "D": "3", "E": "3", "F": "3",
 			"G": "4", "H": "4", "I": "4", "J": "5", "K": "5", "L": "5",
 			"M": "6", "N": "6", "O": "6", "P": "7", "Q": "7", "R": "7", "S": "7",
 			"T": "8", "U": "8", "V": "8", "W": "9", "X": "9", "Y": "9", "Z": "9"
 		]
-		var digits = ""
+		var digits = prefix + areaCode
 		var hasLetter = false
-		for char in trimmed {
-			if char.isASCII && (char.isNumber || char == "+" || char == "*" || char == "#") {
+		for char in national.dropFirst(3) {
+			if char.isASCII && char.isNumber {
 				digits.append(char)
 			} else if char.isASCII, let digit = keypad[Character(char.uppercased())] {
 				digits.append(digit)
 				hasLetter = true
-			} else if char == " " || char == "-" || char == "." || char == "(" || char == ")" {
-				continue
 			} else {
 				return nil
 			}
 		}
 		return hasLetter ? digits : nil
-	}
-
-	/// Use instead of interpretUrl for what the user typed to place a call. A vanity number such as
-	/// 1-800-FLOWERS becomes its keypad digits only when those digits are a valid number for the
-	/// account's country; anything else, a SIP username such as 2fast4u included, is interpreted as
-	/// typed. Must be called on the core queue.
-	public class func interpretDialInput(core: Core, input: String, account: Account? = nil) -> Address? {
-		if let digits = vanityNumberToDigits(input),
-		   let dialAccount = account ?? getDefaultAccount(),
-		   getE164(number: digits, account: dialAccount) != nil {
-			return interpretUrl(core: core, url: digits, account: account)
-		}
-		return interpretUrl(core: core, url: input, account: account)
 	}
 
 	public class func isEndToEndEncryptedChatAvailable(core: Core) -> Bool {

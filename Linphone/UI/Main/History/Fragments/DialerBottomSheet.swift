@@ -486,7 +486,7 @@ struct DialerBottomSheet: View {
 							case .call:
 								if callViewModel.isTransferInsteadCall {
 									CoreContext.shared.doOnCoreQueue { core in
-										if let transferAddressTmp = LinphoneUtils.interpretDialInput(core: core, input: startCallViewModel.searchField) {
+										if let transferAddressTmp = LinphoneUtils.interpretUrl(core: core, url: startCallViewModel.searchField) {
 											DispatchQueue.main.async {
 												showingDialer = false
 												self.transferAddress = transferAddressTmp

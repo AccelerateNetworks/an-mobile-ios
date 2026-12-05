@@ -25,7 +25,18 @@ final class VanityNumberTests: XCTestCase {
 	func testVanityNumbersBecomeDigits() {
 		XCTAssertEqual(LinphoneUtils.vanityNumberToDigits("1 800 xfinity"), "18009346489")
 		XCTAssertEqual(LinphoneUtils.vanityNumberToDigits("1-800-FLOWERS"), "18003569377")
-		XCTAssertEqual(LinphoneUtils.vanityNumberToDigits("+1 (425) GO-CATS"), "+1425462287")
+		XCTAssertEqual(LinphoneUtils.vanityNumberToDigits("+1 (800) FLOWERS"), "+18003569377")
+		XCTAssertEqual(LinphoneUtils.vanityNumberToDigits("800flowers"), "8003569377")
+		XCTAssertEqual(LinphoneUtils.vanityNumberToDigits("425-555-CATS"), "4255552287")
+	}
+
+	func testInputsWithoutTheNanpVanityShapeAreLeftAlone() {
+		XCTAssertNil(LinphoneUtils.vanityNumberToDigits("3dprinters"))
+		XCTAssertNil(LinphoneUtils.vanityNumberToDigits("2fast4u"))
+		XCTAssertNil(LinphoneUtils.vanityNumberToDigits("1-800-MATTRESS"))
+		XCTAssertNil(LinphoneUtils.vanityNumberToDigits("+1 (425) GO-CATS"))
+		XCTAssertNil(LinphoneUtils.vanityNumberToDigits("425CALL"))
+		XCTAssertNil(LinphoneUtils.vanityNumberToDigits("1-180-FLOWERS"))
 	}
 
 	func testInputsWithoutLettersAreLeftAlone() {
