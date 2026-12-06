@@ -129,7 +129,7 @@ class LinphoneUtils: NSObject {
 	/// be both searched for and created with the address returned here, or it splits from its
 	/// inbound half.
 	/// Must be called on the core queue.
-	public class func getChatPeerAddress(address: Address, account: Account? = nil) -> Address {
+	public class func getChatPeerAddress(address: Address, account: Account? = nil, quiet: Bool = false) -> Address {
 		guard let account = account ?? getDefaultAccount(),
 			  account.params?.useInternationalPrefixForCallsAndChats == true,
 			  let username = address.username,
@@ -138,7 +138,9 @@ class LinphoneUtils: NSObject {
 			return address
 		}
 		guard let e164 = getE164(number: username, account: account) else {
-			Log.info("\(#function) [\(username)] isn't a valid number for the account's country, using it as typed for chat peer [\(address.asStringUriOnly())]")
+			if !quiet {
+				Log.info("\(#function) [\(username)] isn't a valid number for the account's country, using it as typed for chat peer [\(address.asStringUriOnly())]")
+			}
 			return address
 		}
 		guard e164.hasPrefix("+1"),
@@ -147,7 +149,9 @@ class LinphoneUtils: NSObject {
 			return address
 		}
 		peer.secure = isChatPeerSecure()
-		Log.info("\(#function) Using [\(peer.asStringUriOnly())] as chat peer for [\(address.asStringUriOnly())]")
+		if !quiet {
+			Log.info("\(#function) Using [\(peer.asStringUriOnly())] as chat peer for [\(address.asStringUriOnly())]")
+		}
 		return peer
 	}
 
@@ -194,23 +198,19 @@ class LinphoneUtils: NSObject {
 	}
 
 	/// Returns the chat peer that new messages for a basic 1-on-1 conversation go to, when the
-	/// conversation's peer is a chat peer address under the other scheme; nil otherwise.
-	/// Must be called on the core queue.
+	/// conversation's peer isn't already that chat peer (another scheme, or an older number form
+	/// such as +14253338358); nil otherwise. Must be called on the core queue.
 	public class func getSupersedingChatPeer(chatRoom: ChatRoom) -> Address? {
 		guard chatRoom.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
 			  chatRoom.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue),
 			  let peer = chatRoom.peerAddress,
-			  peer.secure != isChatPeerSecure(),
-			  let username = peer.username,
-			  username.hasPrefix("1"),
-			  let account = chatRoom.account ?? getDefaultAccount(),
-			  account.params?.useInternationalPrefixForCallsAndChats == true,
-			  peer.domain?.caseInsensitiveCompare(account.params?.domain ?? "") == .orderedSame,
-			  getE164(number: username, account: account) == "+" + username,
-			  let chatPeer = peer.clone() else {
+			  let account = chatRoom.account ?? getDefaultAccount() else {
 			return nil
 		}
-		chatPeer.secure = isChatPeerSecure()
+		let chatPeer = getChatPeerAddress(address: peer, account: account, quiet: true)
+		if chatPeer.username == peer.username && chatPeer.secure == peer.secure {
+			return nil
+		}
 		return chatPeer
 	}
 	
