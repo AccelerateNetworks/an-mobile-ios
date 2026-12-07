@@ -561,6 +561,7 @@ class TelecomManager: ObservableObject {
 				turnAwayForDoNotDisturb(call: call, callId: callId, action: action)
 				return
 			}
+			doNotDisturbCallIds.remove(callId)
 		}
 		
 		if !callInProgress && participantsInvited {
