@@ -203,13 +203,17 @@ class CoreContext: ObservableObject {
 	
 	/// Runs `lambda` on the core queue. If the caller is already on that queue it runs inline,
 	/// regardless of `synchronous`; otherwise `synchronous` picks `sync` over `async`.
-	/// Skipped with a warning if the core is Off.
-	func doOnCoreQueueCoreStarted(synchronous: Bool = false, lambda: @escaping (Core) -> Void) {
+	/// Skipped with a warning if the core is Off, or handed to `ifOff` instead when one is given.
+	func doOnCoreQueueCoreStarted(synchronous: Bool = false, ifOff: (() -> Void)? = nil, lambda: @escaping (Core) -> Void) {
 		let isOnQueue = DispatchQueue.getSpecific(key: coreQueueKey) != nil
 
 		let execute = {
 			guard self.mCore.globalState != .Off else {
-				Log.warn("Skipped execution: core is off")
+				if let ifOff {
+					ifOff()
+				} else {
+					Log.warn("Skipped execution: core is off")
+				}
 				return
 			}
 			lambda(self.mCore)
@@ -833,7 +837,13 @@ class CoreContext: ObservableObject {
 	/// finished - and it never runs at all if the core never starts.
 	func doOnCoreQueue(synchronous: Bool = false, action: @escaping (_ core: Core) -> Void ) {
 		if dispatchGate.deferIfClosed(action) { return }
-		doOnCoreQueueCoreStarted(synchronous: synchronous) { core in
+		// The core can stop between the gate check and the action reaching the queue; the gate is
+		// closed by then, so the action waits for the next start instead of being dropped.
+		doOnCoreQueueCoreStarted(synchronous: synchronous, ifOff: {
+			if !self.dispatchGate.deferIfClosed(action) {
+				Log.warn("Skipped execution: core is off")
+			}
+		}) { core in
 			action(core)
 		}
 	}
