@@ -24,8 +24,12 @@ class CorePreferences: ObservableObject {
 
 	private let config: Config
 
+	/// Guards the cached values below: SwiftUI reads them on the main thread while reloadFromConfig()
+	/// rewrites them on the core queue.
+	private let cacheLock = NSLock()
 	private var _onlyAllowEarpieceDuringCall: Bool
 	private var _hideSipAddresses: Bool
+	private var _suppressSipAddresses: Bool
 	private var _importNativeContacts: Bool
 	private var _importNativeContactsChosenByUser: Bool
 	private var _showDeveloperSettings: Bool
@@ -41,6 +45,7 @@ class CorePreferences: ObservableObject {
 		self.config = config
 		self._onlyAllowEarpieceDuringCall = config.getBool(section: "ui", key: "only_allow_earpiece_during_call", defaultValue: false)
 		self._hideSipAddresses = config.getBool(section: "ui", key: "hide_sip_addresses", defaultValue: true)
+		self._suppressSipAddresses = config.getBool(section: "ui", key: "suppress_sip_addresses", defaultValue: false)
 		self._importNativeContacts = config.getBool(section: "app", key: "import_native_contacts", defaultValue: true)
 		self._importNativeContactsChosenByUser = config.getBool(section: "app", key: "import_native_contacts_chosen_by_user", defaultValue: false)
 		self._showDeveloperSettings = config.getBool(section: "ui", key: "show_developer_settings", defaultValue: false)
@@ -54,18 +59,40 @@ class CorePreferences: ObservableObject {
 	}
 
 	func reloadFromConfig() {
-		_onlyAllowEarpieceDuringCall = config.getBool(section: "ui", key: "only_allow_earpiece_during_call", defaultValue: false)
-		_hideSipAddresses = config.getBool(section: "ui", key: "hide_sip_addresses", defaultValue: true)
-		_importNativeContacts = config.getBool(section: "app", key: "import_native_contacts", defaultValue: true)
-		_importNativeContactsChosenByUser = config.getBool(section: "app", key: "import_native_contacts_chosen_by_user", defaultValue: false)
-		_showDeveloperSettings = config.getBool(section: "ui", key: "show_developer_settings", defaultValue: false)
-		_disableCallRecordings = config.getBool(section: "ui", key: "disable_call_recordings_feature", defaultValue: false)
-		_disableChatFeature = config.getBool(section: "ui", key: "disable_chat_feature", defaultValue: false)
-		_disableAddContact = config.getBool(section: "ui", key: "disable_add_contact", defaultValue: false)
-		_hideContactEdition = config.getBool(section: "ui", key: "hide_contact_edition", defaultValue: false)
-		_friendListInWhichStoreNewlyCreatedFriends = config.getString(section: "app", key: "friend_list_to_store_newly_created_contacts", defaultString: "Linphone address-book")
-		_defaultDomain = config.getString(section: "app", key: "default_domain", defaultString: "sip.linphone.org")
-		_themeAboutPictureUrl = config.getString(section: "ui", key: "theme_about_picture_url", defaultString: nil)
+		let onlyAllowEarpieceDuringCall = config.getBool(section: "ui", key: "only_allow_earpiece_during_call", defaultValue: false)
+		let hideSipAddresses = config.getBool(section: "ui", key: "hide_sip_addresses", defaultValue: true)
+		let suppressSipAddresses = config.getBool(section: "ui", key: "suppress_sip_addresses", defaultValue: false)
+		let importNativeContacts = config.getBool(section: "app", key: "import_native_contacts", defaultValue: true)
+		let importNativeContactsChosenByUser = config.getBool(section: "app", key: "import_native_contacts_chosen_by_user", defaultValue: false)
+		let showDeveloperSettings = config.getBool(section: "ui", key: "show_developer_settings", defaultValue: false)
+		let disableCallRecordings = config.getBool(section: "ui", key: "disable_call_recordings_feature", defaultValue: false)
+		let disableChatFeature = config.getBool(section: "ui", key: "disable_chat_feature", defaultValue: false)
+		let disableAddContact = config.getBool(section: "ui", key: "disable_add_contact", defaultValue: false)
+		let hideContactEdition = config.getBool(section: "ui", key: "hide_contact_edition", defaultValue: false)
+		let friendListInWhichStoreNewlyCreatedFriends = config.getString(section: "app", key: "friend_list_to_store_newly_created_contacts", defaultString: "Linphone address-book")
+		let defaultDomain = config.getString(section: "app", key: "default_domain", defaultString: "sip.linphone.org")
+		let themeAboutPictureUrl = config.getString(section: "ui", key: "theme_about_picture_url", defaultString: nil)
+		locked {
+			_onlyAllowEarpieceDuringCall = onlyAllowEarpieceDuringCall
+			_hideSipAddresses = hideSipAddresses
+			_suppressSipAddresses = suppressSipAddresses
+			_importNativeContacts = importNativeContacts
+			_importNativeContactsChosenByUser = importNativeContactsChosenByUser
+			_showDeveloperSettings = showDeveloperSettings
+			_disableCallRecordings = disableCallRecordings
+			_disableChatFeature = disableChatFeature
+			_disableAddContact = disableAddContact
+			_hideContactEdition = hideContactEdition
+			_friendListInWhichStoreNewlyCreatedFriends = friendListInWhichStoreNewlyCreatedFriends
+			_defaultDomain = defaultDomain
+			_themeAboutPictureUrl = themeAboutPictureUrl
+		}
+	}
+
+	private func locked<T>(_ body: () -> T) -> T {
+		cacheLock.lock()
+		defer { cacheLock.unlock() }
+		return body()
 	}
 	
 	var acceptEarlyMedia: Bool {
@@ -163,8 +190,8 @@ class CorePreferences: ObservableObject {
 	}
 	
 	var defaultDomain: String {
-		get { _defaultDomain }
-		set { _defaultDomain = newValue; config.setString(section: "app", key: "default_domain", value: newValue) }
+		get { locked { _defaultDomain } }
+		set { locked { _defaultDomain = newValue }; config.setString(section: "app", key: "default_domain", value: newValue) }
 	}
 	
 	var defaultPass: String {
@@ -196,23 +223,23 @@ class CorePreferences: ObservableObject {
 	}
 	
 	var hideContactEdition: Bool {
-		get { _hideContactEdition }
-		set { _hideContactEdition = newValue; config.setBool(section: "ui", key: "hide_contact_edition", value: newValue) }
+		get { locked { _hideContactEdition } }
+		set { locked { _hideContactEdition = newValue }; config.setBool(section: "ui", key: "hide_contact_edition", value: newValue) }
 	}
 
 	var disableAddContact: Bool {
-		get { _disableAddContact }
-		set { _disableAddContact = newValue; config.setBool(section: "ui", key: "disable_add_contact", value: newValue) }
+		get { locked { _disableAddContact } }
+		set { locked { _disableAddContact = newValue }; config.setBool(section: "ui", key: "disable_add_contact", value: newValue) }
 	}
 
 	var disableCallRecordings: Bool {
-		get { _disableCallRecordings }
-		set { _disableCallRecordings = newValue; config.setBool(section: "ui", key: "disable_call_recordings_feature", value: newValue) }
+		get { locked { _disableCallRecordings } }
+		set { locked { _disableCallRecordings = newValue }; config.setBool(section: "ui", key: "disable_call_recordings_feature", value: newValue) }
 	}
 
 	var disableChatFeature: Bool {
-		get { _disableChatFeature }
-		set { _disableChatFeature = newValue; config.setBool(section: "ui", key: "disable_chat_feature", value: newValue) }
+		get { locked { _disableChatFeature } }
+		set { locked { _disableChatFeature = newValue }; config.setBool(section: "ui", key: "disable_chat_feature", value: newValue) }
 	}
 	
 	var disableMeetings: Bool {
@@ -252,8 +279,8 @@ class CorePreferences: ObservableObject {
 	}
 	
 	var friendListInWhichStoreNewlyCreatedFriends: String {
-		get { _friendListInWhichStoreNewlyCreatedFriends }
-		set { _friendListInWhichStoreNewlyCreatedFriends = newValue; config.setString(section: "app", key: "friend_list_to_store_newly_created_contacts", value: newValue) }
+		get { locked { _friendListInWhichStoreNewlyCreatedFriends } }
+		set { locked { _friendListInWhichStoreNewlyCreatedFriends = newValue }; config.setString(section: "app", key: "friend_list_to_store_newly_created_contacts", value: newValue) }
 	}
 	
 	var hideSettings: Bool {
@@ -266,8 +293,8 @@ class CorePreferences: ObservableObject {
 	}
 	
 	var hideSipAddresses: Bool {
-		get { suppressSipAddresses || _hideSipAddresses }
-		set { _hideSipAddresses = newValue; config.setBool(section: "ui", key: "hide_sip_addresses", value: newValue) }
+		get { locked { _suppressSipAddresses || _hideSipAddresses } }
+		set { locked { _hideSipAddresses = newValue }; config.setBool(section: "ui", key: "hide_sip_addresses", value: newValue) }
 	}
 
 	/// Do not disturb (#22): incoming calls are declined with Busy and message notifications arrive
@@ -284,12 +311,8 @@ class CorePreferences: ObservableObject {
 	}
 
 	var suppressSipAddresses: Bool {
-		get {
-			config.getBool(section: "ui", key: "suppress_sip_addresses", defaultValue: false)
-		}
-		set {
-			config.setBool(section: "ui", key: "suppress_sip_addresses", value: newValue)
-		}
+		get { locked { _suppressSipAddresses } }
+		set { locked { _suppressSipAddresses = newValue }; config.setBool(section: "ui", key: "suppress_sip_addresses", value: newValue) }
 	}
 
 	var onlyDisplaySipUriUsername: Bool {
@@ -305,21 +328,21 @@ class CorePreferences: ObservableObject {
 	/// provisioning, to only use contacts from the configuration (remote/CardDAV friend lists).
 	/// Cached (like hideSipAddresses) because SwiftUI reads it from the main thread.
 	var importNativeContacts: Bool {
-		get { _importNativeContacts }
-		set { _importNativeContacts = newValue; config.setBool(section: "app", key: "import_native_contacts", value: newValue) }
+		get { locked { _importNativeContacts } }
+		set { locked { _importNativeContacts = newValue }; config.setBool(section: "app", key: "import_native_contacts", value: newValue) }
 	}
 	
 	/// Set once the user picks "No" or "Import contacts" in onboarding or Settings (#23), so that
 	/// their "No" is not mistaken for import_native_contacts=0 from provisioning, which hides the choice.
 	var importNativeContactsChosenByUser: Bool {
-		get { _importNativeContactsChosenByUser }
-		set { _importNativeContactsChosenByUser = newValue; config.setBool(section: "app", key: "import_native_contacts_chosen_by_user", value: newValue) }
+		get { locked { _importNativeContactsChosenByUser } }
+		set { locked { _importNativeContactsChosenByUser = newValue }; config.setBool(section: "app", key: "import_native_contacts_chosen_by_user", value: newValue) }
 	}
 	
 	/// Whether to offer the "No / Import contacts" choice (#23): hidden only when import was
 	/// turned off by provisioning rather than by the user.
 	var showImportNativeContactsChoice: Bool {
-		return _importNativeContacts || _importNativeContactsChosenByUser
+		return locked { _importNativeContacts || _importNativeContactsChosenByUser }
 	}
 	
 	/// Records the user's choice to import device contacts or not (#23).
@@ -365,8 +388,8 @@ class CorePreferences: ObservableObject {
 	}
 	
 	var onlyAllowEarpieceDuringCall: Bool {
-		get { _onlyAllowEarpieceDuringCall }
-		set { _onlyAllowEarpieceDuringCall = newValue; config.setBool(section: "ui", key: "only_allow_earpiece_during_call", value: newValue) }
+		get { locked { _onlyAllowEarpieceDuringCall } }
+		set { locked { _onlyAllowEarpieceDuringCall = newValue }; config.setBool(section: "ui", key: "only_allow_earpiece_during_call", value: newValue) }
 	}
 
 	var printLogsInLogcat: Bool {
@@ -424,8 +447,8 @@ class CorePreferences: ObservableObject {
 	}
 	
 	var showDeveloperSettings: Bool {
-		get { _showDeveloperSettings }
-		set { _showDeveloperSettings = newValue; config.setBool(section: "ui", key: "show_developer_settings", value: newValue) }
+		get { locked { _showDeveloperSettings } }
+		set { locked { _showDeveloperSettings = newValue }; config.setBool(section: "ui", key: "show_developer_settings", value: newValue) }
 	}
 	
 	var showDialogWhenCallingDeviceUuidDirectly: Bool {
@@ -486,8 +509,8 @@ class CorePreferences: ObservableObject {
 	}
 	
 	var themeAboutPictureUrl: String? {
-		get { _themeAboutPictureUrl }
-		set { _themeAboutPictureUrl = newValue; config.setString(section: "ui", key: "theme_about_picture_url", value: newValue) }
+		get { locked { _themeAboutPictureUrl } }
+		set { locked { _themeAboutPictureUrl = newValue }; config.setString(section: "ui", key: "theme_about_picture_url", value: newValue) }
 	}
 	
 	var themeMainColor: String {
