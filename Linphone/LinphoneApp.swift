@@ -177,7 +177,19 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 		
 		let strPeerAddr = userInfo["peer_addr"] as? String
 		if strPeerAddr == nil {
-			completionHandler([.banner, .sound])
+			guard let coreContext = coreContext else {
+				completionHandler([.banner, .sound])
+				return
+			}
+			coreContext.doOnCoreQueue { _ in
+				// Do not disturb (#22): show the notification, without its sound.
+				if DoNotDisturbPolicy.playsMessageSound(doNotDisturb: AppServices.corePreferences.doNotDisturb) {
+					completionHandler([.banner, .sound])
+				} else {
+					Log.info("Do not disturb is on, showing notification without sound")
+					completionHandler([.banner])
+				}
+			}
 		} else {
 			// Only display notification if we're not in the chatroom they come from
 			if displayedChatroomPeerAddr != strPeerAddr {
