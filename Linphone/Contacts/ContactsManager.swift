@@ -488,14 +488,16 @@ final class ContactsManager: ObservableObject {
 		// Calls arrive as +14253338358, texts as 14253338358 and contacts hold whatever was typed,
 		// so an exact match misses the contact for one of them (android #36)
 		let incomingUsername = address.username ?? ""
-		let incomingDomain = address.domain
+		let incomingDomain = address.domain?.lowercased()
 		let incomingVariants = LinphoneUtils.nanpPhoneNumberVariants(incomingUsername)
-		
+
 		func matches(_ friend: Friend) -> Bool {
-			
+
+			// The username itself is compared too: a contact may hold the number under the other scheme (sips:)
 			let sipMatch = friend.addresses.contains {
 				$0.asStringUriOnly() == sipUri
-				|| (!incomingVariants.isEmpty && $0.domain == incomingDomain && incomingVariants.contains($0.username ?? ""))
+				|| (!incomingUsername.isEmpty && $0.domain?.lowercased() == incomingDomain
+					&& ($0.username == incomingUsername || incomingVariants.contains($0.username ?? "")))
 			}
 			
 			let phoneMatch = friend.phoneNumbers.contains { phone in
