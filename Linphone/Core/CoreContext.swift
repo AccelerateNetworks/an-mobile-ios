@@ -409,7 +409,9 @@ class CoreContext: ObservableObject {
 						account.params = newParams
 					}
 					
-					self.startDispatch()
+					coreQueue.async {
+						self.startDispatch()
+					}
 					
 					var accountModels: [AccountModel] = []
 					for account in self.mCore.accountList {
@@ -861,9 +863,14 @@ class CoreContext: ObservableObject {
 	/// Must run on the core queue: the backlog then runs inline and in order, and anything arriving
 	/// after the gate opens queues behind it. Called off-queue it would become N separate async
 	/// dispatches that other work could interleave with.
+	///
+	/// Must not run inside a core callback, as a drained action may stop the core, which liblinphone
+	/// refuses from within iterate(). The gate stays closed until it runs, so actions issued meanwhile
+	/// join the backlog in order. Does nothing if the core is no longer On by then.
 	private func startDispatch() {
 		assert(DispatchQueue.getSpecific(key: coreQueueKey) != nil,
 		       "startDispatch must run on coreQueue: the backlog runs inline and ordering depends on it")
+		guard mCore.globalState == .On else { return }
 		let pending = dispatchGate.open()
 
 		if !pending.isEmpty {
