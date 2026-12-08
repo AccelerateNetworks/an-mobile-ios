@@ -62,7 +62,8 @@ final class ContactPhoneNumberTests: XCTestCase {
 	func testSipEntriesWithDigitsMoveToPhoneNumbers() {
 		let result = LinphoneUtils.movePhoneNumbersOutOfSipEntries(
 			sipAddresses: ["4253338359@example.com", "alice@example.com", ""],
-			phoneNumbers: ["+1 425 333 8358", ""]
+			phoneNumbers: ["+1 425 333 8358", ""],
+			ownDomain: "example.com"
 		)
 		XCTAssertEqual(result.sipAddresses, ["alice@example.com", ""])
 		XCTAssertEqual(result.phoneNumbers, ["+1 425 333 8358", "", "4253338359"])
@@ -71,9 +72,41 @@ final class ContactPhoneNumberTests: XCTestCase {
 	func testMovedNumbersAreNotDuplicated() {
 		let result = LinphoneUtils.movePhoneNumbersOutOfSipEntries(
 			sipAddresses: ["sip:14253338358@example.com", "4253338358"],
-			phoneNumbers: ["(425) 333-8358"]
+			phoneNumbers: ["(425) 333-8358"],
+			ownDomain: "example.com"
 		)
 		XCTAssertEqual(result.sipAddresses, [])
 		XCTAssertEqual(result.phoneNumbers, ["(425) 333-8358"])
+	}
+
+	func testExtensionsMoveOnlyOnTheOwnDomain() {
+		let result = LinphoneUtils.movePhoneNumbersOutOfSipEntries(
+			sipAddresses: ["1001", "sip:1002@EXAMPLE.com", "1003@partner-pbx.example.com"],
+			phoneNumbers: [],
+			ownDomain: "example.com"
+		)
+		XCTAssertEqual(result.sipAddresses, ["1003@partner-pbx.example.com"])
+		XCTAssertEqual(result.phoneNumbers, ["1001", "1002"])
+	}
+
+	func testPhoneNumbersMoveFromAnyDomain() {
+		let result = LinphoneUtils.movePhoneNumbersOutOfSipEntries(
+			sipAddresses: ["4253338358@otherprovider.com", "sip:+447911123456@otherprovider.com"],
+			phoneNumbers: [],
+			ownDomain: "example.com"
+		)
+		XCTAssertEqual(result.sipAddresses, [])
+		XCTAssertEqual(result.phoneNumbers, ["4253338358", "+447911123456"])
+	}
+
+	func testPhoneNumberShape() {
+		XCTAssertTrue(LinphoneUtils.isPhoneNumberShape("4253338358"))
+		XCTAssertTrue(LinphoneUtils.isPhoneNumberShape("14253338358"))
+		XCTAssertTrue(LinphoneUtils.isPhoneNumberShape("+14253338358"))
+		XCTAssertTrue(LinphoneUtils.isPhoneNumberShape("+447911123456"))
+		XCTAssertFalse(LinphoneUtils.isPhoneNumberShape("1001"))
+		XCTAssertFalse(LinphoneUtils.isPhoneNumberShape("24253338358"))
+		XCTAssertFalse(LinphoneUtils.isPhoneNumberShape("+1234567"))
+		XCTAssertFalse(LinphoneUtils.isPhoneNumberShape("+1234567890123456"))
 	}
 }

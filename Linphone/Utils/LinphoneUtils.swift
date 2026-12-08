@@ -451,13 +451,38 @@ class LinphoneUtils: NSObject {
 		return lhs == rhs || nanpPhoneNumberVariants(lhs).contains(rhs)
 	}
 
+	/// True for a NANP-shaped number (10 digits, 11 starting with 1, or +1 and 10 digits) or "+"
+	/// followed by 8 to 15 digits. `number` is phoneNumberFromSipEntry's result.
+	public class func isPhoneNumberShape(_ number: String) -> Bool {
+		if number.hasPrefix("+") {
+			return (8...15).contains(number.count - 1)
+		}
+		return number.count == 10 || (number.count == 11 && number.hasPrefix("1"))
+	}
+
+	/// The domain of a SIP address field entry (after "@", without port or parameters), or nil.
+	private class func domainOfSipEntry(_ entry: String) -> String? {
+		guard let at = entry.firstIndex(of: "@") else { return nil }
+		let rest = entry[entry.index(after: at)...]
+		let domain = rest.prefix { $0 != ":" && $0 != ";" && $0 != ">" }.trimmingCharacters(in: .whitespaces)
+		return domain.isEmpty ? nil : domain
+	}
+
 	/// Moves SIP address field entries that are really phone numbers to the phone numbers, skipping
-	/// numbers the contact already has (android #36). Other entries and their order are kept.
-	public class func movePhoneNumbersOutOfSipEntries(sipAddresses: [String], phoneNumbers: [String]) -> (sipAddresses: [String], phoneNumbers: [String]) {
+	/// numbers the contact already has (android #36). An entry on a domain other than `ownDomain`
+	/// moves only if its digits are a phone number (isPhoneNumberShape); otherwise, such as
+	/// 1001@partner-pbx.example.com, it stays a SIP address as typed. Other entries and their order are kept.
+	public class func movePhoneNumbersOutOfSipEntries(sipAddresses: [String], phoneNumbers: [String], ownDomain: String?) -> (sipAddresses: [String], phoneNumbers: [String]) {
 		var keptSipAddresses: [String] = []
 		var allPhoneNumbers = phoneNumbers
 		for entry in sipAddresses {
 			guard !entry.isEmpty, let number = phoneNumberFromSipEntry(entry) else {
+				keptSipAddresses.append(entry)
+				continue
+			}
+			if let domain = domainOfSipEntry(entry),
+			   domain.caseInsensitiveCompare(ownDomain ?? "") != .orderedSame,
+			   !isPhoneNumberShape(number) {
 				keptSipAddresses.append(entry)
 				continue
 			}
