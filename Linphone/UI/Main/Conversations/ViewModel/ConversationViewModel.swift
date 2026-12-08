@@ -1792,7 +1792,12 @@ class ConversationViewModel: ObservableObject {
 		conversationMessagesSection = []
 	}
 	
+	private var isDisplayedConversationReadOnly: Bool {
+		self.sharedMainViewModel.displayedConversation?.isReadOnly ?? false
+	}
+
 	func replyToMessage(index: Int, isMessageTextFocused: Binding<Bool>) {
+		guard !isDisplayedConversationReadOnly else { return }
 		if self.messageToEdit != nil {
 			self.messageToEdit = nil
 		}
@@ -1823,6 +1828,7 @@ class ConversationViewModel: ObservableObject {
 	}
 	
 	func resendMessage(chatMessage: EventLogMessage) {
+		guard !isDisplayedConversationReadOnly else { return }
 		coreContext.doOnCoreQueue { _ in
 			if let message = chatMessage.eventModel.eventLog.chatMessage {
 				if message.state == .NotDelivered {
@@ -2494,6 +2500,7 @@ class ConversationViewModel: ObservableObject {
 	}
 	
 	func removeReaction() {
+		guard !isDisplayedConversationReadOnly else { return }
 		if self.sharedMainViewModel.displayedConversation != nil {
 			coreContext.doOnCoreQueue { _ in
 				if self.selectedMessageToDisplayDetails != nil {
@@ -2531,6 +2538,7 @@ class ConversationViewModel: ObservableObject {
 	}
 	
 	func sendReaction(emoji: String) {
+		guard !isDisplayedConversationReadOnly else { return }
 		coreContext.doOnCoreQueue { _ in
 			if self.selectedMessage != nil {
 				Log.info("[ConversationViewModel] Sending reaction \(emoji) to message with ID \(self.selectedMessage!.message.id)")
@@ -2565,6 +2573,7 @@ class ConversationViewModel: ObservableObject {
 	}
 	
 	func resend() {
+		guard !isDisplayedConversationReadOnly else { return }
 		coreContext.doOnCoreQueue { _ in
 			let chatMessageToResend = self.sharedMainViewModel.displayedConversation!.chatRoom.findEventLog(messageId: self.selectedMessage!.eventModel.eventLogId)?.chatMessage
 			if self.selectedMessage != nil && chatMessageToResend != nil {

@@ -560,7 +560,8 @@ struct UIList: UIViewRepresentable {
 		func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
 			let eventLogMessage = parent.conversationViewModel.conversationMessagesSection[0].rows[indexPath.row]
 			
-			guard !eventLogMessage.message.isRetracted && eventLogMessage.eventModel.eventLogType == .ConferenceChatMessage else {
+			guard !eventLogMessage.message.isRetracted && eventLogMessage.eventModel.eventLogType == .ConferenceChatMessage
+					&& !(SharedMainViewModel.shared.displayedConversation?.isReadOnly ?? false) else {
 				return nil
 			}
 			

@@ -1305,12 +1305,12 @@ struct ConversationFragment: View {
 						Spacer()
 						
 						VStack {
-							if !isSheetVisible && !isImdnOrReactionsSheetVisible {
+							if !isSheetVisible && !isImdnOrReactionsSheetVisible && !displayed.isReadOnly {
 								HStack {
 									if conversationViewModel.selectedMessage!.message.isOutgoing {
 										Spacer()
 									}
-									
+
 									HStack {
 										Button {
 											conversationViewModel.sendReaction(emoji: "👍")
@@ -1406,7 +1406,7 @@ struct ConversationFragment: View {
 									}
 									
 									VStack {
-										if conversationViewModel.selectedMessage!.message.status == .error {
+										if conversationViewModel.selectedMessage!.message.status == .error && !displayed.isReadOnly {
 											Button {
 												conversationViewModel.resendMessage(chatMessage: conversationViewModel.selectedMessage!)
 												conversationViewModel.selectedMessage = nil
@@ -1485,7 +1485,7 @@ struct ConversationFragment: View {
 											Divider()
 										}
 									
-										if !conversationViewModel.selectedMessage!.message.isRetracted {
+										if !conversationViewModel.selectedMessage!.message.isRetracted && !displayed.isReadOnly {
 											Button {
 												let indexMessage = conversationViewModel.conversationMessagesSection[0].rows.firstIndex(where: {$0.message.id == conversationViewModel.selectedMessage!.message.id})
 												conversationViewModel.selectedMessage = nil
@@ -1748,7 +1748,11 @@ struct ImdnOrReactionsSheet: View {
 	
 	@Binding var selectedCategoryIndex: Int
 	@Binding var isImdnOrReactionsSheetVisible: Bool
-	
+
+	private var isReadOnly: Bool {
+		SharedMainViewModel.shared.displayedConversation?.isReadOnly ?? false
+	}
+
 	var body: some View {
 		VStack {
 			Picker("picker_categories", selection: $selectedCategoryIndex) {
@@ -1765,7 +1769,7 @@ struct ImdnOrReactionsSheet: View {
 						ForEach(conversationViewModel.sheetCategories[selectedCategoryIndex].innerCategory, id: \.id) { participant in
 							Button(
 								action: {
-									if participant.isMe {
+									if participant.isMe && !isReadOnly {
 										conversationViewModel.removeReaction()
 									}
 								},
@@ -1779,7 +1783,7 @@ struct ImdnOrReactionsSheet: View {
 											.frame(maxWidth: .infinity, alignment: .leading)
 											.lineLimit(1)
 										
-										if participant.isMe {
+										if participant.isMe && !isReadOnly {
 											Text("message_reaction_click_to_remove_label")
 												.foregroundStyle(Color.grayMain2c400)
 												.default_text_style_300(styleSize: 14)
@@ -1795,7 +1799,7 @@ struct ImdnOrReactionsSheet: View {
 										.lineLimit(1)
 								}
 							)
-							.disabled(!participant.isMe)
+							.disabled(!participant.isMe || isReadOnly)
 							.padding(.horizontal)
 							.buttonStyle(.borderless)
 							.background(.white)
