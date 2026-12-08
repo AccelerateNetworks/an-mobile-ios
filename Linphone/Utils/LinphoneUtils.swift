@@ -193,8 +193,10 @@ class LinphoneUtils: NSObject {
 		return chatRoom
 	}
 
+	/// Reads the core's Config: after an MDM reset AppServices.config is a different instance.
 	private class func isChatPeerSecure() -> Bool {
-		return AppServices.config.getString(section: "app", key: "chat_peer_scheme", defaultString: "sip") == "sips"
+		let config = CoreContext.shared.mCore?.config ?? AppServices.config
+		return config.getString(section: "app", key: "chat_peer_scheme", defaultString: "sip") == "sips"
 	}
 
 	/// Returns the chat peer that new messages for a basic 1-on-1 conversation go to, when the
