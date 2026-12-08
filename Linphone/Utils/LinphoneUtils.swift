@@ -206,7 +206,7 @@ class LinphoneUtils: NSObject {
 		guard chatRoom.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
 			  chatRoom.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue),
 			  let peer = chatRoom.peerAddress,
-			  let account = chatRoom.account ?? getDefaultAccount() else {
+			  let account = chatRoom.account ?? chatRoom.localAddress.flatMap({ getAccountForAddress(address: $0) }) ?? getDefaultAccount() else {
 			return nil
 		}
 		let chatPeer = getChatPeerAddress(address: peer, account: account, quiet: true)

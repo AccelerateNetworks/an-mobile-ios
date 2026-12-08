@@ -2306,7 +2306,9 @@ class ConversationViewModel: ObservableObject {
 			// A stored conversation's params don't carry its account; without it the new
 			// conversation would be created under the default account.
 			let params = chatRoom.params?.clone()
-			params?.account = chatRoom.account ?? LinphoneUtils.getDefaultAccount()
+			params?.account = chatRoom.account
+				?? chatRoom.localAddress.flatMap({ LinphoneUtils.getAccountForAddress(address: $0) })
+				?? LinphoneUtils.getDefaultAccount()
 			var target = LinphoneUtils.searchOneToOneChatRoom(core: core, params: params, localAddress: chatRoom.localAddress, participants: participants)
 			if target == nil, let params = params {
 				target = try? core.createChatRoom(params: params, participants: participants)
