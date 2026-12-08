@@ -351,6 +351,15 @@ class CorePreferences: ObservableObject {
 		importNativeContactsChosenByUser = true
 	}
 
+	/// Updates only the cached choice, for callers off the core queue; chooseImportNativeContacts
+	/// must still follow on the core queue to write it to the config.
+	func cacheImportNativeContactsChoice(_ value: Bool) {
+		locked {
+			_importNativeContacts = value
+			_importNativeContactsChosenByUser = true
+		}
+	}
+
 	var keepServiceAlive: Bool {
 		get {
 			config.getBool(section: "app", key: "keep_service_alive", defaultValue: false)

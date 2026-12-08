@@ -109,7 +109,10 @@ class PermissionManager: ObservableObject {
 	/// "Import contacts" on the onboarding contacts row (#23): remember the choice, ask iOS for
 	/// contacts access now, then import.
 	func chooseToImportContacts() {
-		AppServices.corePreferences.chooseImportNativeContacts(true)
+		AppServices.corePreferences.cacheImportNativeContactsChoice(true)
+		CoreContext.shared.doOnCoreQueue { _ in
+			AppServices.corePreferences.chooseImportNativeContacts(true)
+		}
 		Log.info("[PermissionManager] User chose to import device contacts")
 		let group = DispatchGroup()
 		group.enter()
@@ -122,9 +125,12 @@ class PermissionManager: ObservableObject {
 	/// "No" on the onboarding contacts row (#23): remember the choice. "Grant all" then skips
 	/// contacts, and fetchContacts() clears any device contacts imported before.
 	func chooseNotToImportContacts() {
-		AppServices.corePreferences.chooseImportNativeContacts(false)
+		AppServices.corePreferences.cacheImportNativeContactsChoice(false)
 		Log.info("[PermissionManager] User chose not to import device contacts")
-		ContactsManager.shared.fetchContacts()
+		CoreContext.shared.doOnCoreQueue { _ in
+			AppServices.corePreferences.chooseImportNativeContacts(false)
+			ContactsManager.shared.fetchContacts()
+		}
 	}
 	
 	func requestLocalNetworkAuthorization() {
