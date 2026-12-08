@@ -40,14 +40,16 @@ class ConversationForwardMessageViewModel: ObservableObject {
 	private var chatRoomDelegate: ChatRoomDelegate?
 	
 	init(conversationsList: [ConversationModel], selectedMessage: EventLogMessage?) {
-		self.conversationsListTmp = conversationsList
-		self.conversationsList = conversationsList
+		let writable = conversationsList.filter { !$0.isReadOnly }
+		self.conversationsListTmp = writable
+		self.conversationsList = writable
 		self.selectedMessage = selectedMessage
 	}
-	
+
 	func initConversationsLists(convsList: [ConversationModel]) {
-		conversationsListTmp = convsList
-		conversationsList = convsList
+		let writable = convsList.filter { !$0.isReadOnly }
+		conversationsListTmp = writable
+		conversationsList = writable
 		searchField = ""
 		operationInProgress = false
 		selectedMessage = nil
@@ -228,6 +230,7 @@ class ConversationForwardMessageViewModel: ObservableObject {
 	
 	func forwardMessage() {
 		guard let displayedConv = self.displayedConversation,
+			  !displayedConv.isReadOnly,
 			  let selectedMsg = self.selectedMessage else { return }
 		DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
 			CoreContext.shared.doOnCoreQueue { _ in
