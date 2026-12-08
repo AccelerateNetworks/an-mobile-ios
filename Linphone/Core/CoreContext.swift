@@ -837,13 +837,19 @@ class CoreContext: ObservableObject {
 	/// finished - and it never runs at all if the core never starts.
 	func doOnCoreQueue(synchronous: Bool = false, action: @escaping (_ core: Core) -> Void ) {
 		if dispatchGate.deferIfClosed(action) { return }
-		// The core can stop between the gate check and the action reaching the queue; the gate is
-		// closed by then, so the action waits for the next start instead of being dropped.
+		runOrDeferAgain(synchronous: synchronous, action: action)
+	}
+
+	/// The core can stop, or restart into Configuring, between the gate check and the action reaching
+	/// the queue; the gate is closed by then, so the action waits for the next start instead of being
+	/// dropped or run before the core is On.
+	private func runOrDeferAgain(synchronous: Bool = false, action: @escaping (_ core: Core) -> Void) {
 		doOnCoreQueueCoreStarted(synchronous: synchronous, ifOff: {
 			if !self.dispatchGate.deferIfClosed(action) {
 				Log.warn("Skipped execution: core is off")
 			}
 		}) { core in
+			if core.globalState != .On && self.dispatchGate.deferIfClosed(action) { return }
 			action(core)
 		}
 	}
@@ -864,9 +870,7 @@ class CoreContext: ObservableObject {
 			Log.info("[CoreContext] draining \(pending.count) deferred core queue action(s)")
 		}
 		pending.forEach { action in
-			doOnCoreQueueCoreStarted { core in
-				action(core)
-			}
+			runOrDeferAgain(action: action)
 		}
 	}
 
