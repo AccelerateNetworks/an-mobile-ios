@@ -433,7 +433,9 @@ class TelecomManager: ObservableObject {
 	/// rings nor shows the call screen.
 	private func turnAwayForDoNotDisturb(call: Call, callId: String, action: DoNotDisturbPolicy.IncomingCallAction) {
 		let from = call.remoteAddress?.asStringUriOnly() ?? "unknown"
-		doNotDisturbCallIds.insert(callId)
+		if !callId.isEmpty {
+			doNotDisturbCallIds.insert(callId)
+		}
 		
 		switch action {
 		case .reportToCallKitAndEnd:
@@ -563,7 +565,15 @@ class TelecomManager: ObservableObject {
 			}
 			doNotDisturbCallIds.remove(callId)
 		}
-		
+		// A call turned away for Do not disturb was never shown, so its end must not touch other calls.
+		if doNotDisturbCallIds.contains(callId) {
+			if cstate == .Released {
+				doNotDisturbCallIds.remove(callId)
+				TelecomManager.setAppData(sCall: call, appData: nil)
+			}
+			return
+		}
+
 		if !callInProgress && participantsInvited {
 			if let remoteAddress = call.remoteAddress {
 				let uuid = UUID()
@@ -841,9 +851,7 @@ class TelecomManager: ObservableObject {
 				}
 				// }
 				
-				// A call turned away for Do not disturb has no CallKit entry of its own; without this
-				// check the fallback below could end an unrelated outgoing call that is still connecting.
-				if TelecomManager.callKitEnabled(core: core) && !doNotDisturbCallIds.contains(callId) {
+				if TelecomManager.callKitEnabled(core: core) {
 					var uuid = providerDelegate.uuids["\(callId)"]
 					if callId == referedToCall {
 						// refered call ended before connecting
@@ -877,7 +885,6 @@ class TelecomManager: ObservableObject {
 					}
 				}
 			case .Released:
-				doNotDisturbCallIds.remove(callId)
 				TelecomManager.setAppData(sCall: call, appData: nil)
 				if core.callsNb == 0 {
 					UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["linphone-earpiece-enforcement"])
