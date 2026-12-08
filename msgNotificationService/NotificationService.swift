@@ -144,9 +144,10 @@ class NotificationService: UNNotificationServiceExtension {
                     
                     if let message = message {
                         
-                        let nilParams: ConferenceParams? = nil
+                        // Not searchChatRoom: it ignores the scheme, and sip: and sips: peers are different conversations.
                         if let peerAddr = message.peerAddr
-                            , let chatroom = lc!.searchChatRoom(params: nilParams, localAddr: nil, remoteAddr: peerAddr, participants: nil), chatroom.muted {
+                            , let chatroom = lc!.chatRooms.first(where: { $0.peerAddress?.weakEqual(address2: peerAddr) == true && $0.peerAddress?.secure == peerAddr.secure })
+                            , chatroom.muted {
                             Log.info("message comes from a muted chatroom, ignore it")
                             stopCore()
                             contentHandler(UNNotificationContent())

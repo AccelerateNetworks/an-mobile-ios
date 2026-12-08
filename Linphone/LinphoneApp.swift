@@ -195,9 +195,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 			if displayedChatroomPeerAddr != strPeerAddr {
 				if let coreContext = coreContext {
 					coreContext.doOnCoreQueue { core in
-						let nilParams: ConferenceParams? = nil
+						// Not searchChatRoom: it ignores the scheme, and sip: and sips: peers are different conversations.
 						if 	let peerAddr = try? Factory.Instance.createAddress(addr: strPeerAddr!)
-								, let chatroom = core.searchChatRoom(params: nilParams, localAddr: nil, remoteAddr: peerAddr, participants: nil), chatroom.muted {
+								, let chatroom = core.chatRooms.first(where: { $0.peerAddress?.weakEqual(address2: peerAddr) == true && $0.peerAddress?.secure == peerAddr.secure })
+								, chatroom.muted {
 							Log.info("message comes from a muted chatroom, ignore it")
 							return
 						}
