@@ -341,7 +341,6 @@
 "assistant_permissions_subtitle" = "Pre plné využívanie %@ potrebujeme udelenie nasledovných oprávnení:";
 "assistant_account_creation_sms_confirmation_explanation" = "Poslali sme Vám overovací kód na Vaše telefónne číslo %@. Zadajte nižšie, prosím, verifikačný kód:";
 "assistant_forgotten_password" = "Zabudnuté heslo?";
-"assistant_invalid_uri_toast" = "Neplatná URI adresa";
 "call_history_deleted_toast" = "História bola vymazaná";
 "call_stats_video_title" = "Video (obraz)";
 "call_transfer_in_progress_toast" = "Hovor je presmerovaný";
@@ -445,3 +444,9 @@
 "conversation_message_deleted_toast" = "Správa bola vymazaná";
 "call_is_being_recorded" = "Hovor sa nahráva";
 "dialog_remove" = "Odstrániť";
+"assistant_forgotten_password_title" = "Zabudnuté heslo";
+"assistant_forgotten_password_subtitle" = "Zvoľte spôsob obnovy svojho účtu.";
+"assistant_forgotten_password_message" = "Váš účet bol vytvorený pomocou:";
+"assistant_recover_email_account_label" = "E-mailu";
+"assistant_recover_phone_number_account_label" = "Telefónneho čísla";
+"assistant_recover_phone_number_account_unavailable_no_push_warning" = "Push notifikácie sú na Vašom zariadení nedostupné, avšak sú nevyhnutné pre obnovu účtu s telefónnym číslom v mobilnej aplikácii.";

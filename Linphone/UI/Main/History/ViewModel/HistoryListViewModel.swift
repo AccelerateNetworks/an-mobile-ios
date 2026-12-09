@@ -32,6 +32,7 @@ class HistoryListViewModel: ObservableObject {
 	var callLogCoreDelegate: CoreDelegate?
 	
 	@Published var callLogsFilter = ""
+	@Published var missedCallsOnly = false
 	
 	@Published var selectedCall: HistoryModel?
 	
@@ -54,42 +55,30 @@ class HistoryListViewModel: ObservableObject {
 				? (account?.callLogs ?? core.callLogs)
 				: core.callLogs
 			
-			var callLogsBis: [HistoryModel] = []
 			var callLogsTmpBis: [HistoryModel] = []
 			
 			logs.forEach { log in
-				let history = HistoryModel(callLog: log)
-				callLogsBis.append(history)
-				callLogsTmpBis.append(history)
+				callLogsTmpBis.append(HistoryModel(callLog: log))
 			}
 			
 			DispatchQueue.main.async {
-				self.callLogs.removeAll()
-				self.callLogsTmp.removeAll()
-				
-				self.callLogs = callLogsBis
 				self.callLogsTmp = callLogsTmpBis
+				self.applyCallLogsFilters()
 			}
 			
 			self.callLogCoreDelegate = CoreDelegateStub(onCallLogUpdated: { (_: Core, _: CallLog) in
 				let account = core.defaultAccount
 				let logs = account?.callLogs != nil ? account!.callLogs : core.callLogs
 				
-				var callLogsBis: [HistoryModel] = []
 				var callLogsTmpBis: [HistoryModel] = []
 				
 				logs.forEach { log in
-					let history = HistoryModel(callLog: log)
-					callLogsBis.append(history)
-					callLogsTmpBis.append(history)
+					callLogsTmpBis.append(HistoryModel(callLog: log))
 				}
 				
 				DispatchQueue.main.async {
-					self.callLogs.removeAll()
-					self.callLogsTmp.removeAll()
-					
-					self.callLogs = callLogsBis
 					self.callLogsTmp = callLogsTmpBis
+					self.applyCallLogsFilters()
 				}
 				
                 SharedMainViewModel.shared.updateMissedCallsCount()
@@ -174,17 +163,26 @@ class HistoryListViewModel: ObservableObject {
 	
 	func filterCallLogs(filter: String) {
 		callLogsFilter = filter
-		callLogs.removeAll()
-		callLogsTmp.forEach { callLog in
-			if callLog.addressName.lowercased().contains(filter.lowercased()) {
-				callLogs.append(callLog)
-			}
-		}
+		applyCallLogsFilters()
 	}
 	
 	func resetFilterCallLogs() {
 		callLogsFilter = ""
-		callLogs = callLogsTmp
+		applyCallLogsFilters()
+	}
+	
+	func setMissedCallsOnly(_ missedOnly: Bool) {
+		guard missedCallsOnly != missedOnly else { return }
+		missedCallsOnly = missedOnly
+		applyCallLogsFilters()
+	}
+	
+	func applyCallLogsFilters() {
+		let filter = callLogsFilter.lowercased()
+		let missedOnly = missedCallsOnly
+		callLogs = callLogsTmp.filter { callLog in
+			(!missedOnly || callLog.isMissed) && (filter.isEmpty || callLog.addressName.lowercased().contains(filter))
+		}
 	}
 	
 	func removeCallLogs() {
@@ -209,17 +207,14 @@ class HistoryListViewModel: ObservableObject {
 	}
 	
 	func removeCallLogsWithAddress() {
-		self.callLogs.filter { $0.address == callLogsAddressToDelete || $0.address == callLogsAddressToDelete }.forEach { historyModel in
+		self.callLogsTmp.filter { $0.address == callLogsAddressToDelete }.forEach { historyModel in
 			removeCallLog(historyModel: historyModel)
 		}
 	}
 	
 	func removeCallLog(historyModel: HistoryModel) {
-		let index = self.callLogs.firstIndex(where: {$0.id == historyModel.id})
-		self.callLogs.remove(at: index!)
-		
-		let indexTmp = self.callLogsTmp.firstIndex(where: {$0.id == historyModel.id})
-		self.callLogsTmp.remove(at: indexTmp!)
+		self.callLogsTmp.removeAll(where: { $0.id == historyModel.id })
+		self.callLogs.removeAll(where: { $0.id == historyModel.id })
 		
 		coreContext.doOnCoreQueue { core in
 			core.removeCallLog(callLog: historyModel.callLog)
@@ -230,6 +225,33 @@ class HistoryListViewModel: ObservableObject {
 		coreContext.doOnCoreQueue { _ in
 			self.callLogs.forEach { historyModel in
 				historyModel.refreshAvatarModel()
+			}
+		}
+	}
+	
+	func displayChatRoomFromCallLog(historyModel: HistoryModel) {
+		coreContext.doOnCoreQueue { core in
+			guard let callLogChatRoom = historyModel.callLog.chatRoom else {
+				Log.warn("\(HistoryModel.TAG) Call log \(historyModel.callLogId) has no associated chat room, can't display it")
+				return
+			}
+			
+			let chatRoomId = LinphoneUtils.getConversationId(chatRoom: callLogChatRoom)
+			Log.info("\(HistoryModel.TAG) Opening chat room \(chatRoomId) associated with call log \(historyModel.callLogId)")
+			
+			// Re-search the chat room to make sure we use a live reference
+			guard let chatRoom = core.searchChatRoomByIdentifier(identifier: chatRoomId) else {
+				Log.error("\(HistoryModel.TAG) No chat room found with identifier \(chatRoomId), can't display it")
+				return
+			}
+			
+			let model = ConversationModel(chatRoom: chatRoom)
+			DispatchQueue.main.async {
+				SharedMainViewModel.shared.operationInProgress = true
+				DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+					self.displayedConversation = model
+					SharedMainViewModel.shared.operationInProgress = false
+				}
 			}
 		}
 	}
@@ -249,35 +271,7 @@ class HistoryListViewModel: ObservableObject {
 			}
 			
 			do {
-				let params = try core.createConferenceParams(conference: nil)
-				params.chatEnabled = true
-				params.groupEnabled = false
-				params.subject = NSLocalizedString("conversation_one_to_one_hidden_subject", comment: "")
-				params.account = account
-				
-				guard let chatParams = params.chatParams else { return }
-				chatParams.ephemeralLifetime = 0 // Make sure ephemeral is disabled by default
-				
-				let sameDomain = remote.domain == AppServices.corePreferences.defaultDomain && remote.domain == account!.params?.domain
-				if account!.params != nil && (account!.params!.instantMessagingEncryptionMandatory && sameDomain) {
-					Log.info("\(ConversationForwardMessageViewModel.TAG) Account is in secure mode & domain matches, creating an E2E encrypted conversation")
-					chatParams.backend = ChatRoom.Backend.FlexisipChat
-					params.securityLevel = Conference.SecurityLevel.EndToEnd
-				} else if account!.params != nil && (!account!.params!.instantMessagingEncryptionMandatory) {
-					if LinphoneUtils.isEndToEndEncryptedChatAvailable(core: core) {
-						Log.info(
-							"\(ConversationForwardMessageViewModel.TAG) Account is in interop mode but LIME is available, creating an E2E encrypted conversation"
-						)
-						chatParams.backend = ChatRoom.Backend.FlexisipChat
-						params.securityLevel = Conference.SecurityLevel.EndToEnd
-					} else {
-						Log.info(
-							"\(ConversationForwardMessageViewModel.TAG) Account is in interop mode but LIME isn't available, creating a SIP simple conversation"
-						)
-						chatParams.backend = ChatRoom.Backend.Basic
-						params.securityLevel = Conference.SecurityLevel.None
-					}
-				} else {
+				guard let params = LinphoneUtils.getChatRoomParamsForOneToOneConversationWithAddress(address: remote) else {
 					Log.error(
 						"\(ConversationForwardMessageViewModel.TAG) Account is in secure mode, can't chat with SIP address of different domain \(remote.asStringUriOnly())"
 					)
@@ -289,9 +283,9 @@ class HistoryListViewModel: ObservableObject {
 					return
 				}
 				
-				let participants = [remote]
+				let participants = [LinphoneUtils.getChatPeerAddress(address: remote)]
 				let localAddress = account?.params?.identityAddress
-				let existingChatRoom = core.searchChatRoom(params: params, localAddr: localAddress, remoteAddr: nil, participants: participants)
+				let existingChatRoom = LinphoneUtils.searchOneToOneChatRoom(core: core, params: params, localAddress: localAddress, participants: participants)
 				if existingChatRoom == nil {
 					Log.info(
 						"\(ConversationForwardMessageViewModel.TAG) No existing 1-1 conversation between local account \(localAddress?.asStringUriOnly() ?? "") and remote \(remote.asStringUriOnly()) was found for given parameters, let's create it"
@@ -299,7 +293,7 @@ class HistoryListViewModel: ObservableObject {
 					
 					do {
 						let chatRoom = try core.createChatRoom(params: params, participants: participants)
-						if chatParams.backend == ChatRoom.Backend.FlexisipChat {
+						if params.chatParams?.backend == ChatRoom.Backend.FlexisipChat {
 							let state = chatRoom.state
 							if state == ChatRoom.State.Created {
 								let chatRoomId = LinphoneUtils.getConversationId(chatRoom: chatRoom)

@@ -31,9 +31,72 @@ import SwiftUI
 import Firebase
 #endif
 
+/// The defer-or-dispatch gate behind CoreContext.doOnCoreQueue, generic over its payload so it
+/// can be unit tested without liblinphone (#52).
+///
+/// Closed (the default): submitted actions are kept, in order. Open: callers dispatch directly.
+/// Opening hands back the backlog in the same lock acquisition that opens the gate, so an action
+/// submitted concurrently either lands in that backlog or sees the gate open - it can't be
+/// stranded (the drain race fixed in #50). The lock is never held while actions run, so an action
+/// may submit more work.
+final class DeferredDispatchGate<Payload> {
+	typealias Action = (Payload) -> Void
+
+	private let lock = NSLock()
+	// Guarded by lock. nil means open; non-nil means closed, with the actions deferred so far.
+	// The optional is the gate, so the gate and the backlog cannot disagree.
+	private var pending: [Action]? = []
+
+	/// Keeps `action` if the gate is closed and returns true. Returns false if it is open, in which
+	/// case the caller must dispatch the action itself.
+	func deferIfClosed(_ action: @escaping Action) -> Bool {
+		lock.lock()
+		defer { lock.unlock() }
+		guard pending != nil else { return false }
+		pending?.append(action)
+		return true
+	}
+
+	/// Opens the gate and returns the backlog, oldest first, for the caller to run.
+	func open() -> [Action] {
+		lock.lock()
+		defer { lock.unlock() }
+		let backlog = pending ?? []
+		pending = nil
+		return backlog
+	}
+
+	/// Sends callers back to deferring. Idempotent, and never discards a backlog.
+	func close() {
+		lock.lock()
+		defer { lock.unlock() }
+		if pending == nil {
+			pending = []
+		}
+	}
+
+	var isOpen: Bool {
+		lock.lock()
+		defer { lock.unlock() }
+		return pending == nil
+	}
+}
+
 class CoreContext: ObservableObject {
     
     static let shared = CoreContext()
+
+	/// Posted on the main queue once `shared` exists, so launches that never present a window
+	/// (background or VoIP push launches) can still be handed the stashed push token (#42).
+	static let didInstantiateNotification = Notification.Name("CoreContextDidInstantiate")
+	private static let instantiationLock = NSLock()
+	private static var instantiated = false
+	/// True once `shared` has been created. Unlike touching `shared`, reading this never creates it.
+	static var isInstantiated: Bool {
+		instantiationLock.lock()
+		defer { instantiationLock.unlock() }
+		return instantiated
+	}
     
 	var pipViewModel = PIPViewModel()
 	
@@ -54,11 +117,11 @@ class CoreContext: ObservableObject {
 	var networkStatusIsConnected: Bool = true // updated on core queue
 	
 	private var mCoreDelegate: CoreDelegate!
-	private let dispatchLock = NSLock()
-	// Guarded by dispatchLock. nil means the core has started and callers dispatch directly; non-nil
-	// means dispatch is deferred and appends here. The optional is the gate, so the gate and the queue
-	// cannot disagree.
-	private var pendingActions: [((Core) -> Void)]? = []
+	// Open once the core has started and callers dispatch directly; closed (deferring) otherwise.
+	private let dispatchGate = DeferredDispatchGate<Core>()
+	/// Bumped on every foreground entry (on coreQueue) so a deferred background stop can tell it is stale.
+	private var foregroundGeneration = 0
+	private static let registerSettleAttempts = 20 // x 0.25 s
 	private var callStateCallBacks: [((Call.State) -> Void)] = []
 	private var configuringStateCallBacks: [((ConfiguringState) -> Void)] = []
 	
@@ -73,6 +136,14 @@ class CoreContext: ObservableObject {
 
 		}
 		observeMDMNotifications()
+
+		CoreContext.instantiationLock.lock()
+		CoreContext.instantiated = true
+		CoreContext.instantiationLock.unlock()
+		// Async: observers read `shared`, which must not be touched while it is still being initialised
+		DispatchQueue.main.async {
+			NotificationCenter.default.post(name: CoreContext.didInstantiateNotification, object: nil)
+		}
 	}
 
 	// MARK: - MDM notifications
@@ -108,6 +179,9 @@ class CoreContext: ObservableObject {
 
 	/// Shared handler for configuration changes (both from core provisioning and MDM).
 	private func handleConfigurationChanged(status: ConfiguringState) {
+		if status == .Successful {
+			AppServices.corePreferences.reloadFromConfig()
+		}
 		let themeMainColor = AppServices.corePreferences.themeMainColor
 		SharedMainViewModel.shared.updateConfigChanges()
 		if status == .Successful {
@@ -129,13 +203,17 @@ class CoreContext: ObservableObject {
 	
 	/// Runs `lambda` on the core queue. If the caller is already on that queue it runs inline,
 	/// regardless of `synchronous`; otherwise `synchronous` picks `sync` over `async`.
-	/// Skipped with a warning if the core is Off.
-	func doOnCoreQueueCoreStarted(synchronous: Bool = false, lambda: @escaping (Core) -> Void) {
+	/// Skipped with a warning if the core is Off, or handed to `ifOff` instead when one is given.
+	func doOnCoreQueueCoreStarted(synchronous: Bool = false, ifOff: (() -> Void)? = nil, lambda: @escaping (Core) -> Void) {
 		let isOnQueue = DispatchQueue.getSpecific(key: coreQueueKey) != nil
 
 		let execute = {
 			guard self.mCore.globalState != .Off else {
-				Log.warn("Skipped execution: core is off")
+				if let ifOff {
+					ifOff()
+				} else {
+					Log.warn("Skipped execution: core is off")
+				}
 				return
 			}
 			lambda(self.mCore)
@@ -192,6 +270,10 @@ class CoreContext: ObservableObject {
 
 			MDMManager.shared.applyMdmConfigToCore(core: self.mCore)
 			self.startObservingMDMConfigurationUpdates()
+
+			// Contacts without any SIP address or phone number must still be
+			// returned by the magic search so they show up in the contacts list.
+			self.mCore.config?.setBool(section: "magic_search", key: "return_empty_friends", value: true)
 			
 			
 			self.mCore.callkitEnabled = true
@@ -294,6 +376,21 @@ class CoreContext: ObservableObject {
 #else
 					let pushEnvironment = ""
 #endif
+
+					if MagicSearchSingleton.shared.magicSearch == nil {
+						MagicSearchSingleton.shared.recreateMagicSearch(core: core)
+					}
+
+					for authInfo in core.authInfoList {
+						guard let authDomain = authInfo.domain, !authDomain.isEmpty else { continue }
+						guard authDomain.contains(":") || authDomain.contains(";") else { continue }
+						if let parsedDomain = try? Factory.Instance.createAddress(addr: "sip:user@" + authDomain),
+						   let host = parsedDomain.domain, !host.isEmpty, host != authDomain {
+							Log.info("[CoreContext] Auth info [\(authInfo.username ?? "")]: normalizing domain [\(authDomain)] into [\(host)]")
+							authInfo.domain = host
+						}
+					}
+
 					for account in core.accountList {
 						let newParams = account.params?.clone()
 						if account.params?.pushNotificationConfig?.provider != ("apns" + pushEnvironment) {
@@ -304,13 +401,17 @@ class CoreContext: ObservableObject {
 						if account.params?.internationalPrefix == nil {
 							Log.info("Account \(account.displayName()): no international prefix set, adding 1 US by default: \(account.params?.internationalPrefix ?? "NIL")")
 							newParams?.internationalPrefix = "1"
-							newParams?.internationalPrefixIsoCountryCode = "USA"
+							newParams?.internationalPrefixIsoCountryCode = "US"
 							newParams?.useInternationalPrefixForCallsAndChats = true
+						} else if account.params?.internationalPrefixIsoCountryCode == "USA" {
+							newParams?.internationalPrefixIsoCountryCode = "US"
 						}
 						account.params = newParams
 					}
 					
-					self.startDispatch()
+					coreQueue.async {
+						self.startDispatch()
+					}
 					
 					var accountModels: [AccountModel] = []
 					for account in self.mCore.accountList {
@@ -326,6 +427,7 @@ class CoreContext: ObservableObject {
 					}
 				} else {
 					self.stopDispatch()
+					MagicSearchSingleton.shared.destroyMagicSearch()
 					DispatchQueue.main.async {
 						self.coreIsStarted = state == GlobalState.On
 					}
@@ -394,11 +496,51 @@ class CoreContext: ObservableObject {
 						ToastViewModel.shared.show("Failed_toast_call_transfer_failed")
 					}
 				}
-			}, onConfiguringStatus: { (_: Core, status: ConfiguringState, message: String) in
+			}, onConfiguringStatus: { (core: Core, status: ConfiguringState, message: String) in
 				Log.info("New configuration state is \(status) = \(message)\n")
+				if self.isProvisioningRollbackPending(core: core) {
+					switch status {
+					case .Failed:
+						// Read before the rollback replaces it, the failure toast depends on it
+						let failedUri = core.provisioningUri
+						// Passing nil disables remote provisioning, an empty string would throw
+						let rollbackUri = self.provisioningRollbackUri(core: core)
+						let previous = rollbackUri.isEmpty ? nil : rollbackUri
+						Log.warn("[CoreContext] Remote provisioning from [\(failedUri ?? "")] failed with [\(message)], restoring [\(previous ?? "nil")]")
+						try? core.setProvisioninguri(newValue: previous)
+						if core.provisioningUri != previous {
+							// liblinphone refused the previous URI (unparseable), so the failed one is still in
+							// misc/config-uri and would be retried on every launch with no rollback left
+							// (android #45). Disable provisioning and remove the accounts it configured so the
+							// assistant shows; call logs and conversations are kept.
+							Log.error("[CoreContext] Failed to restore previous provisioning URI [\(previous ?? "nil")], core kept [\(core.provisioningUri ?? "nil")]; disabling remote provisioning and removing accounts")
+							try? core.setProvisioninguri(newValue: nil)
+							self.removeAccountsKeepingHistory(core: core)
+						}
+						self.clearProvisioningRollback(core: core)
+						let toast = ProvisioningUrl.failureToast(for: message, uri: failedUri)
+						DispatchQueue.main.async {
+							ToastViewModel.shared.show(toast)
+						}
+					case .Successful:
+						// The served payload sets misc/config-uri itself, nothing to restore
+						self.clearProvisioningRollback(core: core)
+						DispatchQueue.main.async {
+							ToastViewModel.shared.show("Success_uri_handler_config_success")
+						}
+					case .Skipped:
+						// Skipped is also what liblinphone reports when the Core stops with a fetch in flight
+						// (app killed, Core restarted), so the URI is still unconfirmed: keep the rollback
+						// and let the outcome of its next fetch decide, unless there's nothing left to fetch
+						if (core.provisioningUri ?? "").isEmpty {
+							Log.info("[CoreContext] Remote provisioning is disabled, dropping pending rollback")
+							self.clearProvisioningRollback(core: core)
+						}
+					}
+				}
 				self.handleConfigurationChanged(status: status)
 			}, onLogCollectionUploadStateChanged: { (_: Core, _: Core.LogCollectionUploadState, info: String) in
-				if info.starts(with: "https") {
+				if info.starts(with: "http") || info.starts(with: "https") {
 					DispatchQueue.main.async {
 						UIPasteboard.general.setValue(info, forPasteboardType: UTType.plainText.identifier)
 						ToastViewModel.shared.show("Success_send_logs")
@@ -446,14 +588,10 @@ class CoreContext: ObservableObject {
 					} else if state == .Cleared {
 						self.loggingInProgress = false
 						self.loggedIn = false
-					} else {
+					} else if state == .Failed {
 						self.loggingInProgress = false
 						self.loggedIn = false
-						if self.networkStatusIsConnected {
-							// If network is disconnected, a toast message with key "Unavailable_network" should already be displayed
-							ToastViewModel.shared.show("Registration_failed")
-						}
-						
+
 					}
 				}
 			}, onDefaultAccountChanged: { (_: Core, account: Account?) in
@@ -528,28 +666,166 @@ class CoreContext: ObservableObject {
 		}
 	}
 	
+	/// Sets `url` as the provisioning URI and restarts the Core to fetch it.
+	/// misc/config-uri is written before the fetch, so the previous value is
+	/// restored if the attempt fails, otherwise a bad URL is retried on every start.
+	/// Must run on the core queue, and not from inside a Core callback, as it stops the Core.
+	func applyRemoteProvisioning(core: Core, url: String) {
+		let previous = core.provisioningUri
+		// Armed before the URI is written so that it's never on disk without its rollback.
+		// If an attempt is already pending, keep the URI from before it, the pending one isn't confirmed
+		let armed = !isProvisioningRollbackPending(core: core)
+		if armed {
+			core.config?.setBool(section: "app", key: CoreContext.provisioningRollbackPendingKey, value: true)
+			core.config?.setString(section: "app", key: CoreContext.provisioningRollbackUriKey, value: previous ?? "")
+		}
+
+		do {
+			try core.setProvisioninguri(newValue: url)
+		} catch {
+			// Nothing was written, and restarting would re-provision from the previous URI
+			Log.error("[CoreContext] Unable to set remote provisioning URI [\(url)], keeping [\(previous ?? "nil")]: \(error)")
+			if armed {
+				clearProvisioningRollback(core: core)
+			}
+			DispatchQueue.main.async {
+				ToastViewModel.shared.show("Failed_remote_provisioning_bad_uri")
+			}
+			return
+		}
+
+		// Flush now, the app may well be killed while the fetch is in flight
+		syncConfig(core: core)
+		Log.info("[CoreContext] Remote provisioning URI set to [\(url)] (rollback is [\(provisioningRollbackUri(core: core))]), restarting Core")
+		core.stop()
+		do {
+			try core.start()
+		} catch {
+			Log.error("[CoreContext] Unable to restart Core after setting remote provisioning URI: \(error)")
+		}
+	}
+
+	/// Removes every account and its auth info, but not the call logs and conversations that
+	/// removeAccountWithData would delete (android #45). Must run on the core queue.
+	private func removeAccountsKeepingHistory(core: Core) {
+		for account in core.accountList {
+			Log.warn("[CoreContext] Removing account [\(account.params?.identityAddress?.asStringUriOnly() ?? "nil")], keeping its history")
+			if let authInfo = account.findAuthInfo() {
+				core.removeAuthInfo(info: authInfo)
+			}
+			core.removeAccount(account: account)
+		}
+	}
+
+	/// Turns remote provisioning off without restarting the Core. Must run on the core queue.
+	func disableRemoteProvisioning(core: Core) {
+		Log.info("[CoreContext] Disabling remote provisioning")
+		do {
+			// Passing nil disables remote provisioning, an empty string would throw
+			try core.setProvisioninguri(newValue: nil)
+		} catch {
+			Log.error("[CoreContext] Unable to disable remote provisioning: \(error)")
+		}
+		// Nothing will be fetched anymore, so nothing to roll back to. This also flushes the
+		// cleared URI to disk, as no Core restart follows to do it
+		clearProvisioningRollback(core: core)
+	}
+
+	// The rollback lives in the Core's config rather than in memory, so it survives the app being killed
+	// mid-fetch: the next launch fetches the unconfirmed URI again, and that outcome resolves it.
+	// Accessed through core.config rather than AppServices.corePreferences, which wraps a different
+	// Config instance after an MDM reset.
+	private static let provisioningRollbackPendingKey = "provisioning_rollback_pending"
+	private static let provisioningRollbackUriKey = "provisioning_rollback_uri"
+
+	private func isProvisioningRollbackPending(core: Core) -> Bool {
+		return core.config?.getBool(section: "app", key: CoreContext.provisioningRollbackPendingKey, defaultValue: false) ?? false
+	}
+
+	/// Provisioning URI to restore if the pending one fails, empty if there was none.
+	private func provisioningRollbackUri(core: Core) -> String {
+		return core.config?.getString(section: "app", key: CoreContext.provisioningRollbackUriKey, defaultString: "") ?? ""
+	}
+
+	private func clearProvisioningRollback(core: Core) {
+		core.config?.setBool(section: "app", key: CoreContext.provisioningRollbackPendingKey, value: false)
+		core.config?.setString(section: "app", key: CoreContext.provisioningRollbackUriKey, value: "")
+		syncConfig(core: core)
+	}
+
+	private func syncConfig(core: Core) {
+		do {
+			try core.config?.sync()
+		} catch {
+			Log.error("[CoreContext] Unable to write config to disk: \(error)")
+		}
+	}
+
 	func onEnterForeground() {
 		coreQueue.async {
 			Log.info("[onEnterForegroundOrBackground] Entering foreground")
-			
+			self.foregroundGeneration += 1
+
 			try? self.mCore.start()
+			AppServices.corePreferences.reloadFromConfig()
 		}
 	}
 
 	func onEnterBackground() {
+		// Keep running long enough to let an in-flight REGISTER settle before the core is stopped (#53)
+		var backgroundTask = UIBackgroundTaskIdentifier.invalid
+		backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "CoreContext.stopCore") {
+			UIApplication.shared.endBackgroundTask(backgroundTask)
+			backgroundTask = .invalid
+		}
+		let endBackgroundTask = {
+			DispatchQueue.main.async {
+				if backgroundTask != .invalid {
+					UIApplication.shared.endBackgroundTask(backgroundTask)
+					backgroundTask = .invalid
+				}
+			}
+		}
+
 		coreQueue.async {
 			Log.info("[onEnterForegroundOrBackground] Entering background, un-PUBLISHING presence info")
 			
 			self.updatePresence(core: self.mCore, presence: .Offline)
 			self.mCore.iterate()
-			
-			if self.mCore.currentCall == nil && self.mCore.globalState == .On {
-				Log.info("[onEnterForegroundOrBackground] Stopping core because no active calls")
-				self.mCore.stop()
-			} else {
-				Log.info("[onEnterForegroundOrBackground] Skipped stop: core not fully On or active call in progress")
-			}
+			self.stopCoreWhenRegistrationsSettle(generation: self.foregroundGeneration, attempt: 0, completion: endBackgroundTask)
 		}
+	}
+
+	/// Stopping the core tears down the transport, so a REGISTER still in flight is lost and the
+	/// registrar keeps whatever binding it had (in the field, a malformed pn-prid for 3 h, #53).
+	/// Wait, bounded, for no account to be in Progress. Must run on coreQueue.
+	private func stopCoreWhenRegistrationsSettle(generation: Int, attempt: Int, completion: @escaping () -> Void) {
+		guard generation == foregroundGeneration else {
+			Log.info("[onEnterForegroundOrBackground] Back in foreground, dropping deferred core stop")
+			completion()
+			return
+		}
+		guard mCore.currentCall == nil && mCore.globalState == .On else {
+			Log.info("[onEnterForegroundOrBackground] Skipped stop: core not fully On or active call in progress")
+			completion()
+			return
+		}
+		let registering = mCore.accountList.filter { $0.state == .Progress }
+		if !registering.isEmpty && attempt < CoreContext.registerSettleAttempts {
+			if attempt == 0 {
+				Log.info("[onEnterForegroundOrBackground] Delaying core stop, \(registering.count) registration(s) in flight")
+			}
+			coreQueue.asyncAfter(deadline: .now() + 0.25) {
+				self.stopCoreWhenRegistrationsSettle(generation: generation, attempt: attempt + 1, completion: completion)
+			}
+			return
+		}
+		if !registering.isEmpty {
+			Log.warn("[onEnterForegroundOrBackground] Registration still in flight after \(Double(attempt) * 0.25)s, stopping core anyway; it will re-register on next start")
+		}
+		Log.info("[onEnterForegroundOrBackground] Stopping core because no active calls")
+		mCore.stop()
+		completion()
 	}
 	
 	func crashForCrashlytics() {
@@ -562,39 +838,46 @@ class CoreContext: ObservableObject {
 	/// returns immediately having only enqueued, so `synchronous: true` does not mean the action has
 	/// finished - and it never runs at all if the core never starts.
 	func doOnCoreQueue(synchronous: Bool = false, action: @escaping (_ core: Core) -> Void ) {
-		dispatchLock.lock()
-		let deferred = pendingActions != nil
-		pendingActions?.append(action)
-		dispatchLock.unlock()
+		if dispatchGate.deferIfClosed(action) { return }
+		runOrDeferAgain(synchronous: synchronous, action: action)
+	}
 
-		if deferred { return }
-		doOnCoreQueueCoreStarted(synchronous: synchronous) { core in
+	/// The core can stop, or restart into Configuring, between the gate check and the action reaching
+	/// the queue; the gate is closed by then, so the action waits for the next start instead of being
+	/// dropped or run before the core is On.
+	private func runOrDeferAgain(synchronous: Bool = false, action: @escaping (_ core: Core) -> Void) {
+		doOnCoreQueueCoreStarted(synchronous: synchronous, ifOff: {
+			if !self.dispatchGate.deferIfClosed(action) {
+				Log.warn("Skipped execution: core is off")
+			}
+		}) { core in
+			if core.globalState != .On && self.dispatchGate.deferIfClosed(action) { return }
 			action(core)
 		}
 	}
 
-	/// Claims the queue and opens direct dispatch in one acquisition of dispatchLock: draining first
-	/// would strand any action appended before the gate closes. Runs the backlog afterwards, outside
-	/// the lock, because a drained action may itself call doOnCoreQueue and NSLock is not recursive.
+	/// Claims the queue and opens direct dispatch in one step (DeferredDispatchGate.open): draining
+	/// first would strand any action appended before the gate closes. Runs the backlog afterwards,
+	/// outside the gate's lock, because a drained action may itself call doOnCoreQueue.
 	///
 	/// Must run on the core queue: the backlog then runs inline and in order, and anything arriving
 	/// after the gate opens queues behind it. Called off-queue it would become N separate async
 	/// dispatches that other work could interleave with.
+	///
+	/// Must not run inside a core callback, as a drained action may stop the core, which liblinphone
+	/// refuses from within iterate(). The gate stays closed until it runs, so actions issued meanwhile
+	/// join the backlog in order. Does nothing if the core is no longer On by then.
 	private func startDispatch() {
 		assert(DispatchQueue.getSpecific(key: coreQueueKey) != nil,
 		       "startDispatch must run on coreQueue: the backlog runs inline and ordering depends on it")
-		dispatchLock.lock()
-		let pending = pendingActions ?? []
-		pendingActions = nil
-		dispatchLock.unlock()
+		guard mCore.globalState == .On else { return }
+		let pending = dispatchGate.open()
 
 		if !pending.isEmpty {
 			Log.info("[CoreContext] draining \(pending.count) deferred core queue action(s)")
 		}
 		pending.forEach { action in
-			doOnCoreQueueCoreStarted { core in
-				action(core)
-			}
+			runOrDeferAgain(action: action)
 		}
 	}
 
@@ -603,9 +886,7 @@ class CoreContext: ObservableObject {
 	/// Idempotent - it runs for every state other than On: three transitions on the way up
 	/// (Ready, Startup, Configuring) and two on the way down (Shutdown, Off).
 	private func stopDispatch() {
-		dispatchLock.lock()
-		if pendingActions == nil { pendingActions = [] }
-		dispatchLock.unlock()
+		dispatchGate.close()
 	}
 	
 	func addCoreDelegateStub(delegate: CoreDelegateStub) {

@@ -82,7 +82,6 @@
 "assistant_recover_email_account_label" = "Un email";
 "assistant_recover_phone_number_account_label" = "Un numéro de téléphone";
 "assistant_recover_phone_number_account_unavailable_no_push_warning" = "Les notifications push ne semblent pas être disponibles sur votre appareil. Celles-ci sont nécessaires à la récupération d’un compte sur l’application mobile avec un numéro de téléphone.";
-"assistant_invalid_uri_toast" = "URI invalide";
 "assistant_login_third_party_sip_account" = "J’ai un compte SIP tiers";
 "assistant_no_account_yet" = "Pas encore de compte ?";
 "assistant_permissions_access_camera_title" = "**Caméra :** Pour capturer votre vidéo lors des appels et des conférences.";
@@ -179,6 +178,8 @@
 "connection_error_for_non_default_account" = "Compte(s) non connecté(s)";
 "contact_call_action" = "Appel";
 "contact_deleted_toast" = "Contact supprimé";
+"contact_needs_name_toast" = "Un contact doit avoir un nom";
+"contact_invalid_sip_address_toast" = "L'adresse SIP est invalide";
 "contact_details_actions_title" = "Autres actions";
 "contact_details_add_to_favourites" = "Ajouter aux favoris";
 "contact_details_delete" = "Supprimer";
@@ -387,6 +388,9 @@
 "history_group_call_start_dialog_subject_hint" = "Nom de l'appel de groupe";
 "history_list_empty_history" = "Aucun appel dans votre historique…";
 "history_list_empty_with_filter_history" = "Aucune entrée ne correspond à votre recherche";
+"history_list_empty_missed_history" = "Aucun appel manqué…";
+"history_list_filter_all" = "Tous les appels";
+"history_list_filter_missed" = "Manqués";
 "history_title" = "Historique d’appel";
 "IM_MSG" = "Vous avez reçu un message";
 "Interoperable" = "Interoperable";
@@ -536,6 +540,7 @@
 "settings_calls_enable_fec_title" = "Activer la FEC vidéo";
 "settings_calls_enable_video_title" = "Autoriser la vidéo";
 "settings_calls_title" = "Appels";
+"settings_calls_show_mic_speaker_vu_meter_title" = "Activer l’indicateur des volumes d’enregistrement et de lecture";
 "settings_calls_vibrate_while_ringing_title" = "Vibration lors de l’appel";
 "settings_contacts_add_carddav_server_title" = "Ajouter un carnet d'adresse CardDAV";
 "settings_contacts_add_ldap_server_title" = "Ajouter un serveur LDAP";
@@ -612,7 +617,6 @@
 "TLS" = "TLS";
 "UDP" = "UDP";
 "uri_handler_bad_call_address_failed_toast" = "Echec de l’appel, l’adresse est invalide";
-"uri_handler_bad_config_address_failed_toast" = "Echec de la configuration, l’adresse est invalide";
 "uri_handler_call_failed_toast" = "Echec de l’appel";
 "uri_handler_config_failed_toast" = "Echec de la configuration";
 "uri_handler_config_success_toast" = "Configuration appliquée avec succè";

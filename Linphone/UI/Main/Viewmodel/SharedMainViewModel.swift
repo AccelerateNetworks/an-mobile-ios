@@ -64,6 +64,7 @@ class SharedMainViewModel: ObservableObject {
 	@Published var disableVideoCall: Bool = false
 	@Published var disableChatFeature: Bool = false
 	@Published var disableMeetingFeature: Bool = false
+	@Published var doNotDisturb: Bool = false
 	
 	let welcomeViewKey = "welcome_view"
 	let generalTermsKey = "general_terms"
@@ -120,6 +121,7 @@ class SharedMainViewModel: ObservableObject {
 		updateDisableChatFeature()
         updateUnreadMessagesCount()
 		updateDisableMeetingFeature()
+		updateDoNotDisturb()
 		
 		getCardDavFriendsListsCount()
 	}
@@ -285,10 +287,20 @@ class SharedMainViewModel: ObservableObject {
 		}
 	}
 	
+	func updateDoNotDisturb() {
+		CoreContext.shared.doOnCoreQueue { _ in
+			let doNotDisturbTmp = AppServices.corePreferences.doNotDisturb
+			DispatchQueue.main.async {
+				self.doNotDisturb = doNotDisturbTmp
+			}
+		}
+	}
+	
 	func updateConfigChanges() {
 		updateDisableVideoCall()
 		updateDisableChatFeature()
 		updateDisableMeetingFeature()
+		updateDoNotDisturb()
 	}
 	
 	func getCardDavFriendsListsCount() {

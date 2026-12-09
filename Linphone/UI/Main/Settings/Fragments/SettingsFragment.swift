@@ -164,6 +164,25 @@ struct SettingsFragment: View {
 							if callsIsOpen {
 								VStack(spacing: 0) {
 									VStack(spacing: 30) {
+										HStack {
+											VStack(alignment: .leading, spacing: 2) {
+												Text("settings_calls_do_not_disturb_title")
+													.default_text_style_700(styleSize: 15)
+												Text("settings_calls_do_not_disturb_subtitle")
+													.foregroundColor(Color.grayMain2c500)
+													.default_text_style(styleSize: 14)
+											}
+											.layoutPriority(1)
+
+											Toggle(isOn: Binding(
+												get: { settingsViewModel.doNotDisturb },
+												set: { settingsViewModel.setDoNotDisturb($0) }
+											)) {
+												EmptyView()
+											}
+											.toggleStyle(SwitchToggleStyle())
+										}
+
 										Toggle("settings_calls_adaptive_rate_control_title", isOn: $settingsViewModel.adaptiveRateControl)
 											.default_text_style_700(styleSize: 15)
 										
@@ -176,6 +195,9 @@ struct SettingsFragment: View {
 										*/
 										
 										Toggle("settings_calls_auto_record_title", isOn: $settingsViewModel.autoRecord)
+											.default_text_style_700(styleSize: 15)
+										
+										Toggle("settings_calls_show_mic_speaker_vu_meter_title", isOn: $settingsViewModel.showVuMeters)
 											.default_text_style_700(styleSize: 15)
 										
 										/*
@@ -296,6 +318,25 @@ struct SettingsFragment: View {
 							if contactsIsOpen {
 								VStack(spacing: 0) {
 									VStack(spacing: 20) {
+										// #23: hidden when provisioning turned the import off
+										if settingsViewModel.showImportNativeContacts {
+											HStack {
+												VStack(alignment: .leading, spacing: 2) {
+													Text("settings_contacts_import_native_title")
+														.default_text_style_700(styleSize: 15)
+													Text("settings_contacts_import_native_subtitle")
+														.foregroundColor(Color.grayMain2c500)
+														.default_text_style(styleSize: 14)
+												}
+												.layoutPriority(1)
+												
+												Toggle(isOn: $settingsViewModel.importNativeContacts) {
+													EmptyView()
+												}
+												.toggleStyle(SwitchToggleStyle())
+											}
+										}
+										
 										NavigationLink(destination: {
 											LdapServerConfigurationFragment()
 												.environmentObject(settingsViewModel)

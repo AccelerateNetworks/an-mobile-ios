@@ -276,7 +276,7 @@ struct ConversationFragment: View {
 			}
 			.onChange(of: scenePhase) { newPhase in
 				if newPhase == .active {
-					if SharedMainViewModel.shared.displayedConversation != nil && (navigationManager.peerAddr == nil || navigationManager.peerAddr!.contains(SharedMainViewModel.shared.displayedConversation!.remoteSipUri)) {
+					if let displayed = SharedMainViewModel.shared.displayedConversation, navigationManager.peerAddr == nil || navigationManager.peerAddr!.contains(displayed.remoteSipUri) {
 						conversationViewModel.resetDisplayedChatRoom()
 					}
 				} else {
@@ -412,10 +412,12 @@ struct ConversationFragment: View {
 							
 							if !(SharedMainViewModel.shared.displayedConversation?.isReadOnly ?? cachedConversation!.isReadOnly) {
 								Button {
-									if SharedMainViewModel.shared.displayedConversation!.isGroup {
-										isShowStartCallGroupPopup.toggle()
-									} else {
-										SharedMainViewModel.shared.displayedConversation!.call()
+									if let displayed = SharedMainViewModel.shared.displayedConversation {
+										if displayed.isGroup {
+											isShowStartCallGroupPopup.toggle()
+										} else {
+											displayed.call()
+										}
 									}
 								} label: {
 									Image("phone")
@@ -469,8 +471,10 @@ struct ConversationFragment: View {
 								if !(SharedMainViewModel.shared.displayedConversation?.isReadOnly ?? cachedConversation!.isReadOnly) {
 									Button {
 										isMenuOpen = false
-										SharedMainViewModel.shared.displayedConversation!.toggleMute()
-										isMuted = !isMuted
+										if let displayed = SharedMainViewModel.shared.displayedConversation {
+											displayed.toggleMute()
+											isMuted = !isMuted
+										}
 									} label: {
 										HStack {
 											Text(isMuted ? "conversation_action_unmute" : "conversation_action_mute")
@@ -548,7 +552,7 @@ struct ConversationFragment: View {
 									.padding(.top, 4)
 									.onChange(of: isMuted) { _ in }
 									.onAppear {
-										isMuted = SharedMainViewModel.shared.displayedConversation!.isMuted
+										isMuted = SharedMainViewModel.shared.displayedConversation?.isMuted ?? cachedConversation?.isMuted ?? false
 									}
 							}
 							.onTapGesture {
@@ -642,6 +646,12 @@ struct ConversationFragment: View {
 						.onAppear {
 							if conversationViewModel.displayedConversationUnreadMessagesCount > 0 {
 								conversationViewModel.markAsRead()
+							}
+							if conversationViewModel.conversationMessagesSection.isEmpty {
+								// The message list is empty even though a conversation is displayed
+								// (e.g. a background/foreground cycle swallowed the initial load):
+								// reload it, otherwise the conversation shows up empty.
+								conversationViewModel.getMessages()
 							}
 					  	}
 						.onDisappear {
@@ -761,6 +771,37 @@ struct ConversationFragment: View {
 						.transition(.move(edge: .bottom))
 					}
 					
+					if let supersedingChatPeer = (SharedMainViewModel.shared.displayedConversation ?? cachedConversation)?.supersedingChatPeer, !isSearchVisible {
+						Button {
+							conversationViewModel.openSupersedingConversation(chatPeer: supersedingChatPeer)
+						} label: {
+							HStack(alignment: .center, spacing: 8) {
+								Image("arrow-right")
+									.renderingMode(.template)
+									.resizable()
+									.foregroundStyle(Color.grayMain2c600)
+									.frame(width: 20, height: 20)
+								VStack(alignment: .leading, spacing: 2) {
+									Text("conversation_warning_superseded_title")
+										.default_text_style_700(styleSize: 12)
+										.foregroundStyle(Color.grayMain2c600)
+									Text("conversation_warning_superseded_subtitle")
+										.default_text_style(styleSize: 12)
+										.foregroundStyle(Color.grayMain2c400)
+										.multilineTextAlignment(.leading)
+								}
+								Spacer()
+							}
+							.padding(10)
+							.overlay(
+								RoundedRectangle(cornerRadius: 15)
+									.stroke(Color.gray200, lineWidth: 1)
+							)
+							.padding(.horizontal, 15)
+							.padding(.vertical, 5)
+						}
+					}
+
                     if !(SharedMainViewModel.shared.displayedConversation?.isReadOnly ?? cachedConversation!.isReadOnly) && !isSearchVisible {
 						if conversationViewModel.messageToReply != nil {
 							ZStack(alignment: .top) {
@@ -1045,7 +1086,7 @@ struct ConversationFragment: View {
 							.transition(.move(edge: .bottom))
 						}
 						
-						if mentionIsOpen && SharedMainViewModel.shared.displayedConversation!.isGroup {
+						if mentionIsOpen && (SharedMainViewModel.shared.displayedConversation?.isGroup ?? cachedConversation?.isGroup ?? false) {
 							ZStack(alignment: .top) {
 								ScrollView {
 									LazyVStack(alignment: .leading, spacing: 0) {
@@ -1256,20 +1297,20 @@ struct ConversationFragment: View {
 			}
 			.blur(radius: conversationViewModel.selectedMessage != nil ? 8 : 0)
 			
-			if conversationViewModel.selectedMessage != nil && SharedMainViewModel.shared.displayedConversation != nil {
-				let iconSize = ((geometry.size.width - (SharedMainViewModel.shared.displayedConversation!.isGroup ? 43 : 10) - 10) / 6) - 30
+			if conversationViewModel.selectedMessage != nil, let displayed = SharedMainViewModel.shared.displayedConversation {
+				let iconSize = ((geometry.size.width - (displayed.isGroup ? 43 : 10) - 10) / 6) - 30
 				
 				ScrollView {
 					VStack {
 						Spacer()
 						
 						VStack {
-							if !isSheetVisible && !isImdnOrReactionsSheetVisible {
+							if !isSheetVisible && !isImdnOrReactionsSheetVisible && !displayed.isReadOnly {
 								HStack {
 									if conversationViewModel.selectedMessage!.message.isOutgoing {
 										Spacer()
 									}
-									
+
 									HStack {
 										Button {
 											conversationViewModel.sendReaction(emoji: "👍")
@@ -1347,7 +1388,7 @@ struct ConversationFragment: View {
 								}
 								.frame(maxWidth: .infinity)
 								.padding(.horizontal, 10)
-								.padding(.leading, SharedMainViewModel.shared.displayedConversation!.isGroup ? 43 : 0)
+								.padding(.leading, displayed.isGroup ? 43 : 0)
 								.shadow(color: .black.opacity(0.1), radius: 10)
 							}
 							
@@ -1365,7 +1406,7 @@ struct ConversationFragment: View {
 									}
 									
 									VStack {
-										if conversationViewModel.selectedMessage!.message.status == .error {
+										if conversationViewModel.selectedMessage!.message.status == .error && !displayed.isReadOnly {
 											Button {
 												conversationViewModel.resendMessage(chatMessage: conversationViewModel.selectedMessage!)
 												conversationViewModel.selectedMessage = nil
@@ -1444,7 +1485,7 @@ struct ConversationFragment: View {
 											Divider()
 										}
 									
-										if !conversationViewModel.selectedMessage!.message.isRetracted {
+										if !conversationViewModel.selectedMessage!.message.isRetracted && !displayed.isReadOnly {
 											Button {
 												let indexMessage = conversationViewModel.conversationMessagesSection[0].rows.firstIndex(where: {$0.message.id == conversationViewModel.selectedMessage!.message.id})
 												conversationViewModel.selectedMessage = nil
@@ -1550,7 +1591,7 @@ struct ConversationFragment: View {
 								.frame(maxWidth: .infinity)
 								.padding(.horizontal, 10)
 								.padding(.bottom, 20)
-								.padding(.leading, SharedMainViewModel.shared.displayedConversation!.isGroup ? 43 : 0)
+								.padding(.leading, displayed.isGroup ? 43 : 0)
 								.shadow(color: .black.opacity(0.1), radius: 10)
 							}
 						}
@@ -1707,7 +1748,11 @@ struct ImdnOrReactionsSheet: View {
 	
 	@Binding var selectedCategoryIndex: Int
 	@Binding var isImdnOrReactionsSheetVisible: Bool
-	
+
+	private var isReadOnly: Bool {
+		SharedMainViewModel.shared.displayedConversation?.isReadOnly ?? false
+	}
+
 	var body: some View {
 		VStack {
 			Picker("picker_categories", selection: $selectedCategoryIndex) {
@@ -1724,7 +1769,7 @@ struct ImdnOrReactionsSheet: View {
 						ForEach(conversationViewModel.sheetCategories[selectedCategoryIndex].innerCategory, id: \.id) { participant in
 							Button(
 								action: {
-									if participant.isMe {
+									if participant.isMe && !isReadOnly {
 										conversationViewModel.removeReaction()
 									}
 								},
@@ -1738,7 +1783,7 @@ struct ImdnOrReactionsSheet: View {
 											.frame(maxWidth: .infinity, alignment: .leading)
 											.lineLimit(1)
 										
-										if participant.isMe {
+										if participant.isMe && !isReadOnly {
 											Text("message_reaction_click_to_remove_label")
 												.foregroundStyle(Color.grayMain2c400)
 												.default_text_style_300(styleSize: 14)
@@ -1754,7 +1799,7 @@ struct ImdnOrReactionsSheet: View {
 										.lineLimit(1)
 								}
 							)
-							.disabled(!participant.isMe)
+							.disabled(!participant.isMe || isReadOnly)
 							.padding(.horizontal)
 							.buttonStyle(.borderless)
 							.background(.white)

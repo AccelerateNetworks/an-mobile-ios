@@ -197,6 +197,14 @@ struct HistoryContactFragment: View {
 											.default_text_style(styleSize: 14)
 											.frame(maxWidth: .infinity)
 											.padding(.top, 5)
+									} else if !historyModel.phoneNumber.isEmpty {
+										// SIP URIs stay hidden, but the caller's number must be visible (#69)
+										Text(historyModel.phoneNumber)
+											.foregroundStyle(Color.grayMain2c700)
+											.multilineTextAlignment(.center)
+											.default_text_style(styleSize: 14)
+											.frame(maxWidth: .infinity)
+											.padding(.top, 5)
 									}
 									
 									if let avatar = historyModel.avatarModel {
@@ -343,6 +351,31 @@ struct HistoryContactFragment: View {
 									})
 								}
 								
+								if historyModel.chatRoom != nil && !AppServices.corePreferences.disableChatFeature {
+									Spacer()
+									
+									Button(action: {
+										historyListViewModel.displayChatRoomFromCallLog(historyModel: historyModel)
+									}, label: {
+										VStack {
+											HStack(alignment: .center) {
+												Image("chat-teardrop-text")
+													.renderingMode(.template)
+													.resizable()
+													.foregroundStyle(Color.grayMain2c600)
+													.frame(width: 25, height: 25)
+											}
+											.padding(16)
+											.background(Color.grayMain2c200)
+											.cornerRadius(40)
+											
+											Text("contact_message_action")
+												.default_text_style(styleSize: 14)
+												.frame(minWidth: 80)
+										}
+									})
+								}
+								
 								Spacer()
 							}
 							.padding(.top, 20)
@@ -351,7 +384,7 @@ struct HistoryContactFragment: View {
 							.background(Color.gray100)
 							
 							VStack(spacing: 0) {
-								let callLogsFilter = historyListViewModel.callLogs.filter({ $0.address == historyModel.address })
+								let callLogsFilter = historyListViewModel.callLogsTmp.filter({ $0.address == historyModel.address })
 								
 								ForEach(0..<callLogsFilter.count, id: \.self) { index in
 									HStack {

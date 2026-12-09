@@ -43,9 +43,14 @@ class PermissionManager: ObservableObject {
 			
 			dispatchGroup.enter()
 			self.microphoneRequestPermission()
-			self.photoLibraryRequestPermission()
+			// No photo library prompt here (#9): attachments and avatars use PHPickerViewController,
+			// which needs no library permission, and onboarding never explained this one.
 			self.cameraRequestPermission()
-			self.contactsRequestPermission(group: dispatchGroup)
+			if AppServices.corePreferences.importNativeContacts {
+				self.contactsRequestPermission(group: dispatchGroup)
+			} else {
+				dispatchGroup.leave()
+			}
 			
 			dispatchGroup.notify(queue: .main) {
 				// Now request local network authorization last
@@ -101,6 +106,33 @@ class PermissionManager: ObservableObject {
 		}
 	}
 	
+	/// "Import contacts" on the onboarding contacts row (#23): remember the choice, ask iOS for
+	/// contacts access now, then import.
+	func chooseToImportContacts() {
+		AppServices.corePreferences.cacheImportNativeContactsChoice(true)
+		CoreContext.shared.doOnCoreQueue { _ in
+			AppServices.corePreferences.chooseImportNativeContacts(true)
+		}
+		Log.info("[PermissionManager] User chose to import device contacts")
+		let group = DispatchGroup()
+		group.enter()
+		contactsRequestPermission(group: group)
+		group.notify(queue: .main) {
+			ContactsManager.shared.fetchContacts()
+		}
+	}
+	
+	/// "No" on the onboarding contacts row (#23): remember the choice. "Grant all" then skips
+	/// contacts, and fetchContacts() clears any device contacts imported before.
+	func chooseNotToImportContacts() {
+		AppServices.corePreferences.cacheImportNativeContactsChoice(false)
+		Log.info("[PermissionManager] User chose not to import device contacts")
+		CoreContext.shared.doOnCoreQueue { _ in
+			AppServices.corePreferences.chooseImportNativeContacts(false)
+			ContactsManager.shared.fetchContacts()
+		}
+	}
+	
 	func requestLocalNetworkAuthorization() {
 		// Use a general UDP broadcast endpoint to attempt triggering the authorization request
 		let host = NWEndpoint.Host("255.255.255.255") // Broadcast on the local network
@@ -130,8 +162,8 @@ class PermissionManager: ObservableObject {
 	func havePermissionsAlreadyBeenRequested() {
 		let cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
 		let micStatus = AVAudioSession.sharedInstance().recordPermission
-		let photoStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
 		let contactsStatus = CNContactStore.authorizationStatus(for: .contacts)
+		let contactsNeeded = AppServices.corePreferences.importNativeContacts
 		
 		let notifGroup = DispatchGroup()
 		var notifStatus: UNAuthorizationStatus = .notDetermined
@@ -145,8 +177,7 @@ class PermissionManager: ObservableObject {
 		notifGroup.notify(queue: .main) {
 			let allAlreadyRequested = cameraStatus != .notDetermined &&
 									  micStatus != .undetermined &&
-									  photoStatus != .notDetermined &&
-									  contactsStatus != .notDetermined &&
+									  (!contactsNeeded || contactsStatus != .notDetermined) &&
 									  notifStatus != .notDetermined
 			
 			if allAlreadyRequested {
