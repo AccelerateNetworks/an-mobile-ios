@@ -32,6 +32,8 @@ class SettingsViewModel: ObservableObject {
 	
 	// Calls settings
 	@Published var doNotDisturb: Bool = false
+	// Main thread only
+	private var doNotDisturbEdited = false
 	@Published var adaptiveRateControl: Bool = false
 	@Published var enableVideo: Bool = false
 	@Published var autoRecord: Bool = false
@@ -133,7 +135,9 @@ class SettingsViewModel: ObservableObject {
 			DispatchQueue.main.async {
 				self.enableVfs = enableVfsTmp
 				
-				self.doNotDisturb = doNotDisturbTmp
+				if !self.doNotDisturbEdited {
+					self.doNotDisturb = doNotDisturbTmp
+				}
 				self.adaptiveRateControl = adaptiveRateControlTmp
 				self.enableVideo = enableVideoTmp
 				self.autoRecord = autoRecordTmp
@@ -441,7 +445,13 @@ class SettingsViewModel: ObservableObject {
 		}
 	}
 	
-	func applyDoNotDisturb() {
+	func setDoNotDisturb(_ value: Bool) {
+		doNotDisturbEdited = true
+		doNotDisturb = value
+		applyDoNotDisturb()
+	}
+
+	private func applyDoNotDisturb() {
 		let doNotDisturb = self.doNotDisturb
 		CoreContext.shared.doOnCoreQueue { core in
 			if AppServices.corePreferences.doNotDisturb != doNotDisturb {

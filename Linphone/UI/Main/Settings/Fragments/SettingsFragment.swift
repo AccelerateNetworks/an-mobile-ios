@@ -174,13 +174,13 @@ struct SettingsFragment: View {
 											}
 											.layoutPriority(1)
 
-											Toggle(isOn: $settingsViewModel.doNotDisturb) {
+											Toggle(isOn: Binding(
+												get: { settingsViewModel.doNotDisturb },
+												set: { settingsViewModel.setDoNotDisturb($0) }
+											)) {
 												EmptyView()
 											}
 											.toggleStyle(SwitchToggleStyle())
-											.onChange(of: settingsViewModel.doNotDisturb) { _ in
-												settingsViewModel.applyDoNotDisturb()
-											}
 										}
 
 										Toggle("settings_calls_adaptive_rate_control_title", isOn: $settingsViewModel.adaptiveRateControl)
