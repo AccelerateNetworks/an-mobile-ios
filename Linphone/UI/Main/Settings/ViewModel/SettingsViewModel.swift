@@ -441,18 +441,29 @@ class SettingsViewModel: ObservableObject {
 		}
 	}
 	
+	func applyDoNotDisturb() {
+		let doNotDisturb = self.doNotDisturb
+		CoreContext.shared.doOnCoreQueue { core in
+			if AppServices.corePreferences.doNotDisturb != doNotDisturb {
+				AppServices.corePreferences.doNotDisturb = doNotDisturb
+				// The notification service extension reads it from the shared config file
+				do {
+					try core.config?.sync()
+				} catch {
+					Log.error("\(SettingsViewModel.TAG) Unable to write config to disk: \(error)")
+				}
+				Log.info("\(SettingsViewModel.TAG) Do not disturb turned \(doNotDisturb ? "on" : "off")")
+				SharedMainViewModel.shared.updateDoNotDisturb()
+			}
+		}
+	}
+
 	func saveChangesWhenLeaving() {
 		CoreContext.shared.doOnCoreQueue { core in
 			if AppServices.corePreferences.vfsEnabled != self.enableVfs {
 				AppServices.corePreferences.vfsEnabled = self.enableVfs
 			}
-			
-			if AppServices.corePreferences.doNotDisturb != self.doNotDisturb {
-				AppServices.corePreferences.doNotDisturb = self.doNotDisturb
-				Log.info("\(SettingsViewModel.TAG) Do not disturb turned \(self.doNotDisturb ? "on" : "off")")
-				SharedMainViewModel.shared.updateDoNotDisturb()
-			}
-			
+
 			if core.adaptiveRateControlEnabled != self.adaptiveRateControl {
 				core.adaptiveRateControlEnabled = self.adaptiveRateControl
 			}
