@@ -1498,7 +1498,7 @@ class ConversationViewModel: ObservableObject {
 			
 			if let eventLogMessage = conversationMessagesTmp.last {
 				if self.conversationMessagesSection[0].rows.first?.eventModel.eventLogId != eventLogMessage.message.id {
-					
+					let playsMessageSound = DoNotDisturbPolicy.playsMessageSound(doNotDisturb: AppServices.corePreferences.doNotDisturb)
 					DispatchQueue.main.async {
 						Log.info("[ConversationViewModel] Get new Messages \(self.conversationMessagesSection.count)")
 						if !self.conversationMessagesSection.isEmpty
@@ -1517,7 +1517,7 @@ class ConversationViewModel: ObservableObject {
 						if !eventLogMessage.message.isOutgoing {
 							self.displayedConversationUnreadMessagesCount = unreadMessagesCount
 							
-							if !self.isPlaying && !self.isRecording {
+							if playsMessageSound && !self.isPlaying && !self.isRecording {
 								SoundPlayer.shared.playIncomingMessage()
 							}
 						}
