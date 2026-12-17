@@ -60,7 +60,7 @@ class EditContactViewModel: ObservableObject {
 			
 			if self.selectedEditFriend != nil {
 				self.selectedEditFriend?.addresses.forEach({ address in
-					sipAddressesTmp.append(String(address.dropFirst(4)))
+					sipAddressesTmp.append(LinphoneUtils.stripSipScheme(address))
 				})
 				
 				self.selectedEditFriend?.phoneNumbersWithLabel.forEach({ phoneNumber in

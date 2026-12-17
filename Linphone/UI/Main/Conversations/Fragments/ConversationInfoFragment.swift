@@ -482,7 +482,7 @@ struct ConversationInfoFragment: View {
 																			} else {
 																				withAnimation {
 																					isShowEditContactFragment.toggle()
-																					isShowEditContactFragmentAddress = String(participantConversationModel.address.dropFirst(4))
+																					isShowEditContactFragmentAddress = LinphoneUtils.stripSipScheme(participantConversationModel.address)
 																				}
 																			}
 																			
@@ -730,7 +730,7 @@ struct ConversationInfoFragment: View {
 																} else {
 																	withAnimation {
 																		isShowEditContactFragment.toggle()
-																		isShowEditContactFragmentAddress = String(participantConversationModel.address.dropFirst(4))
+																		isShowEditContactFragmentAddress = LinphoneUtils.stripSipScheme(participantConversationModel.address)
 																	}
 																}
 															}

@@ -88,7 +88,7 @@ class ConversationsListViewModel: ObservableObject {
 											} else if let username = fromAddress.username {
 												fromAddressFriend = username + ": "
 											} else {
-												fromAddressFriend = String(fromAddress.asStringUriOnly().dropFirst(4)) + ": "
+												fromAddressFriend = LinphoneUtils.stripSipScheme(fromAddress.asStringUriOnly()) + ": "
 											}
 										} else {
 											fromAddressFriend! += ": "
@@ -148,7 +148,7 @@ class ConversationsListViewModel: ObservableObject {
 									} else if let username = fromAddress.username {
 										fromAddressFriend = username + ": "
 									} else {
-										fromAddressFriend = String(fromAddress.asStringUriOnly().dropFirst(4)) + ": "
+										fromAddressFriend = LinphoneUtils.stripSipScheme(fromAddress.asStringUriOnly()) + ": "
 									}
 								} else {
 									fromAddressFriend! += ": "
@@ -350,7 +350,7 @@ class ConversationsListViewModel: ObservableObject {
 					} else if message.fromAddress!.username != nil {
 						fromAddressFriend = message.fromAddress!.username! + ": "
 					} else {
-						fromAddressFriend = String(message.fromAddress!.asStringUriOnly().dropFirst(4)) + ": "
+						fromAddressFriend = LinphoneUtils.stripSipScheme(message.fromAddress!.asStringUriOnly()) + ": "
 					}
 				} else {
 					fromAddressFriend! += ": "

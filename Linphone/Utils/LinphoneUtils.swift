@@ -493,6 +493,25 @@ class LinphoneUtils: NSObject {
 		return (keptSipAddresses, allPhoneNumbers)
 	}
 
+	/// Returns true when `uri` starts with a `sip:` or `sips:` scheme (case-insensitive).
+	public class func hasSipScheme(_ uri: String) -> Bool {
+		let lower = uri.lowercased()
+		return lower.hasPrefix("sip:") || lower.hasPrefix("sips:")
+	}
+
+	/// Strips a leading `sip:` or `sips:` scheme (case-insensitive) without assuming a fixed
+	/// 4-character prefix (#73). Non-SIP strings are returned unchanged.
+	public class func stripSipScheme(_ uri: String) -> String {
+		let lower = uri.lowercased()
+		if lower.hasPrefix("sips:") {
+			return String(uri.dropFirst(5))
+		}
+		if lower.hasPrefix("sip:") {
+			return String(uri.dropFirst(4))
+		}
+		return uri
+	}
+
 	public class func getDisplayAddress(address: Address) -> String {
 		let username = address.username ?? ""
 		if AppServices.corePreferences.hideSipAddresses && !username.isEmpty {

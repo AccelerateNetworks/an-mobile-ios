@@ -252,7 +252,7 @@ class TelecomManager: ObservableObject {
 	}
 	
 	private func makeRecordFilePath(address: String) -> String {
-		var filePath = "call_recording_sip_" + address.dropFirst(4) + "_on_"
+		var filePath = "call_recording_sip_" + LinphoneUtils.stripSipScheme(address) + "_on_"
 		
 		filePath = filePath.appending("\(Int(Date().timeIntervalSince1970)).mkv")
 		
@@ -481,7 +481,7 @@ class TelecomManager: ObservableObject {
 							} else if remoteAddress.username != nil {
 								completion(remoteAddress.username!)
 							} else {
-								completion(String(remoteAddress.asStringUriOnly().dropFirst(4)))
+								completion(LinphoneUtils.stripSipScheme(remoteAddress.asStringUriOnly()))
 							}
 						}
 					} else {
@@ -646,7 +646,7 @@ class TelecomManager: ObservableObject {
 			} else if let username = call.remoteAddress?.username {
 				displayName = username
 			} else if let uri = call.remoteAddress?.asStringUriOnly() {
-				displayName = String(uri.dropFirst(4))
+				displayName = LinphoneUtils.stripSipScheme(uri)
 			} else {
 				displayName = "Unknown"
 			}

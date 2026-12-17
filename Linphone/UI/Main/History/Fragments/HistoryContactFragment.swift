@@ -91,7 +91,7 @@ struct HistoryContactFragment: View {
 								} else {
 									withAnimation {
 										isShowEditContactFragment.toggle()
-										isShowEditContactFragmentAddress = String(historyModel.address.dropFirst(4))
+										isShowEditContactFragmentAddress = LinphoneUtils.stripSipScheme(historyModel.address)
 									}
 								}
 							} label: {
@@ -111,12 +111,12 @@ struct HistoryContactFragment: View {
 							
 							if historyModel.isOutgoing {
 								UIPasteboard.general.setValue(
-									historyModel.address.dropFirst(4),
+									LinphoneUtils.stripSipScheme(historyModel.address),
 									forPasteboardType: UTType.plainText.identifier
 								)
 							} else {
 								UIPasteboard.general.setValue(
-									historyModel.address.dropFirst(4),
+									LinphoneUtils.stripSipScheme(historyModel.address),
 									forPasteboardType: UTType.plainText.identifier
 								)
 							}

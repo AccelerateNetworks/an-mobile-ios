@@ -126,7 +126,7 @@ struct StartCallFragment: View {
 					let nameTmp =
 						address?.displayName
 						?? address?.username
-						?? String(address?.asStringUriOnly().dropFirst(4) ?? "")
+						?? (address.map { LinphoneUtils.stripSipScheme($0.asStringUriOnly()) } ?? "")
 
 					Text(
 						!callViewModel.isTransferInsteadCall
@@ -546,11 +546,11 @@ struct StartCallFragment: View {
 				if let remoteAddress = callViewModel.currentCall?.remoteAddress, let transferAddress = self.transferAddress {
 					let currentCallNameTmp = remoteAddress.displayName
 					?? remoteAddress.username
-					?? String(remoteAddress.asStringUriOnly().dropFirst(4))
+					?? LinphoneUtils.stripSipScheme(remoteAddress.asStringUriOnly())
 					
 					let transferAddressNameTmp = transferAddress.displayName
 					?? transferAddress.username
-					?? String(transferAddress.asStringUriOnly().dropFirst(4))
+					?? LinphoneUtils.stripSipScheme(transferAddress.asStringUriOnly())
 					
 					PopupView(
 						isShowPopup: $isShowTransferPopup,
@@ -642,13 +642,13 @@ struct StartCallFragment: View {
 					   let remoteAddress = callViewModel.calls.filter({ $0.remoteAddress?.equal(address2: remoteAddress) == false })[index].remoteAddress{
 						if remoteAddress.domain != AppServices.corePreferences.defaultDomain {
 							Image(uiImage: contactsManager.textToImage(
-								firstName: String(remoteAddress.asStringUriOnly().dropFirst(4)),
+								firstName: LinphoneUtils.stripSipScheme(remoteAddress.asStringUriOnly()),
 								lastName: ""))
 							.resizable()
 							.frame(width: 45, height: 45)
 							.clipShape(Circle())
 							
-							Text(String(remoteAddress.asStringUriOnly().dropFirst(4)))
+							Text(LinphoneUtils.stripSipScheme(remoteAddress.asStringUriOnly()))
 								.default_text_style(styleSize: 16)
 								.lineLimit(1)
 								.frame(maxWidth: .infinity, alignment: .leading)
@@ -656,7 +656,7 @@ struct StartCallFragment: View {
 						} else {
 							let nameTmp = remoteAddress.displayName
 							?? remoteAddress.username
-							?? String(remoteAddress.asStringUriOnly().dropFirst(4))
+							?? LinphoneUtils.stripSipScheme(remoteAddress.asStringUriOnly())
 							
 							Image(uiImage: contactsManager.textToImage(
 								firstName: nameTmp,
@@ -733,13 +733,13 @@ struct StartCallFragment: View {
 						&& contactsManager.suggestionAddress(index) != nil {
 						if contactsManager.suggestionAddress(index)!.domain != AppServices.corePreferences.defaultDomain {
 							Image(uiImage: contactsManager.textToImage(
-								firstName: String(contactsManager.suggestionAddress(index)!.asStringUriOnly().dropFirst(4)),
+								firstName: LinphoneUtils.stripSipScheme(contactsManager.suggestionAddress(index)!.asStringUriOnly()),
 								lastName: ""))
 							.resizable()
 							.frame(width: 45, height: 45)
 							.clipShape(Circle())
 							
-							Text(String(contactsManager.suggestionAddress(index)!.asStringUriOnly().dropFirst(4)))
+							Text(LinphoneUtils.stripSipScheme(contactsManager.suggestionAddress(index)!.asStringUriOnly()))
 								.default_text_style(styleSize: 16)
 								.lineLimit(1)
 								.frame(maxWidth: .infinity, alignment: .leading)
@@ -748,7 +748,7 @@ struct StartCallFragment: View {
 							if let address = contactsManager.suggestionAddress(index) {
 								let nameTmp = address.displayName
 								?? address.username
-								?? String(address.asStringUriOnly().dropFirst(4))
+								?? LinphoneUtils.stripSipScheme(address.asStringUriOnly())
 								
 								Image(uiImage: contactsManager.textToImage(
 									firstName: nameTmp,

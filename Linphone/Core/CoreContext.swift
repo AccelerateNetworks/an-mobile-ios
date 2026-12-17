@@ -169,7 +169,6 @@ class CoreContext: ObservableObject {
 				startCore = true
 			}
 			AppServices.resetConfig()
-			self.mCore.config?.reload()
 			if startCore {
 				try?core.start()
 			}
@@ -1061,16 +1060,33 @@ enum AppServices {
 			do {
 				try FileManager.default.createDirectory(at: rcDir, withIntermediateDirectories: true)
 				if let pathToDefaultConfig = Bundle.main.path(forResource: "linphonerc-default", ofType: nil) {
-					if FileManager.default.fileExists(atPath: rcFileUrl.path) {
-						try FileManager.default.removeItem(at: rcFileUrl)
-					}
-					try FileManager.default.copyItem(at: URL(fileURLWithPath: pathToDefaultConfig), to: rcFileUrl)
-					Log.info("Successfully copied linphonerc-default configuration")
 					configLock.lock()
-					_config = nil
+					let existingConfig = _config
 					configLock.unlock()
-					let _ = configIfAvailable
-					corePreferences = CorePreferences(config: config)
+
+					let replaceFile: () throws -> Void = {
+						if FileManager.default.fileExists(atPath: rcFileUrl.path) {
+							try FileManager.default.removeItem(at: rcFileUrl)
+						}
+						try FileManager.default.copyItem(at: URL(fileURLWithPath: pathToDefaultConfig), to: rcFileUrl)
+						Log.info("Successfully copied linphonerc-default configuration")
+					}
+
+					if let existingConfig = existingConfig {
+						// Keep the single shared Config and CorePreferences instances (#72):
+						// replacing _config or corePreferences splits settings from mCore.config
+						// and avoids reassigning static corePreferences off the main thread.
+						try reloadConfigInPlace(
+							config: existingConfig,
+							preferences: corePreferences,
+							userConfigPath: rcFileUrl.path,
+							factoryConfigPath: FileUtil.bundleFilePath("linphonerc-factory"),
+							replaceFile: replaceFile
+						)
+					} else {
+						try replaceFile()
+						let _ = configIfAvailable
+					}
 				}
 			} catch let error {
 				Log.error("Failed to copy default linphonerc file: \(error.localizedDescription)")
@@ -1078,7 +1094,30 @@ enum AppServices {
 		}
 	}
 
-	static var corePreferences = CorePreferences(config: config)
+	/// Replaces the backing config file on disk and reloads the existing `Config` and
+	/// `CorePreferences` in place so callers and `Core` continue sharing one `Config` (#72).
+	/// Re-applies `linphonerc-factory` (which `config.reload()` clears) followed by the user
+	/// config file so `user > factory` precedence matches initial construction.
+	static func reloadConfigInPlace(
+		config: Config,
+		preferences: CorePreferences,
+		userConfigPath: String? = nil,
+		factoryConfigPath: String? = nil,
+		replaceFile: () throws -> Void
+	) throws {
+		try replaceFile()
+		config.reload()
+		if let factoryConfigPath = factoryConfigPath, !factoryConfigPath.isEmpty {
+			try config.readFile(filename: factoryConfigPath)
+		}
+		if let userConfigPath = userConfigPath, !userConfigPath.isEmpty {
+			try config.readFile(filename: userConfigPath)
+		}
+		preferences.reloadFromConfig()
+	}
+
+	// Note: never access `corePreferences` while holding `configLock` (lazy init reads `config`).
+	static let corePreferences = CorePreferences(config: config)
 }
 
 // swiftlint:enable line_length

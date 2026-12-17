@@ -115,7 +115,7 @@ class ConversationModel: ObservableObject, Identifiable {
 			if chatRoomParticipants.first != nil
 				&& chatRoomParticipants.first!.address != nil {
 				
-				let fallbackRaw = chatRoomParticipants.first!.address!.username ?? String(chatRoomParticipants.first!.address!.asStringUriOnly().dropFirst(4))
+				let fallbackRaw = chatRoomParticipants.first!.address!.username ?? LinphoneUtils.stripSipScheme(chatRoomParticipants.first!.address!.asStringUriOnly())
 				subjectTmp = chatRoomParticipants.first!.address!.displayName != nil
 				? chatRoomParticipants.first!.address!.displayName!
 				: (AppServices.corePreferences.hideSipAddresses ? PhoneNumberDisplayFormatter.formatForDisplay(fallbackRaw) : fallbackRaw)
@@ -334,7 +334,7 @@ class ConversationModel: ObservableObject, Identifiable {
 					} else if lastMessage!.fromAddress!.username != nil {
 						fromAddressFriend = lastMessage!.fromAddress!.username! + ": "
 					} else {
-						fromAddressFriend = String(lastMessage!.fromAddress!.asStringUriOnly().dropFirst(4)) + ": "
+						fromAddressFriend = LinphoneUtils.stripSipScheme(lastMessage!.fromAddress!.asStringUriOnly()) + ": "
 					}
 				} else {
 					fromAddressFriend! += ": "

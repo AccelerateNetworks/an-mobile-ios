@@ -112,7 +112,7 @@ struct ConversationFragment: View {
 		conversationViewModel.participantConversationModel.filter {
 			mentionQuery.isEmpty
 			|| $0.name.localizedCaseInsensitiveContains(mentionQuery)
-			|| String($0.address.dropFirst(4).split(separator: "@").first ?? "").localizedCaseInsensitiveContains(mentionQuery)
+			|| String(LinphoneUtils.stripSipScheme($0.address).split(separator: "@").first ?? "").localizedCaseInsensitiveContains(mentionQuery)
 		}
 	}
 	
@@ -1085,7 +1085,7 @@ struct ConversationFragment: View {
 										ForEach(filteredParticipants, id: \.id) { participant in
 											Button {
 												messageText = String(messageText.dropLast(mentionQuery.count))
-												messageText.append((participant.address.dropFirst(4).split(separator: "@").first ?? "") + " ")
+												messageText.append((LinphoneUtils.stripSipScheme(participant.address).split(separator: "@").first ?? "") + " ")
 											} label: {
 												HStack {
 													Avatar(contactAvatarModel: participant, avatarSize: 40)
