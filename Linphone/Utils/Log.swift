@@ -93,7 +93,7 @@ class Log: LoggingServiceDelegate {
 	
 	// RFC 8599 pn-prid value: up to the next URI/header delimiter
 	private static let pnPridRegex = try? NSRegularExpression(pattern: "(pn-prid=)([^;>\\s\"',]+)", options: [.caseInsensitive])
-	private static let longHexRegex = try? NSRegularExpression(pattern: "([0-9A-Fa-f]{8})[0-9A-Fa-f]{8,}", options: [])
+	private static let longHexRegex = try? NSRegularExpression(pattern: "([0-9A-Fa-f]{8})[0-9A-Fa-f]+", options: [])
 
 	/// Shortens APNs tokens inside pn-prid parameters to their first 8 hex digits, keeping the
 	/// service tags (":remote", ":voip") so a malformed binding (#54) is still visible (#39).
