@@ -371,6 +371,11 @@ class CoreContext: ObservableObject {
 			
 			self.mCoreDelegate = CoreDelegateStub(onGlobalStateChanged: { (core: Core, state: GlobalState, _: String) in
 				if state == GlobalState.On {
+					if let dbPath = ConversationAliasMerger.defaultDatabasePath(appGroupId: SharedMainViewModel.appGroupName) {
+						// Core has opened the merged DB and loaded chat rooms; delete the short-lived backup.
+						_ = core.chatRooms
+						ConversationAliasMerger.cleanupBackup(dbPath: dbPath)
+					}
 #if DEBUG
 					let pushEnvironment = ".dev"
 #else
@@ -655,7 +660,21 @@ class CoreContext: ObservableObject {
 			self.mCore.addDelegate(delegate: self.mCoreDelegate)
 			
 			self.mCore.autoIterateEnabled = true
-			
+
+			if let dbPath = ConversationAliasMerger.defaultDatabasePath(appGroupId: SharedMainViewModel.appGroupName) {
+				let scheme = self.mCore.config?.getString(section: "app", key: "chat_peer_scheme", defaultString: "sip") ?? "sip"
+				do {
+					let result = try ConversationAliasMerger.runForIOS(dbPath: dbPath, preferredScheme: scheme)
+					if result.mergedRooms > 0 || result.renamedRooms > 0 {
+						Log.info("[CoreContext] ConversationAliasMerger merged=\(result.mergedRooms) renamed=\(result.renamedRooms) deduped=\(result.dedupedMessages)")
+					} else if result.skipped {
+						Log.info("[CoreContext] ConversationAliasMerger skipped (\(result.skipReason ?? ""))")
+					}
+				} catch {
+					Log.error("[CoreContext] ConversationAliasMerger failed (rolled back cleanly): \(error)")
+				}
+			}
+
 			try? self.mCore.start()
 		}
 	}
