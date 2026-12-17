@@ -60,6 +60,7 @@ struct SettingsFragment: View {
 									}
 								}
 							}
+							.accessibilityIdentifier("settings_back_button")
 						
 						Text("settings_title")
 							.default_text_style_orange_800(styleSize: 16)
@@ -160,6 +161,7 @@ struct SettingsFragment: View {
 									callsIsOpen.toggle()
 								}
 							}
+							.accessibilityIdentifier("settings_calls_section")
 							
 							if callsIsOpen {
 								VStack(spacing: 0) {
@@ -181,6 +183,7 @@ struct SettingsFragment: View {
 												EmptyView()
 											}
 											.toggleStyle(SwitchToggleStyle())
+											.accessibilityIdentifier("settings_calls_dnd_toggle")
 										}
 
 										Toggle("settings_calls_adaptive_rate_control_title", isOn: $settingsViewModel.adaptiveRateControl)

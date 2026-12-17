@@ -137,6 +137,7 @@ struct SideMenu: View {
 								isShowSettingsFragment = true
 							}
 						}
+						.accessibilityIdentifier("side_menu_settings_entry")
 						
 						
 						if !AppServices.corePreferences.disableCallRecordings {

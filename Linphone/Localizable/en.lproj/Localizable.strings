@@ -352,6 +352,9 @@
 "drawer_menu_account_connection_status_progress" = "Connecting…";
 "drawer_menu_account_connection_status_refreshing" = "Refreshing ...";
 "drawer_menu_do_not_disturb" = "Do not disturb";
+"main_do_not_disturb_banner_text" = "Do not disturb is on";
+"main_do_not_disturb_banner_turn_off" = "Turn off";
+"main_do_not_disturb_banner_turn_off_accessibility" = "Turn off Do not disturb";
 "drawer_menu_add_account" = "Add an account";
 "drawer_menu_manage_account" = "Manage the profile";
 "drawer_menu_no_account_configured_yet" = "No account configured yet";
