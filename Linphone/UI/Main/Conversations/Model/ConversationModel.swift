@@ -32,8 +32,6 @@ class ConversationModel: ObservableObject, Identifiable {
 	
 	var isDisabledBecauseNotSecured: Bool = false
 
-	var supersedingChatPeer: Address?
-
 	static let TAG = "[Conversation Model]"
 	
 	let id: String
@@ -100,9 +98,7 @@ class ConversationModel: ObservableObject, Identifiable {
 			self.isDisabledBecauseNotSecured = false
 		}
 
-		self.supersedingChatPeer = LinphoneUtils.getSupersedingChatPeer(chatRoom: chatRoom)
-
-		self.isReadOnly = chatRoom.isReadOnly || self.isDisabledBecauseNotSecured || self.supersedingChatPeer != nil
+		self.isReadOnly = chatRoom.isReadOnly || self.isDisabledBecauseNotSecured
 
 		let chatRoomParticipants = chatRoom.participants
 		let addressFriend = (chatRoomParticipants.first != nil && chatRoomParticipants.first!.address != nil)

@@ -198,23 +198,6 @@ class LinphoneUtils: NSObject {
 		let config = CoreContext.shared.mCore?.config ?? AppServices.config
 		return config.getString(section: "app", key: "chat_peer_scheme", defaultString: "sip") == "sips"
 	}
-
-	/// Returns the chat peer that new messages for a basic 1-on-1 conversation go to, when the
-	/// conversation's peer isn't already that chat peer (another scheme, or an older number form
-	/// such as +14253338358); nil otherwise. Must be called on the core queue.
-	public class func getSupersedingChatPeer(chatRoom: ChatRoom) -> Address? {
-		guard chatRoom.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
-			  chatRoom.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue),
-			  let peer = chatRoom.peerAddress,
-			  let account = chatRoom.account ?? chatRoom.localAddress.flatMap({ getAccountForAddress(address: $0) }) ?? getDefaultAccount() else {
-			return nil
-		}
-		let chatPeer = getChatPeerAddress(address: peer, account: account, quiet: true)
-		if chatPeer.username == peer.username && chatPeer.secure == peer.secure {
-			return nil
-		}
-		return chatPeer
-	}
 	
 	/// Turns a NANP vanity number such as "1-800-FLOWERS" into digits with the standard keypad
 	/// letter mapping (#34): an optional +1 or 1, a three-digit area code typed as digits, then
