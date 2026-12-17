@@ -39,6 +39,7 @@ enum ConversationAliasMerger {
 	static let supportedEventsSchemaVersion: Int64 = 65567
 	static let backupSuffix = ".an-merge-backup"
 	static let failureMarkerSuffix = ".an-merge-failed"
+	static let aliasMapSuffix = ".an-merge-aliases.json"
 	static let lockSuffix = ".an-merge.lock"
 	static let sqlResourceName = "merge_alias_chat_rooms"
 	static let sqlResourceExtension = "sql"
@@ -107,6 +108,40 @@ enum ConversationAliasMerger {
 		aliasLock.lock()
 		defer { aliasLock.unlock() }
 		return peerAliases[peerUri] ?? peerUri
+	}
+
+	@discardableResult
+	static func loadPersistedAliases(dbPath: String) -> [String: String] {
+		let path = dbPath + aliasMapSuffix
+		guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+			  let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+			return [:]
+		}
+		if !decoded.isEmpty {
+			aliasLock.lock()
+			for (k, v) in decoded { peerAliases[k] = v }
+			aliasLock.unlock()
+		}
+		return decoded
+	}
+
+	static func clearInMemoryAliasesForTest() {
+		aliasLock.lock()
+		peerAliases.removeAll()
+		aliasLock.unlock()
+	}
+
+	private static func persistAliases(dbPath: String, newAliases: [String: String]) {
+		guard !newAliases.isEmpty else { return }
+		var merged = loadPersistedAliases(dbPath: dbPath)
+		for (k, v) in newAliases { merged[k] = v }
+		let path = dbPath + aliasMapSuffix
+		var url = URL(fileURLWithPath: path)
+		guard let data = try? JSONEncoder().encode(merged) else { return }
+		try? data.write(to: url, options: .atomic)
+		var rv = URLResourceValues()
+		rv.isExcludedFromBackup = true
+		try? url.setResourceValues(rv)
 	}
 
 	static func parsePeerUri(_ rawPeerUri: String, preferredScheme: String = "sip") -> ParsedPeerUri? {
@@ -366,6 +401,7 @@ enum ConversationAliasMerger {
 			  size.int64Value > 0 else {
 			return MergeResult(skipped: true, skipReason: "db_missing")
 		}
+		loadPersistedAliases(dbPath: dbPath)
 		if isBackoffActive(dbPath: dbPath, nowSeconds: nowSeconds) {
 			return MergeResult(skipped: true, skipReason: "backoff_active")
 		}
@@ -517,6 +553,7 @@ enum ConversationAliasMerger {
 				peerAliases[oldUri] = canonicalUri
 			}
 			aliasLock.unlock()
+			persistAliases(dbPath: dbPath, newAliases: newAliases)
 
 			return MergeResult(
 				skipped: false,

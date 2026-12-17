@@ -155,7 +155,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 	func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
 		let userInfo = response.notification.request.content.userInfo
 		
-		if let callId = userInfo["CallId"] as? String, let peerAddr = userInfo["peer_addr"] as? String, let localAddr = userInfo["local_addr"] as? String {
+		if let callId = userInfo["CallId"] as? String, let rawPeerAddr = userInfo["peer_addr"] as? String, let localAddr = userInfo["local_addr"] as? String {
+			let peerAddr = ConversationAliasMerger.resolvePeerAlias(rawPeerAddr)
 			if self.navigationManager != nil {
 				self.navigationManager!.selectedCallId = callId
 				self.navigationManager!.peerAddr = peerAddr
@@ -175,7 +176,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 		let userInfo = notification.request.content.userInfo
 		Log.info("Received push notification in foreground, payload= \(userInfo)")
 		
-		let strPeerAddr = userInfo["peer_addr"] as? String
+		let rawPeerAddr = userInfo["peer_addr"] as? String
+		let strPeerAddr = rawPeerAddr.map { ConversationAliasMerger.resolvePeerAlias($0) }
 		if strPeerAddr == nil {
 			guard let coreContext = coreContext else {
 				completionHandler([.banner, .sound])

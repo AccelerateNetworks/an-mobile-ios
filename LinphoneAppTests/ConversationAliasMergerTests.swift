@@ -152,6 +152,16 @@ final class ConversationAliasMergerTests: XCTestCase {
 		ConversationAliasMerger.cleanupBackup(dbPath: dbUrl.path)
 		XCTAssertFalse(FileManager.default.fileExists(atPath: backupPath))
 
+		// Verify alias map persists across process restart (excluded from iCloud backup)
+		let aliasPath = dbUrl.path + ConversationAliasMerger.aliasMapSuffix
+		XCTAssertTrue(FileManager.default.fileExists(atPath: aliasPath))
+		let aliasExcluded = try URL(fileURLWithPath: aliasPath).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+		XCTAssertEqual(aliasExcluded, true)
+		ConversationAliasMerger.clearInMemoryAliasesForTest()
+		XCTAssertEqual(ConversationAliasMerger.resolvePeerAlias("sip:2068588757@pbx.example.com"), "sip:2068588757@pbx.example.com")
+		ConversationAliasMerger.loadPersistedAliases(dbPath: dbUrl.path)
+		XCTAssertEqual(ConversationAliasMerger.resolvePeerAlias("sip:2068588757@pbx.example.com"), "sips:12068588757@pbx.example.com")
+
 		// Second run is a pure no-op
 		let second = try ConversationAliasMerger.merge(
 			dbPath: dbUrl.path,
