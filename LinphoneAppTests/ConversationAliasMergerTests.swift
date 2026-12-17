@@ -1,6 +1,6 @@
 import XCTest
 import SQLite3
-@testable import Linphone
+@testable import LinphoneApp
 
 final class ConversationAliasMergerTests: XCTestCase {
 	private var tempDir: URL!
