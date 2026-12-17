@@ -151,6 +151,12 @@ final class ContactPhoneNumberTests: XCTestCase {
 		XCTAssertNil(PhoneNumberDisplayFormatter.subtitleUnderName(displayName: "(206) 858-8757", rawNumber: "12068588757"))
 		XCTAssertNil(PhoneNumberDisplayFormatter.subtitleUnderName(displayName: "2068588757", rawNumber: "+12068588757"))
 		XCTAssertNil(PhoneNumberDisplayFormatter.subtitleUnderName(displayName: "", rawNumber: "12068588757"))
+
+		XCTAssertEqual(PhoneNumberDisplayFormatter.e164ForCallKit("sip:12068588757@sip.callpipe.com"), "+12068588757")
+		XCTAssertEqual(PhoneNumberDisplayFormatter.e164ForCallKit("206-858-8757"), "+12068588757")
+		XCTAssertEqual(PhoneNumberDisplayFormatter.e164ForCallKit("+447911123456"), "+447911123456")
+		XCTAssertNil(PhoneNumberDisplayFormatter.e164ForCallKit("100"))
+		XCTAssertNil(PhoneNumberDisplayFormatter.e164ForCallKit("alice@example.com"))
 	}
 
 	func testPhoneNumbersMoveFromAnyDomain() {

@@ -42,6 +42,11 @@ class ConversationModel: ObservableObject, Identifiable {
 	let isGroup: Bool
 	@Published var isReadOnly: Bool
 	@Published var subject: String
+
+	var displaySubtitle: String {
+		if isGroup { return "" }
+		return PhoneNumberDisplayFormatter.subtitleUnderName(displayName: subject, rawNumber: remoteSipUri) ?? ""
+	}
 	@Published var participantsAddress: [String] = []
 	@Published var isComposing: Bool
 	@Published var lastUpdateTime: time_t
@@ -114,9 +119,10 @@ class ConversationModel: ObservableObject, Identifiable {
 			if chatRoomParticipants.first != nil
 				&& chatRoomParticipants.first!.address != nil {
 				
+				let fallbackRaw = chatRoomParticipants.first!.address!.username ?? String(chatRoomParticipants.first!.address!.asStringUriOnly().dropFirst(4))
 				subjectTmp = chatRoomParticipants.first!.address!.displayName != nil
 				? chatRoomParticipants.first!.address!.displayName!
-				: (chatRoomParticipants.first!.address!.username ?? String(chatRoomParticipants.first!.address!.asStringUriOnly().dropFirst(4)))
+				: (AppServices.corePreferences.hideSipAddresses ? PhoneNumberDisplayFormatter.formatForDisplay(fallbackRaw) : fallbackRaw)
 				
 			}
 		}

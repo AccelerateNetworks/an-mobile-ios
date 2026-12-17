@@ -208,6 +208,14 @@ struct ConversationRow: View {
 					.default_text_style(styleSize: 14)
 					.frame(maxWidth: .infinity, alignment: .leading)
 					.lineLimit(1)
+
+				if !conversation.displaySubtitle.isEmpty {
+					Text(conversation.displaySubtitle)
+						.foregroundStyle(Color.grayMain2c500)
+						.default_text_style_300(styleSize: 12)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.lineLimit(1)
+				}
 				
 				HStack(spacing: 0) {
 					Text(conversation.lastMessagePrefixText)

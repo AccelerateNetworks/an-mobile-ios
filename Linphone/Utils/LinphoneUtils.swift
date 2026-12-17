@@ -513,8 +513,8 @@ class LinphoneUtils: NSObject {
 	public class func getDisplayAddress(address: Address) -> String {
 		let username = address.username ?? ""
 		if AppServices.corePreferences.hideSipAddresses && !username.isEmpty {
-			// AN: never show a full SIP URI when they are hidden, only the number/extension (android #25)
-			return username
+			// AN: never show a full SIP URI when they are hidden, only the formatted number/extension (android #25)
+			return PhoneNumberDisplayFormatter.formatForDisplay(username)
 		}
 		if !AppServices.corePreferences.onlyDisplaySipUriUsername || username.isEmpty {
 			return getAddressAsCleanStringUriOnly(address: address)
@@ -679,5 +679,35 @@ enum PhoneNumberDisplayFormatter {
 			return nil
 		}
 		return formatted
+	}
+
+	/// Returns an E.164 phone number (`+12068588757`, `+447911123456`) for CallKit `.phoneNumber`
+	/// handles so iOS Recents and Contacts formatting match natively, or nil for extensions / SIP URIs.
+	static func e164ForCallKit(_ raw: String) -> String? {
+		var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+		for scheme in ["sips:", "sip:"] {
+			if value.lowercased().hasPrefix(scheme) {
+				value = String(value.dropFirst(scheme.count))
+				break
+			}
+		}
+		let userPart = (value.split(separator: "@", maxSplits: 1).first.map(String.init) ?? value)
+			.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !userPart.isEmpty else { return nil }
+		let wire = WireNumberCanonicalizer.canonicalWire(userPart)
+		if wire.count == 11 && wire.hasPrefix("1") {
+			let chars = Array(wire)
+			if let npaFirst = chars[1].wholeNumberValue, npaFirst >= 2,
+			   let nxxFirst = chars[4].wholeNumberValue, nxxFirst >= 2 {
+				return "+" + wire
+			}
+		}
+		if userPart.hasPrefix("+") {
+			let digits = String(userPart.dropFirst().filter { $0.isASCII && $0.isNumber })
+			if digits.count >= 7 && digits.count <= 15 && digits == String(userPart.dropFirst()) {
+				return "+" + digits
+			}
+		}
+		return nil
 	}
 }

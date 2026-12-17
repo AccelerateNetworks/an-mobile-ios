@@ -82,10 +82,23 @@ struct ContactRow: View {
 				
 				Avatar(contactAvatarModel: contactAvatarModel, avatarSize: 50)
 				
-				Text(contactAvatarModel.name)
-					.default_text_style(styleSize: 16)
-					.frame(maxWidth: .infinity, alignment: .leading)
-					.foregroundStyle(Color.orangeMain500)
+				VStack(alignment: .leading, spacing: 1) {
+					Text(contactAvatarModel.name)
+						.default_text_style(styleSize: 16)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.foregroundStyle(Color.orangeMain500)
+						.lineLimit(1)
+					if let subtitle = PhoneNumberDisplayFormatter.subtitleUnderName(
+						displayName: contactAvatarModel.name,
+						rawNumber: contactAvatarModel.address
+					), !subtitle.isEmpty {
+						Text(subtitle)
+							.foregroundStyle(Color.grayMain2c500)
+							.default_text_style_300(styleSize: 12)
+							.frame(maxWidth: .infinity, alignment: .leading)
+							.lineLimit(1)
+					}
+				}
 			}
 		}
 		.frame(height: 50)

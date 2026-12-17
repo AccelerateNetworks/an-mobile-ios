@@ -269,6 +269,13 @@ struct HistoryRow: View {
 							.default_text_style(styleSize: 14)
 							.frame(maxWidth: .infinity, alignment: .leading)
 							.lineLimit(1)
+						if !historyModel.displaySubtitle.isEmpty {
+							Text(historyModel.displaySubtitle)
+								.foregroundStyle(Color.grayMain2c500)
+								.default_text_style_300(styleSize: 12)
+								.frame(maxWidth: .infinity, alignment: .leading)
+								.lineLimit(1)
+						}
 					} else {
 						Text(historyModel.subject)
 							.default_text_style(styleSize: 14)

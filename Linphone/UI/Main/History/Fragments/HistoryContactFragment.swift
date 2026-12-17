@@ -197,9 +197,9 @@ struct HistoryContactFragment: View {
 											.default_text_style(styleSize: 14)
 											.frame(maxWidth: .infinity)
 											.padding(.top, 5)
-									} else if !historyModel.phoneNumber.isEmpty {
-										// SIP URIs stay hidden, but the caller's number must be visible (#69)
-										Text(historyModel.phoneNumber)
+									} else if !historyModel.displaySubtitle.isEmpty {
+										// SIP URIs stay hidden, but the caller's formatted number stays visible under their name (#69)
+										Text(historyModel.displaySubtitle)
 											.foregroundStyle(Color.grayMain2c700)
 											.multilineTextAlignment(.center)
 											.default_text_style(styleSize: 14)

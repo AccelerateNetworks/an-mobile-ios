@@ -112,7 +112,7 @@ class TelecomManager: ObservableObject {
 		if TelecomManager.callKitEnabled(core: core) {// && !nextCallIsTransfer != true {
 			let uuid = UUID()
 			let name = addr?.asStringUriOnly() ?? "Unknown"
-			let handle = CXHandle(type: .generic, value: addr?.asStringUriOnly() ?? "")
+			let handle = ProviderDelegate.callKitHandle(for: addr?.asStringUriOnly() ?? "")
 			let startCallAction = CXStartCallAction(call: uuid, handle: handle)
 			let transaction = CXTransaction(action: startCallAction)
 			
@@ -578,7 +578,7 @@ class TelecomManager: ObservableObject {
 			if let remoteAddress = call.remoteAddress {
 				let uuid = UUID()
 				let name = remoteAddress.asStringUriOnly()
-				let handle = CXHandle(type: .generic, value: remoteAddress.asStringUriOnly())
+				let handle = ProviderDelegate.callKitHandle(for: remoteAddress.asStringUriOnly())
 				let startCallAction = CXStartCallAction(call: uuid, handle: handle)
 				let transaction = CXTransaction(action: startCallAction)
 				

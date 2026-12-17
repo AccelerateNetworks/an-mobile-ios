@@ -39,6 +39,7 @@ class CallViewModel: ObservableObject {
 	@Published var direction: Call.Dir = .Outgoing
 	@Published var remoteAddressString: String = ""
 	@Published var remoteAddressCleanedString: String = ""
+	@Published var displaySubtitle: String = ""
 	@Published var remoteAddress: Address?
 	@Published var avatarModel: ContactAvatarModel?
 	@Published var micMutted: Bool = false
@@ -379,7 +380,10 @@ class CallViewModel: ObservableObject {
 						if self.currentCall!.remoteAddress!.displayName != nil {
 							displayNameTmp = self.currentCall!.remoteAddress!.displayName!
 						} else if self.currentCall!.remoteAddress!.username != nil && displayNameTmp.isEmpty {
-							displayNameTmp = self.currentCall!.remoteAddress!.username!
+							let rawUser = self.currentCall!.remoteAddress!.username!
+							displayNameTmp = AppServices.corePreferences.hideSipAddresses
+								? PhoneNumberDisplayFormatter.formatForDisplay(rawUser)
+								: rawUser
 						} else if displayNameTmp.isEmpty {
 							displayNameTmp = String(self.currentCall!.remoteAddress!.asStringUriOnly().dropFirst(4))
 						}
@@ -424,10 +428,23 @@ class CallViewModel: ObservableObject {
 					chatEnabledTmp = true
 				}
 				
+				let displaySubtitleTmp: String
+				if self.currentCall?.conference != nil {
+					displaySubtitleTmp = AppServices.corePreferences.hideSipAddresses ? "" : remoteAddressCleanedStringTmp
+				} else if AppServices.corePreferences.hideSipAddresses {
+					displaySubtitleTmp = PhoneNumberDisplayFormatter.subtitleUnderName(
+						displayName: displayNameTmp,
+						rawNumber: remoteAddressTmp?.asStringUriOnly()
+					) ?? ""
+				} else {
+					displaySubtitleTmp = remoteAddressCleanedStringTmp
+				}
+
 				DispatchQueue.main.async {
 					self.direction = directionTmp
 					self.remoteAddressString = remoteAddressStringTmp
 					self.remoteAddressCleanedString = remoteAddressCleanedStringTmp
+					self.displaySubtitle = displaySubtitleTmp
 					self.remoteAddress = remoteAddressTmp
 					self.displayName = displayNameTmp
 					

@@ -258,10 +258,19 @@ struct ConversationForwardMessageFragment: View {
 					HStack {
 						Avatar(contactAvatarModel: conversationForwardMessageViewModel.conversationsList[index].avatarModel, avatarSize: 50)
 						
-						Text(conversationForwardMessageViewModel.conversationsList[index].subject)
-							.default_text_style(styleSize: 16)
-							.frame(maxWidth: .infinity, alignment: .leading)
-							.lineLimit(1)
+						VStack(alignment: .leading, spacing: 1) {
+							Text(conversationForwardMessageViewModel.conversationsList[index].subject)
+								.default_text_style(styleSize: 16)
+								.frame(maxWidth: .infinity, alignment: .leading)
+								.lineLimit(1)
+							if !conversationForwardMessageViewModel.conversationsList[index].displaySubtitle.isEmpty {
+								Text(conversationForwardMessageViewModel.conversationsList[index].displaySubtitle)
+									.foregroundStyle(Color.grayMain2c500)
+									.default_text_style_300(styleSize: 12)
+									.frame(maxWidth: .infinity, alignment: .leading)
+									.lineLimit(1)
+							}
+						}
 					}
 					.padding(.horizontal)
 				}

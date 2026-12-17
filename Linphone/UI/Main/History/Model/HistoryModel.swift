@@ -41,6 +41,11 @@ class HistoryModel: ObservableObject, Identifiable {
 	/// The peer's username when it is a phone number, shown even when SIP addresses are hidden (#69)
 	@Published var phoneNumber: String
 	@Published var addressName: String
+
+	var displaySubtitle: String {
+		if isConf { return "" }
+		return PhoneNumberDisplayFormatter.subtitleUnderName(displayName: addressName, rawNumber: address) ?? ""
+	}
 	@Published var isOutgoing: Bool
 	@Published var status: Call.Status
 	@Published var startDate: time_t
@@ -86,9 +91,13 @@ class HistoryModel: ObservableObject, Identifiable {
 			
 			let addressLinphoneTmp = callLog.dir == .Outgoing && callLog.toAddress != nil ? callLog.toAddress! : callLog.fromAddress!
 			
+			let fallbackUsername = addressLinphoneTmp.username ?? ""
+			let formattedFallback = AppServices.corePreferences.hideSipAddresses
+				? PhoneNumberDisplayFormatter.formatForDisplay(fallbackUsername)
+				: fallbackUsername
 			let addressNameTmp = confInfoTmp != nil && confInfoTmp!.subject != nil
 			? confInfoTmp!.subject!
-			: (addressLinphoneTmp.displayName != nil ? addressLinphoneTmp.displayName ?? "" : addressLinphoneTmp.username ?? "")
+			: (addressLinphoneTmp.displayName != nil ? addressLinphoneTmp.displayName ?? "" : formattedFallback)
 			
 			let addressTmp = addressLinphoneTmp.asStringUriOnly()
 
@@ -96,7 +105,9 @@ class HistoryModel: ObservableObject, Identifiable {
 
 			let usernameTmp = addressLinphoneTmp.username ?? ""
 			let usernameDigits = usernameTmp.hasPrefix("+") ? String(usernameTmp.dropFirst()) : usernameTmp
-			let phoneNumberTmp = !usernameDigits.isEmpty && usernameDigits.allSatisfy({ $0.isASCII && $0.isNumber }) ? usernameTmp : ""
+			let phoneNumberTmp = !usernameDigits.isEmpty && usernameDigits.allSatisfy({ $0.isASCII && $0.isNumber })
+				? PhoneNumberDisplayFormatter.formatForDisplay(usernameTmp)
+				: ""
 
 			let isOutgoingTmp = callLog.dir == .Outgoing
 			

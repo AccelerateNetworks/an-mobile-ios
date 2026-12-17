@@ -354,6 +354,14 @@ struct ConversationFragment: View {
 									.frame(maxWidth: .infinity, alignment: .leading)
 									.padding(.top, 4)
 									.lineLimit(1)
+
+								if let subtitle = (SharedMainViewModel.shared.displayedConversation ?? cachedConversation)?.displaySubtitle, !subtitle.isEmpty {
+									Text(subtitle)
+										.foregroundStyle(Color.grayMain2c500)
+										.default_text_style_300(styleSize: 12)
+										.frame(maxWidth: .infinity, alignment: .leading)
+										.lineLimit(1)
+								}
 								
 								if isMuted || conversationViewModel.ephemeralTime != NSLocalizedString("conversation_ephemeral_messages_duration_disabled", comment: "") || ((SharedMainViewModel.shared.displayedConversation?.encryptionEnabled ?? cachedConversation!.encryptionEnabled) == false && (SharedMainViewModel.shared.displayedConversation?.isEndToEndEncryptionAvailable ?? cachedConversation!.isEndToEndEncryptionAvailable) == true) {
 									HStack {

@@ -143,6 +143,28 @@ struct ConversationInfoFragment: View {
 													}
 												}
 												.padding(.horizontal, 10)
+											} else if let subtitle = SharedMainViewModel.shared.displayedConversation?.displaySubtitle, !subtitle.isEmpty {
+												Button {
+													UIPasteboard.general.setValue(
+														subtitle,
+														forPasteboardType: UTType.plainText.identifier
+													)
+													ToastViewModel.shared.show("Success_address_copied_into_clipboard")
+												} label: {
+													HStack {
+														Text(subtitle)
+															.foregroundStyle(Color.grayMain2c700)
+															.default_text_style(styleSize: 14)
+															.padding(.top, 5)
+
+														Image("copy")
+															.renderingMode(.template)
+															.resizable()
+															.foregroundStyle(Color.grayMain2c500)
+															.frame(width: 25, height: 25)
+													}
+												}
+												.padding(.horizontal, 10)
 											}
 											
 											if displayPeerAddress {

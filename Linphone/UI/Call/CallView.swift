@@ -552,8 +552,8 @@ struct CallView: View {
 							.padding(.top)
 							.default_text_style_white(styleSize: 22)
 
-						if !AppServices.corePreferences.hideSipAddresses {
-							Text(callViewModel.remoteAddressCleanedString)
+						if !callViewModel.displaySubtitle.isEmpty {
+							Text(callViewModel.displaySubtitle)
 								.default_text_style_white_300(styleSize: 16)
 						}
 

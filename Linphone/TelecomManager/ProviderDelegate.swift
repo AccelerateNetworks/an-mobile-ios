@@ -85,9 +85,16 @@ class ProviderDelegate: NSObject {
 		return providerConfiguration
 	}
 	
+	static func callKitHandle(for raw: String) -> CXHandle {
+		if let e164 = PhoneNumberDisplayFormatter.e164ForCallKit(raw) {
+			return CXHandle(type: .phoneNumber, value: e164)
+		}
+		return CXHandle(type: .generic, value: raw)
+	}
+
 	func reportIncomingCall(call: Call?, uuid: UUID, handle: String, hasVideo: Bool, displayName: String) {
 		let update = CXCallUpdate()
-		update.remoteHandle = CXHandle(type: .generic, value: handle)
+		update.remoteHandle = Self.callKitHandle(for: handle)
 		update.hasVideo = hasVideo
 		update.localizedCallerName = displayName
 		
@@ -162,7 +169,7 @@ class ProviderDelegate: NSObject {
 
 	func updateCall(uuid: UUID, handle: String, hasVideo: Bool = false, displayName: String) {
 		let update = CXCallUpdate()
-		update.remoteHandle = CXHandle(type: .generic, value: handle)
+		update.remoteHandle = Self.callKitHandle(for: handle)
 		update.localizedCallerName = displayName
 		update.hasVideo = hasVideo
 		provider.reportCall(with: uuid, updated: update)
