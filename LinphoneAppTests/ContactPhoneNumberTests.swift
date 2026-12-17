@@ -79,14 +79,78 @@ final class ContactPhoneNumberTests: XCTestCase {
 		XCTAssertEqual(result.phoneNumbers, ["(425) 333-8358"])
 	}
 
-	func testExtensionsMoveOnlyOnTheOwnDomain() {
+	func testValidExtensionsAndNumbersMoveRegardlessOfDomain() {
+		// Dec 10 decision 4.1: digits in SIP field always save as phone numbers; malformed stay untouched.
 		let result = LinphoneUtils.movePhoneNumbersOutOfSipEntries(
-			sipAddresses: ["1001", "sip:1002@EXAMPLE.com", "1003@partner-pbx.example.com"],
+			sipAddresses: [
+				"1001",
+				"sip:1002@EXAMPLE.com",
+				"1003@partner-pbx.example.com",
+				"+12068588757@pbx.example.com.evil.net",
+				"24253338358@example.com"
+			],
 			phoneNumbers: [],
 			ownDomain: "example.com"
 		)
-		XCTAssertEqual(result.sipAddresses, ["1003@partner-pbx.example.com"])
-		XCTAssertEqual(result.phoneNumbers, ["1001", "1002"])
+		XCTAssertEqual(result.sipAddresses, ["24253338358@example.com"])
+		XCTAssertEqual(result.phoneNumbers, ["1001", "1002", "1003", "+12068588757"])
+	}
+
+	func testSharedWireCanonicalizationVectors() {
+		let cases: [(String, String)] = [
+			("4253338358", "14253338358"),
+			("14253338358", "14253338358"),
+			("+14253338358", "14253338358"),
+			("+1 425 333 8358", "14253338358"),
+			("1-425-333-8358", "14253338358"),
+			("(206) 858-8757", "12068588757"),
+			("206.858.8757", "12068588757"),
+			("  (206) 858-8757  ", "12068588757"),
+			("1 (800) 555-1234", "18005551234"),
+			("42533383589", "42533383589"),
+			("+1425333835899", "+1425333835899"),
+			("447911123456", "447911123456"),
+			("+447911123456", "+447911123456"),
+			("+4425333835", "+4425333835"),
+			("011 44 7911 123456", "011 44 7911 123456"),
+			("1234567890", "1234567890"),
+			("0234567890", "0234567890"),
+			("14250123456", "14250123456"),
+			("20", "20"),
+			("100", "100"),
+			("411", "411"),
+			("22395", "22395"),
+			("726456", "726456"),
+			("*97", "*97"),
+			("*9664", "*9664"),
+			("alice", "alice"),
+			("550e8400-e29b-41d4-a716-446655440000", "550e8400-e29b-41d4-a716-446655440000")
+		]
+		XCTAssertEqual(cases.count, 27)
+		for (input, expected) in cases {
+			XCTAssertEqual(WireNumberCanonicalizer.canonicalWire(input), expected, "Input: \(input)")
+		}
+	}
+
+	func testSharedUsDisplayVectorsAndSubtitleDeduplication() {
+		let cases: [(String, String)] = [
+			("12068588757", "(206) 858-8757"),
+			("+12068588757", "(206) 858-8757"),
+			("2068588757", "(206) 858-8757"),
+			("18005551234", "(800) 555-1234"),
+			("100", "100"),
+			("22395", "22395"),
+			("726456", "726456"),
+			("+447911123456", "+447911123456")
+		]
+		XCTAssertEqual(cases.count, 8)
+		for (input, expected) in cases {
+			XCTAssertEqual(PhoneNumberDisplayFormatter.formatForDisplay(input), expected, "Input: \(input)")
+		}
+		XCTAssertEqual(PhoneNumberDisplayFormatter.subtitleUnderName(displayName: "Jane Doe", rawNumber: "sip:12068588757@sip.callpipe.com"), "(206) 858-8757")
+		XCTAssertNil(PhoneNumberDisplayFormatter.subtitleUnderName(displayName: "(206) 858-8757", rawNumber: "12068588757"))
+		XCTAssertNil(PhoneNumberDisplayFormatter.subtitleUnderName(displayName: "2068588757", rawNumber: "+12068588757"))
+		XCTAssertNil(PhoneNumberDisplayFormatter.subtitleUnderName(displayName: "", rawNumber: "12068588757"))
 	}
 
 	func testPhoneNumbersMoveFromAnyDomain() {

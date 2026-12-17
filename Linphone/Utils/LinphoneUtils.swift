@@ -474,6 +474,19 @@ class LinphoneUtils: NSObject {
 	/// numbers the contact already has (android #36). An entry on a domain other than `ownDomain`
 	/// moves only if its digits are a phone number (isPhoneNumberShape); otherwise, such as
 	/// 1001@partner-pbx.example.com, it stays a SIP address as typed. Other entries and their order are kept.
+	/// Valid phone number or extension shape for Dec 10 decision 4.1:
+	/// '+' followed by 8..15 digits, 1..10 bare digits, or 11 digits starting with '1'.
+	public class func isValidPhoneNumberOrExtension(_ number: String) -> Bool {
+		if number.hasPrefix("+") {
+			let count = number.count - 1
+			return count >= 8 && count <= 15
+		}
+		if number.count >= 1 && number.count <= 10 {
+			return true
+		}
+		return number.count == 11 && number.hasPrefix("1")
+	}
+
 	public class func movePhoneNumbersOutOfSipEntries(sipAddresses: [String], phoneNumbers: [String], ownDomain: String?) -> (sipAddresses: [String], phoneNumbers: [String]) {
 		var keptSipAddresses: [String] = []
 		var allPhoneNumbers = phoneNumbers
@@ -482,9 +495,11 @@ class LinphoneUtils: NSObject {
 				keptSipAddresses.append(entry)
 				continue
 			}
-			if let domain = domainOfSipEntry(entry),
-			   domain.caseInsensitiveCompare(ownDomain ?? "") != .orderedSame,
-			   !isPhoneNumberShape(number) {
+			// Dec 10 decision 4.1: open SIP-to-SIP calling is not supported; any valid phone
+			// number or extension typed before '@' moves to phone numbers regardless of domain,
+			// while malformed digit strings (e.g. 11 digits not starting with 1) stay untouched.
+			if domainOfSipEntry(entry) != nil,
+			   !isValidPhoneNumberOrExtension(number) {
 				keptSipAddresses.append(entry)
 				continue
 			}
@@ -577,5 +592,92 @@ enum DoNotDisturbPolicy {
 	/// Message notifications still arrive while Do not disturb is on, but silently.
 	static func playsMessageSound(doNotDisturb: Bool) -> Bool {
 		return !doNotDisturb
+	}
+}
+
+
+/// Canonicalizes valid US/NANP numbers to Accelerate Networks' wire format (`1NXXNXXXXXX`, no '+'),
+/// matching sms.callpipe.com, fusionpbx-webtexting Canonical::wire, and Android WireNumberCanonicalizer.
+enum WireNumberCanonicalizer {
+	private static let allowedChars = CharacterSet(charactersIn: "0123456789 .-()+")
+
+	static func canonicalWire(_ input: String) -> String {
+		let trimmed = input
+			.replacingOccurrences(of: "\u{00A0}", with: " ")
+			.replacingOccurrences(of: "%20", with: " ")
+			.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !trimmed.isEmpty,
+		      trimmed.unicodeScalars.allSatisfy({ allowedChars.contains($0) }) else {
+			return input
+		}
+		if trimmed.count > 1 && trimmed.dropFirst().contains("+") {
+			return input
+		}
+		let hasPlus = trimmed.hasPrefix("+")
+		let digits = String(trimmed.filter { $0.isASCII && $0.isNumber })
+		guard !digits.isEmpty else { return input }
+
+		if !hasPlus && digits.count == 10 && isValidNanp10(digits) {
+			return "1" + digits
+		}
+		if digits.count == 11 && digits.hasPrefix("1") && isValidNanp10(String(digits.dropFirst())) {
+			return digits
+		}
+		return input
+	}
+
+	private static func isValidNanp10(_ digits: String) -> Bool {
+		guard digits.count == 10 else { return false }
+		let chars = Array(digits)
+		guard let npaFirst = chars[0].wholeNumberValue, npaFirst >= 2,
+		      let nxxFirst = chars[3].wholeNumberValue, nxxFirst >= 2 else {
+			return false
+		}
+		return true
+	}
+}
+
+/// Formats US/NANP numbers for customer display as `(NXX) NXX-XXXX` (no leading '+', no '@domain').
+/// Extensions, short codes, and non-NANP international numbers pass through unchanged.
+enum PhoneNumberDisplayFormatter {
+	static func formatForDisplay(_ raw: String) -> String {
+		var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+		for scheme in ["sips:", "sip:"] {
+			if value.lowercased().hasPrefix(scheme) {
+				value = String(value.dropFirst(scheme.count))
+				break
+			}
+		}
+		let userPart = (value.split(separator: "@", maxSplits: 1).first.map(String.init) ?? value)
+			.trimmingCharacters(in: .whitespacesAndNewlines)
+		let wire = WireNumberCanonicalizer.canonicalWire(userPart)
+		if wire.count == 11 && wire.hasPrefix("1") {
+			let chars = Array(wire)
+			if let npaFirst = chars[1].wholeNumberValue, npaFirst >= 2,
+			   let nxxFirst = chars[4].wholeNumberValue, nxxFirst >= 2 {
+				let npa = String(chars[1...3])
+				let nxx = String(chars[4...6])
+				let line = String(chars[7...10])
+				return "(\(npa)) \(nxx)-\(line)"
+			}
+		}
+		return userPart
+	}
+
+	/// Returns the formatted subtitle to show under a contact's display name, or nil when the
+	/// caller is unknown or the display name already matches the number.
+	static func subtitleUnderName(displayName: String?, rawNumber: String?) -> String? {
+		guard let rawNumber = rawNumber, !rawNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+			return nil
+		}
+		let formatted = formatForDisplay(rawNumber)
+		guard !formatted.isEmpty else { return nil }
+		let name = (displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !name.isEmpty else { return nil }
+		if name.caseInsensitiveCompare(formatted) == .orderedSame { return nil }
+		if WireNumberCanonicalizer.canonicalWire(name) == WireNumberCanonicalizer.canonicalWire(rawNumber) {
+			return nil
+		}
+		return formatted
 	}
 }
