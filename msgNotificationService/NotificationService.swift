@@ -82,6 +82,36 @@ class NotificationService: UNNotificationServiceExtension {
     var lc: Core?
     var coreDelegate: CoreDelegate?
     var iterateTimer: DispatchSourceTimer?
+    private var mergeDbLockFd: Int32 = -1
+
+    deinit {
+        releaseMergeDbLock()
+    }
+
+    private func acquireMergeDbLock() {
+        guard mergeDbLockFd < 0,
+              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName) else {
+            return
+        }
+        let dir = container.appendingPathComponent("Library/Application Support/linphone", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let lockPath = dir.appendingPathComponent("linphone.db.an-merge.lock").path
+        let fd = open(lockPath, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { return }
+        if flock(fd, LOCK_SH) == 0 {
+            mergeDbLockFd = fd
+        } else {
+            close(fd)
+        }
+    }
+
+    private func releaseMergeDbLock() {
+        if mergeDbLockFd >= 0 {
+            _ = flock(mergeDbLockFd, LOCK_UN)
+            close(mergeDbLockFd)
+            mergeDbLockFd = -1
+        }
+    }
 
     override init() {
         super.init()
@@ -288,12 +318,18 @@ class NotificationService: UNNotificationServiceExtension {
     
 	func createCore() -> Bool {
 		Log.info("[msgNotificationService] create core")
+		acquireMergeDbLock()
 
 		let factoryPath = FileUtil.bundleFilePath("linphonerc-factory")!
 		if let config = Config.newForSharedCore(appGroupId: appGroupName, configFilename: "linphonerc", factoryConfigFilename: factoryPath) {
 			lc = try? Factory.Instance.createSharedCoreWithConfig(config: config, systemContext: nil, appGroupId: appGroupName, mainCore: false)
-			return lc != nil
+			if lc == nil {
+				releaseMergeDbLock()
+				return false
+			}
+			return true
 		} else {
+			releaseMergeDbLock()
 			return false
 		}
 	}
@@ -303,6 +339,7 @@ class NotificationService: UNNotificationServiceExtension {
         if let lc = lc {
             lc.stop()
         }
+        releaseMergeDbLock()
     }
 
     // Stops the core and displays the notification as soon as it reaches Off, so that pending IMDNs are sent
@@ -358,6 +395,8 @@ class NotificationService: UNNotificationServiceExtension {
         iterateTimer = nil
         if !coreIsOff {
             stopCore()
+        } else {
+            releaseMergeDbLock()
         }
         contentHandler(content)
     }

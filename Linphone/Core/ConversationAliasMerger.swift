@@ -20,29 +20,35 @@
 
 import Foundation
 import SQLite3
+import linphonesw
 
 /// UI-free SQLite merger that consolidates split 1-to-1 Basic chat rooms sharing the same
 /// canonical US/NANP peer (`1NXXNXXXXXX` across `sip:`/`sips:`, `+1`, 10-digit, 11-digit)
 /// within the same local account, using the cross-platform `merge_alias_chat_rooms.sql`.
 ///
 /// Safety guarantees:
-/// - Acquires an exclusive POSIX `flock` in the shared App Group container so the main app and
-///   Notification Service Extension never race on `linphone.db`.
+/// - Acquires an exclusive POSIX `flock` (`LOCK_EX | LOCK_NB`) in the shared App Group container,
+///   coordinated with `msgNotificationService` (`LOCK_SH`) so main app & extension never race.
 /// - Gated on liblinphone's stored `db_module_version` (`events = 65567` for SDK 5.5.46).
-/// - Takes a short-lived `VACUUM INTO` backup excluded from iCloud backup before opening the
-///   transaction, and deletes it once Core enters `GlobalState.On`.
-/// - Verifies message count, reaction count, `PRAGMA integrity_check`, and
-///   `PRAGMA foreign_key_check` before commit; rolls back on any failure.
+/// - Uses SDK capability flags (`Basic | OneToOne = 33`, never `Conference`), ISO text
+///   `last_update_time` sorting, and only plans phone-number alias renames or multi-room merges.
+/// - Takes a short-lived `VACUUM INTO` backup excluded from iCloud backup outside the transaction,
+///   builds the authoritative merge plan INSIDE `BEGIN IMMEDIATE`, verifies invariants, and
+///   records exponential backoff on persistent failure.
 enum ConversationAliasMerger {
 	static let supportedEventsSchemaVersion: Int64 = 65567
 	static let backupSuffix = ".an-merge-backup"
+	static let failureMarkerSuffix = ".an-merge-failed"
 	static let lockSuffix = ".an-merge.lock"
 	static let sqlResourceName = "merge_alias_chat_rooms"
 	static let sqlResourceExtension = "sql"
 
-	private static let capBasic = 1
-	private static let capOneToOne = 2
-	private static let capConference = 4
+	private static let baseBackoffSeconds: Int64 = 300
+	private static let maxBackoffSeconds: Int64 = 86_400
+
+	private static let capBasic = ChatRoom.Capabilities.Basic.rawValue
+	private static let capOneToOne = ChatRoom.Capabilities.OneToOne.rawValue
+	private static let capConference = ChatRoom.Capabilities.Conference.rawValue
 	private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 	private static let aliasLock = NSLock()
@@ -92,15 +98,18 @@ enum ConversationAliasMerger {
 		}
 	}
 
+	struct ParsedPeerUri: Equatable {
+		let canonicalUri: String
+		let userChanged: Bool
+	}
+
 	static func resolvePeerAlias(_ peerUri: String) -> String {
 		aliasLock.lock()
 		defer { aliasLock.unlock() }
 		return peerAliases[peerUri] ?? peerUri
 	}
 
-	/// Canonicalizes a `sip:` or `sips:` URI's user part via `WireNumberCanonicalizer` and
-	/// normalizes its scheme to `preferredScheme` (`"sip"` or `"sips"`), stripping URI params.
-	static func canonicalPeerUri(_ rawPeerUri: String, preferredScheme: String = "sip") -> String? {
+	static func parsePeerUri(_ rawPeerUri: String, preferredScheme: String = "sip") -> ParsedPeerUri? {
 		let trimmed = rawPeerUri.trimmingCharacters(in: .whitespacesAndNewlines)
 			.split(separator: ";", maxSplits: 1).first.map(String.init) ?? ""
 		guard let colonIdx = trimmed.firstIndex(of: ":") else { return nil }
@@ -116,7 +125,16 @@ enum ConversationAliasMerger {
 		let domain = String(rest[rest.index(after: atIdx)...]).lowercased()
 		let canonicalUser = WireNumberCanonicalizer.canonicalWire(user)
 		let normalizedScheme = preferredScheme.lowercased() == "sips" ? "sips" : "sip"
-		return "\(normalizedScheme):\(canonicalUser)@\(domain)"
+		return ParsedPeerUri(
+			canonicalUri: "\(normalizedScheme):\(canonicalUser)@\(domain)",
+			userChanged: canonicalUser != user
+		)
+	}
+
+	/// Canonicalizes a `sip:` or `sips:` URI's user part via `WireNumberCanonicalizer` and
+	/// normalizes its scheme to `preferredScheme` (`"sip"` or `"sips"`), stripping URI params.
+	static func canonicalPeerUri(_ rawPeerUri: String, preferredScheme: String = "sip") -> String? {
+		parsePeerUri(rawPeerUri, preferredScheme: preferredScheme)?.canonicalUri
 	}
 
 	static func splitSqlStatements(_ sql: String) -> [String] {
@@ -157,12 +175,46 @@ enum ConversationAliasMerger {
 		}
 	}
 
+	private static func isBackoffActive(dbPath: String, nowSeconds: Int64) -> Bool {
+		let markerPath = dbPath + failureMarkerSuffix
+		guard let raw = try? String(contentsOfFile: markerPath, encoding: .utf8) else { return false }
+		let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":")
+		guard parts.count == 2,
+			  let count = Int(parts[0]), count >= 1,
+			  let lastFail = Int64(parts[1]) else {
+			return false
+		}
+		let shift = min(count - 1, 10)
+		let backoff = min(maxBackoffSeconds, baseBackoffSeconds << shift)
+		return nowSeconds < lastFail + backoff
+	}
+
+	private static func recordFailure(dbPath: String, nowSeconds: Int64) {
+		let markerPath = dbPath + failureMarkerSuffix
+		var prevCount = 0
+		if let raw = try? String(contentsOfFile: markerPath, encoding: .utf8),
+		   let first = raw.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":").first,
+		   let parsed = Int(first) {
+			prevCount = parsed
+		}
+		try? "\(prevCount + 1):\(nowSeconds)".write(toFile: markerPath, atomically: true, encoding: .utf8)
+	}
+
+	private static func clearFailureMarker(dbPath: String) {
+		let markerPath = dbPath + failureMarkerSuffix
+		if FileManager.default.fileExists(atPath: markerPath) {
+			try? FileManager.default.removeItem(atPath: markerPath)
+		}
+	}
+
 	private struct RoomRow {
 		let id: Int64
 		let peerAddressId: Int64
 		let peerUri: String
 		let localAddressId: Int64
-		let lastUpdateTime: Int64
+		let lastUpdateTime: String
+		let canonicalUri: String
+		let userChanged: Bool
 	}
 
 	private struct PlanEntry {
@@ -174,18 +226,148 @@ enum ConversationAliasMerger {
 		let renameInPlace: Bool
 	}
 
+	private static func buildPlan(
+		handle: OpaquePointer,
+		preferredScheme: String
+	) throws -> ([PlanEntry], [String: String]) {
+		// Track ALL existing (local_sip_address_id, peer_uri) pairs across the entire chat_room
+		// table so rename-in-place never violates UNIQUE(peer_sip_address_id, local_sip_address_id).
+		var allRoomMap: [String: Int64] = [:]
+		let allRows = try queryRows(handle, """
+		SELECT cr.id, cr.local_sip_address_id, pa.value
+		FROM chat_room cr
+		JOIN sip_address pa ON pa.id = cr.peer_sip_address_id;
+		""")
+		for r in allRows {
+			if let idStr = r[0], let id = Int64(idStr),
+			   let localStr = r[1], let localId = Int64(localStr),
+			   let uri = r[2] {
+				allRoomMap["\(localId)|\(uri)"] = id
+			}
+		}
+
+		let requiredMask = capBasic | capOneToOne
+		let roomSql = """
+		SELECT cr.id, cr.peer_sip_address_id, pa.value, cr.local_sip_address_id, cr.last_update_time
+		FROM chat_room cr
+		JOIN sip_address pa ON pa.id = cr.peer_sip_address_id
+		WHERE (cr.capabilities & \(requiredMask)) = \(requiredMask)
+		  AND (cr.capabilities & \(capConference)) = 0;
+		"""
+		let rows: [RoomRow] = try queryRows(handle, roomSql).compactMap { r in
+			guard let idStr = r[0], let id = Int64(idStr),
+				  let peerAddrStr = r[1], let peerAddressId = Int64(peerAddrStr),
+				  let peerUri = r[2],
+				  let localStr = r[3], let localAddressId = Int64(localStr),
+				  let parsed = parsePeerUri(peerUri, preferredScheme: preferredScheme) else {
+				return nil
+			}
+			return RoomRow(
+				id: id,
+				peerAddressId: peerAddressId,
+				peerUri: peerUri,
+				localAddressId: localAddressId,
+				lastUpdateTime: r[4] ?? "",
+				canonicalUri: parsed.canonicalUri,
+				userChanged: parsed.userChanged
+			)
+		}
+
+		var groupedKeys: [String] = []
+		var grouped: [String: (localId: Int64, canonicalUri: String, rooms: [RoomRow])] = [:]
+		for row in rows {
+			let key = "\(row.localAddressId)|\(row.canonicalUri)"
+			if grouped[key] == nil {
+				groupedKeys.append(key)
+				grouped[key] = (row.localAddressId, row.canonicalUri, [row])
+			} else {
+				grouped[key]!.rooms.append(row)
+			}
+		}
+
+		var plan: [PlanEntry] = []
+		var newAliases: [String: String] = [:]
+
+		for key in groupedKeys {
+			let entry = grouped[key]!
+			let localAddressId = entry.localId
+			let canonicalUri = entry.canonicalUri
+			let groupRooms = entry.rooms
+
+			// M9: Only touch rooms when the phone user part actually canonicalized OR >= 2 rooms share the group.
+			if groupRooms.count == 1 && !groupRooms[0].userChanged {
+				continue
+			}
+
+			if let exactTarget = groupRooms.first(where: { $0.peerUri == canonicalUri }) {
+				for src in groupRooms where src.id != exactTarget.id {
+					plan.append(PlanEntry(
+						sourceRoomId: src.id,
+						targetRoomId: exactTarget.id,
+						targetPeerUri: canonicalUri,
+						oldPeerAddressId: src.peerAddressId,
+						oldPeerUri: src.peerUri,
+						renameInPlace: false
+					))
+					newAliases[src.peerUri] = canonicalUri
+				}
+			} else {
+				// M8: Skip if another room outside this group already owns (local, canonicalUri).
+				if let occupantId = allRoomMap["\(localAddressId)|\(canonicalUri)"],
+				   !groupRooms.contains(where: { $0.id == occupantId }) {
+					continue
+				}
+
+				// M2: Sort by ISO text last_update_time descending, tie-breaking by lowest id.
+				let sorted = groupRooms.sorted {
+					if $0.lastUpdateTime != $1.lastUpdateTime { return $0.lastUpdateTime > $1.lastUpdateTime }
+					return $0.id < $1.id
+				}
+				let primary = sorted[0]
+				if primary.peerUri != canonicalUri {
+					plan.append(PlanEntry(
+						sourceRoomId: primary.id,
+						targetRoomId: primary.id,
+						targetPeerUri: canonicalUri,
+						oldPeerAddressId: primary.peerAddressId,
+						oldPeerUri: primary.peerUri,
+						renameInPlace: true
+					))
+					newAliases[primary.peerUri] = canonicalUri
+				}
+				for src in sorted.dropFirst() {
+					plan.append(PlanEntry(
+						sourceRoomId: src.id,
+						targetRoomId: primary.id,
+						targetPeerUri: canonicalUri,
+						oldPeerAddressId: src.peerAddressId,
+						oldPeerUri: src.peerUri,
+						renameInPlace: false
+					))
+					newAliases[src.peerUri] = canonicalUri
+				}
+			}
+		}
+
+		return (plan, newAliases)
+	}
+
 	static func merge(
 		dbPath: String,
 		mergeSql: String,
 		preferredScheme: String = "sip",
 		supportedEventsVersions: Set<Int64> = [supportedEventsSchemaVersion],
-		injectFailureAfterSqlForTest: Bool = false
+		injectFailureAfterSqlForTest: Bool = false,
+		nowSeconds: Int64 = Int64(Date().timeIntervalSince1970)
 	) throws -> MergeResult {
 		guard FileManager.default.fileExists(atPath: dbPath),
 			  let attrs = try? FileManager.default.attributesOfItem(atPath: dbPath),
 			  let size = attrs[.size] as? NSNumber,
 			  size.int64Value > 0 else {
 			return MergeResult(skipped: true, skipReason: "db_missing")
+		}
+		if isBackoffActive(dbPath: dbPath, nowSeconds: nowSeconds) {
+			return MergeResult(skipped: true, skipReason: "backoff_active")
 		}
 
 		// Acquire cross-process App Group flock so main app & Notification Service Extension don't race.
@@ -226,110 +408,47 @@ enum ConversationAliasMerger {
 			return MergeResult(skipped: true, skipReason: "unsupported_events_version:\(desc)")
 		}
 
-		// 2. Scan Basic + OneToOne rooms only (never touch group/conference rooms).
-		let roomSql = """
-		SELECT cr.id, cr.peer_sip_address_id, pa.value, cr.local_sip_address_id, cr.last_update_time
-		FROM chat_room cr
-		JOIN sip_address pa ON pa.id = cr.peer_sip_address_id
-		WHERE (cr.capabilities & \(capBasic | capOneToOne)) = \(capBasic | capOneToOne)
-		  AND (cr.capabilities & \(capConference)) = 0;
-		"""
-		let rows = try queryRows(handle, roomSql).map { r in
-			RoomRow(
-				id: Int64(r[0] ?? "0") ?? 0,
-				peerAddressId: Int64(r[1] ?? "0") ?? 0,
-				peerUri: r[2] ?? "",
-				localAddressId: Int64(r[3] ?? "0") ?? 0,
-				lastUpdateTime: Int64(r[4] ?? "0") ?? 0
-			)
-		}
-
-		var groupedKeys: [String] = []
-		var grouped: [String: (localId: Int64, canonicalUri: String, rooms: [RoomRow])] = [:]
-		for row in rows {
-			guard let canonical = canonicalPeerUri(row.peerUri, preferredScheme: preferredScheme) else { continue }
-			let key = "\(row.localAddressId)|\(canonical)"
-			if grouped[key] == nil {
-				groupedKeys.append(key)
-				grouped[key] = (row.localAddressId, canonical, [row])
-			} else {
-				grouped[key]!.rooms.append(row)
-			}
-		}
-
-		var plan: [PlanEntry] = []
-		var newAliases: [String: String] = [:]
-
-		for key in groupedKeys {
-			let entry = grouped[key]!
-			let canonicalUri = entry.canonicalUri
-			let groupRooms = entry.rooms
-			if let exactTarget = groupRooms.first(where: { $0.peerUri == canonicalUri }) {
-				for src in groupRooms where src.id != exactTarget.id {
-					plan.append(PlanEntry(
-						sourceRoomId: src.id,
-						targetRoomId: exactTarget.id,
-						targetPeerUri: canonicalUri,
-						oldPeerAddressId: src.peerAddressId,
-						oldPeerUri: src.peerUri,
-						renameInPlace: false
-					))
-					newAliases[src.peerUri] = canonicalUri
-				}
-			} else {
-				let sorted = groupRooms.sorted {
-					if $0.lastUpdateTime != $1.lastUpdateTime { return $0.lastUpdateTime > $1.lastUpdateTime }
-					return $0.id < $1.id
-				}
-				let primary = sorted[0]
-				if primary.peerUri != canonicalUri {
-					plan.append(PlanEntry(
-						sourceRoomId: primary.id,
-						targetRoomId: primary.id,
-						targetPeerUri: canonicalUri,
-						oldPeerAddressId: primary.peerAddressId,
-						oldPeerUri: primary.peerUri,
-						renameInPlace: true
-					))
-					newAliases[primary.peerUri] = canonicalUri
-				}
-				for src in sorted.dropFirst() {
-					plan.append(PlanEntry(
-						sourceRoomId: src.id,
-						targetRoomId: primary.id,
-						targetPeerUri: canonicalUri,
-						oldPeerAddressId: src.peerAddressId,
-						oldPeerUri: src.peerUri,
-						renameInPlace: false
-					))
-					newAliases[src.peerUri] = canonicalUri
-				}
-			}
-		}
-
-		if plan.isEmpty {
+		// 2. Fast read-only pre-check before creating any backup file.
+		let (prePlan, _) = try buildPlan(handle: handle, preferredScheme: preferredScheme)
+		if prePlan.isEmpty {
+			clearFailureMarker(dbPath: dbPath)
 			return MergeResult(skipped: false)
 		}
 
-		// 3. Create short-lived pre-merge snapshot via VACUUM INTO and exclude it from iCloud backup.
+		// 3. Create short-lived pre-merge snapshot via VACUUM INTO OUTSIDE the transaction.
 		let backupPath = dbPath + backupSuffix
-		if FileManager.default.fileExists(atPath: backupPath) {
-			try? FileManager.default.removeItem(atPath: backupPath)
+		do {
+			if FileManager.default.fileExists(atPath: backupPath) {
+				try? FileManager.default.removeItem(atPath: backupPath)
+			}
+			let escapedBackup = backupPath.replacingOccurrences(of: "'", with: "''")
+			try exec(handle, "VACUUM INTO '\(escapedBackup)';")
+			var backupUrl = URL(fileURLWithPath: backupPath)
+			var resourceValues = URLResourceValues()
+			resourceValues.isExcludedFromBackup = true
+			try? backupUrl.setResourceValues(resourceValues)
+		} catch {
+			recordFailure(dbPath: dbPath, nowSeconds: nowSeconds)
+			throw error
 		}
-		let escapedBackup = backupPath.replacingOccurrences(of: "'", with: "''")
-		try exec(handle, "VACUUM INTO '\(escapedBackup)';")
-		var backupUrl = URL(fileURLWithPath: backupPath)
-		var resourceValues = URLResourceValues()
-		resourceValues.isExcludedFromBackup = true
-		try? backupUrl.setResourceValues(resourceValues)
 
-		let beforeMessages = try queryInt64(handle, "SELECT COUNT(*) FROM conference_chat_message_event;") ?? 0
-		let beforeReactions = try queryInt64(handle, "SELECT COUNT(*) FROM conference_chat_message_reaction_event;") ?? 0
-
+		// 4. Begin transaction BEFORE scanning authoritative plan & counts (M7).
 		var inTx = false
 		do {
 			try exec(handle, "BEGIN IMMEDIATE;")
 			inTx = true
+
+			let (plan, newAliases) = try buildPlan(handle: handle, preferredScheme: preferredScheme)
+			if plan.isEmpty {
+				try exec(handle, "COMMIT;")
+				inTx = false
+				cleanupBackup(dbPath: dbPath)
+				clearFailureMarker(dbPath: dbPath)
+				return MergeResult(skipped: false)
+			}
+
+			let beforeMessages = try queryInt64(handle, "SELECT COUNT(*) FROM conference_chat_message_event;") ?? 0
+			let beforeReactions = try queryInt64(handle, "SELECT COUNT(*) FROM conference_chat_message_reaction_event;") ?? 0
 
 			var targetIds: [String: Int64] = [:]
 			for uri in Set(plan.map { $0.targetPeerUri }) {
@@ -392,6 +511,7 @@ enum ConversationAliasMerger {
 			try exec(handle, "COMMIT;")
 			inTx = false
 
+			clearFailureMarker(dbPath: dbPath)
 			aliasLock.lock()
 			for (oldUri, canonicalUri) in newAliases {
 				peerAliases[oldUri] = canonicalUri
@@ -410,6 +530,7 @@ enum ConversationAliasMerger {
 			if inTx {
 				_ = try? exec(handle, "ROLLBACK;")
 			}
+			recordFailure(dbPath: dbPath, nowSeconds: nowSeconds)
 			throw error
 		}
 	}

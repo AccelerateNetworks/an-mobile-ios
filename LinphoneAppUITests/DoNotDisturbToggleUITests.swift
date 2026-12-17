@@ -38,6 +38,7 @@ final class DoNotDisturbToggleUITests: XCTestCase {
 			app.launchArguments = ["--uitest-reset-dnd"]
 			app.launch()
 			_ = app.wait(for: .runningForeground, timeout: 10)
+			_ = app.buttons["main_side_menu_button"].waitForExistence(timeout: 10)
 			app.terminate()
 		}
 		super.tearDown()

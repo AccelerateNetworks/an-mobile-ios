@@ -290,10 +290,12 @@ class SharedMainViewModel: ObservableObject {
 	
 	func updateDoNotDisturb() {
 		CoreContext.shared.doOnCoreQueue { _ in
+			#if DEBUG
 			if ProcessInfo.processInfo.arguments.contains("--uitest-reset-dnd") && !self.didResetDoNotDisturbForUITest {
 				self.didResetDoNotDisturbForUITest = true
 				AppServices.corePreferences.doNotDisturb = false
 			}
+			#endif
 			let doNotDisturbTmp = AppServices.corePreferences.doNotDisturb
 			DispatchQueue.main.async {
 				self.doNotDisturb = doNotDisturbTmp
