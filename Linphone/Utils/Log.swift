@@ -154,4 +154,257 @@ class Log: LoggingServiceDelegate {
 		
 }
 
+/// Validates RFC 8599 `pn-prid` strings registered with Flexisip (#54).
+/// Catches malformed bindings such as `<voip>:voip&<remote>` (missing `:remote` service tag)
+/// that Flexisip accepts with 200 OK but later rejects when sending push notifications.
+enum PushPridValidationResult: Equatable {
+	case valid
+	case malformed(reason: String, remoteHealEligible: Bool)
+	case incomplete(missingServices: [String])
+
+	var isValid: Bool {
+		if case .valid = self { return true }
+		return false
+	}
+
+	/// True only when re-applying the APNs remote token can plausibly repair this failure.
+	/// Missing VoIP-only bindings cannot be fixed by re-applying the remote token.
+	var isRemoteHealEligible: Bool {
+		switch self {
+		case .valid:
+			return false
+		case .malformed(_, let remoteHealEligible):
+			return remoteHealEligible
+		case .incomplete(let missing):
+			return missing.contains("remote")
+		}
+	}
+
+	var failureDescription: String? {
+		switch self {
+		case .valid:
+			return nil
+		case .malformed(let reason, _):
+			return "malformed pn-prid (\(reason))"
+		case .incomplete(let missing):
+			return "incomplete pn-prid (missing service tags: \(missing.joined(separator: ", ")))"
+		}
+	}
+}
+
+enum PushPridValidator {
+	private static let allowedServices: Set<String> = ["voip", "remote"]
+	private static let minHexTokenLength = 32
+
+	static func validate(
+		_ prid: String?,
+		requireVoip: Bool = false,
+		requireRemote: Bool = false
+	) -> PushPridValidationResult {
+		guard let raw = prid?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+			return .malformed(reason: "empty pn-prid", remoteHealEligible: requireRemote)
+		}
+
+		let rawSegments = raw.split(separator: "&", omittingEmptySubsequences: false)
+		let segmentCount = rawSegments.count
+		var seenServices: Set<String> = []
+
+		for (idx, segmentSub) in rawSegments.enumerated() {
+			let segment = String(segmentSub)
+			if segment.isEmpty {
+				return .malformed(
+					reason: "empty segment at index \(idx) of \(segmentCount)",
+					remoteHealEligible: requireRemote
+				)
+			}
+			let parts = segment.split(separator: ":", omittingEmptySubsequences: false)
+			guard parts.count == 2 else {
+				return .malformed(
+					reason: "segment \(idx) of \(segmentCount) missing ':service' tag (len=\(segment.count))",
+					remoteHealEligible: requireRemote
+				)
+			}
+			let token = String(parts[0])
+			let service = String(parts[1])
+			guard allowedServices.contains(service) else {
+				// Never echo raw unknown tag text — a malformed `<hex>:<hex>` would leak a token.
+				return .malformed(
+					reason: "segment \(idx) of \(segmentCount) has unknown service tag (tagLen=\(service.count), tokenLen=\(token.count))",
+					remoteHealEligible: false
+				)
+			}
+			guard isValidHexToken(token) else {
+				return .malformed(
+					reason: "segment \(idx) of \(segmentCount) has invalid hex token for ':\(service)' (tokenLen=\(token.count))",
+					remoteHealEligible: service == "remote"
+				)
+			}
+			if !seenServices.insert(service).inserted {
+				return .malformed(
+					reason: "duplicate ':\(service)' service tag (segments=\(segmentCount))",
+					remoteHealEligible: service == "remote"
+				)
+			}
+		}
+
+		var missing: [String] = []
+		if requireVoip && !seenServices.contains("voip") {
+			missing.append("voip")
+		}
+		if requireRemote && !seenServices.contains("remote") {
+			missing.append("remote")
+		}
+		if !missing.isEmpty {
+			return .incomplete(missingServices: missing)
+		}
+		return .valid
+	}
+
+	/// Safely redacts an arbitrary (possibly malformed, whitespace/comma/quote-containing)
+	/// `pn-prid` string for logging. Only valid hex tokens get 4...4 prefix/suffix previews,
+	/// and only exact allowlisted service tags (`voip`, `remote`) are echoed verbatim.
+	static func redactForLog(_ prid: String?) -> String {
+		guard let raw = prid else {
+			return "pn-prid=<nil>"
+		}
+		if raw.isEmpty {
+			return "pn-prid=<empty>"
+		}
+		let redactedSegments = raw.split(separator: "&", omittingEmptySubsequences: false).map { segSub -> String in
+			let seg = String(segSub)
+			if seg.isEmpty {
+				return "<empty>"
+			}
+			if let colonIdx = seg.firstIndex(of: ":") {
+				let tokenPart = String(seg[..<colonIdx])
+				let tagPart = String(seg[seg.index(after: colonIdx)...])
+				let redactedToken = redactTokenPart(tokenPart)
+				let redactedTag = allowedServices.contains(tagPart) ? tagPart : "<tag:len=\(tagPart.count)>"
+				return "\(redactedToken):\(redactedTag)"
+			} else {
+				return redactTokenPart(seg)
+			}
+		}
+		return "pn-prid=\(redactedSegments.joined(separator: "&"))"
+	}
+
+	private static func redactTokenPart(_ token: String) -> String {
+		if token.count >= 12 && isStrictHex(token) {
+			return "\(token.prefix(4))...\(token.suffix(4))(len=\(token.count))"
+		}
+		return "<redacted:len=\(token.count)>"
+	}
+
+	private static func isValidHexToken(_ token: String) -> Bool {
+		guard token.count >= minHexTokenLength, token.count % 2 == 0 else { return false }
+		return isStrictHex(token)
+	}
+
+	private static func isStrictHex(_ token: String) -> Bool {
+		guard !token.isEmpty else { return false }
+		for scalar in token.unicodeScalars {
+			let v = scalar.value
+			let isDigit = (0x30...0x39).contains(v)
+			let isUpperHex = (0x41...0x46).contains(v)
+			let isLowerHex = (0x61...0x66).contains(v)
+			if !isDigit && !isUpperHex && !isLowerHex {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+enum PushPridRemediationAction: Equatable {
+	case none
+	case logOnly(reason: String, forwardedInCycle: Bool)
+	case logHealDidNotClear(reason: String, forwardedInCycle: Bool)
+	case reapplyRemoteTokenAndRefresh(token: String, reason: String, forwardedInCycle: Bool)
+}
+
+/// Core-queue state machine for bounded self-healing and diagnostics when a registration
+/// reaches `.Ok` with a malformed or incomplete `pn-prid` (#54).
+final class PushPridHealCoordinator {
+	private var coreStartCycle = 0
+	private var lastKnownRemoteToken: String?
+	private var forwardedInCurrentCycle = false
+	private var attemptedAccountsInCycle: Set<String> = []
+	private var loggedKeys: Set<String> = []
+	private var loggedUnhealedKeys: Set<String> = []
+
+	func beginCoreStartCycle() {
+		coreStartCycle += 1
+		forwardedInCurrentCycle = false
+		attemptedAccountsInCycle.removeAll()
+		loggedKeys.removeAll()
+		loggedUnhealedKeys.removeAll()
+	}
+
+	func recordRemoteTokenForwarded(_ rawToken: String) {
+		var cleaned = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+		if cleaned.lowercased().hasSuffix(":remote") {
+			cleaned = String(cleaned.dropLast(":remote".count))
+		}
+		guard !cleaned.isEmpty else { return }
+		lastKnownRemoteToken = cleaned
+		forwardedInCurrentCycle = true
+	}
+
+	func evaluate(
+		accountKey: String,
+		prid: String?,
+		voipAllowed: Bool,
+		remoteAllowed: Bool,
+		pushEnabled: Bool = true,
+		hasAnyKnownToken: Bool = true
+	) -> PushPridRemediationAction {
+		guard pushEnabled && (voipAllowed || remoteAllowed) else {
+			return .none
+		}
+
+		// Cold-start window: before APNs/PushKit delivers any token, liblinphone legitimately
+		// registers without push parameters; avoid false alarms and pointless extra REGISTERs.
+		let trimmedPrid = prid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+		if trimmedPrid.isEmpty && !hasAnyKnownToken && lastKnownRemoteToken == nil {
+			return .none
+		}
+
+		let result = PushPridValidator.validate(
+			prid,
+			requireVoip: voipAllowed,
+			requireRemote: remoteAllowed
+		)
+		guard let reason = result.failureDescription else {
+			return .none
+		}
+
+		let accountCycleKey = "\(coreStartCycle)|\(accountKey)"
+		let dedupeKey = "\(accountCycleKey)|\(prid ?? "<nil>")"
+
+		if result.isRemoteHealEligible,
+		   let token = lastKnownRemoteToken, !token.isEmpty {
+			if !attemptedAccountsInCycle.contains(accountCycleKey) {
+				attemptedAccountsInCycle.insert(accountCycleKey)
+				loggedKeys.insert(dedupeKey)
+				return .reapplyRemoteTokenAndRefresh(
+					token: token,
+					reason: reason,
+					forwardedInCycle: forwardedInCurrentCycle
+				)
+			}
+			if !loggedUnhealedKeys.contains(dedupeKey) {
+				loggedUnhealedKeys.insert(dedupeKey)
+				return .logHealDidNotClear(reason: reason, forwardedInCycle: forwardedInCurrentCycle)
+			}
+			return .none
+		}
+
+		if !loggedKeys.contains(dedupeKey) {
+			loggedKeys.insert(dedupeKey)
+			return .logOnly(reason: reason, forwardedInCycle: forwardedInCurrentCycle)
+		}
+		return .none
+	}
+}
+
 // swiftlint:enable line_length

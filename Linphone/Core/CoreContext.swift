@@ -119,6 +119,8 @@ class CoreContext: ObservableObject {
 	private var mCoreDelegate: CoreDelegate!
 	// Open once the core has started and callers dispatch directly; closed (deferring) otherwise.
 	private let dispatchGate = DeferredDispatchGate<Core>()
+	/// Verifies registered `pn-prid` syntax after `.Ok` and performs bounded self-healing (#54). Must run on coreQueue.
+	private let pushPridCoordinator = PushPridHealCoordinator()
 	/// Bumped on every foreground entry (on coreQueue) so a deferred background stop can tell it is stale.
 	private var foregroundGeneration = 0
 	private static let registerSettleAttempts = 20 // x 0.25 s
@@ -414,6 +416,7 @@ class CoreContext: ObservableObject {
 					}
 					
 					coreQueue.async {
+						self.pushPridCoordinator.beginCoreStartCycle()
 						self.startDispatch()
 					}
 					
@@ -573,6 +576,8 @@ class CoreContext: ObservableObject {
 					if self.mCore.consolidatedPresence !=  ConsolidatedPresence.Online {
 						self.updatePresence(core: self.mCore, presence: ConsolidatedPresence.Online)
 					}
+
+					self.verifyRegisteredPushPrid(core: core, account: account)
 				case .Cleared:
 					Log.info("[CoreContext][onAccountRegistrationStateChanged] Account \(account.displayName()) registration was cleared.")
 				case .Failed:
@@ -846,6 +851,82 @@ class CoreContext: ObservableObject {
 		completion()
 	}
 	
+	func recordRemotePushTokenForwarded(_ token: String) {
+		dispatchPrecondition(condition: .onQueue(coreQueue))
+		pushPridCoordinator.recordRemoteTokenForwarded(token)
+	}
+
+	/// Inspects the account-level push parameters registered after `.Ok` and logs a safely
+	/// redacted diagnostic (and performs at most one deferred, bounded remote-token re-apply
+	/// per start cycle when a remote-healable `pn-prid` defect is detected) (#54).
+	/// Must run on coreQueue.
+	private func verifyRegisteredPushPrid(core: Core, account: Account) {
+		dispatchPrecondition(condition: .onQueue(coreQueue))
+		guard core.pushNotificationEnabled, let params = account.params else { return }
+		let voipAllowed = params.pushNotificationAllowed
+		let remoteAllowed = params.remotePushNotificationAllowed
+		guard voipAllowed || remoteAllowed else { return }
+
+		// Read ONLY the account-level pn-prid (what the account's REGISTER actually carried);
+		// never fall back to core.pushNotificationConfig?.prid which can hold non-wire state.
+		let accountPrid = params.pushNotificationConfig?.prid
+		let knownVoipLen = core.pushNotificationConfig?.voipToken?.count ?? 0
+		let knownRemoteLen = core.pushNotificationConfig?.remoteToken?.count ?? 0
+		let hasAnyKnownToken = knownVoipLen > 0 || knownRemoteLen > 0
+		let accountKey = params.identityAddress?.asStringUriOnly() ?? account.displayName()
+
+		let action = pushPridCoordinator.evaluate(
+			accountKey: accountKey,
+			prid: accountPrid,
+			voipAllowed: voipAllowed,
+			remoteAllowed: remoteAllowed,
+			pushEnabled: core.pushNotificationEnabled,
+			hasAnyKnownToken: hasAnyKnownToken
+		)
+		let redactedPrid = PushPridValidator.redactForLog(accountPrid)
+		let meta = "(\(redactedPrid), forwardedInCycle=\(actionMetaForwarded(action)), "
+			+ "allowVoip=\(voipAllowed), allowRemote=\(remoteAllowed), "
+			+ "knownVoipLen=\(knownVoipLen), knownRemoteLen=\(knownRemoteLen))"
+
+		switch action {
+		case .none:
+			return
+		case .reapplyRemoteTokenAndRefresh(let token, let reason, _):
+			Log.error(
+				"[CoreContext][pn-prid] \(reason) for \(account.displayName()) \(meta); "
+				+ "scheduling deferred remote push token re-apply."
+			)
+			coreQueue.async { [weak self] in
+				guard let self = self, self.mCore.globalState == .On else { return }
+				self.mCore.didRegisterForRemotePushWithStringifiedToken(deviceTokenStr: token + ":remote")
+				if account.params?.pushNotificationConfig?.prid == accountPrid {
+					self.mCore.refreshRegisters()
+				}
+			}
+		case .logHealDidNotClear(let reason, _):
+			Log.error(
+				"[CoreContext][pn-prid] \(reason) for \(account.displayName()) \(meta); "
+				+ "prior remote token self-heal did not clear defect (no further re-REGISTER will be attempted this cycle)."
+			)
+		case .logOnly(let reason, _):
+			Log.error(
+				"[CoreContext][pn-prid] \(reason) for \(account.displayName()) \(meta); "
+				+ "logged only (not eligible for remote-token self-heal or no remote token known)."
+			)
+		}
+	}
+
+	private func actionMetaForwarded(_ action: PushPridRemediationAction) -> Bool {
+		switch action {
+		case .none:
+			return false
+		case .logOnly(_, let forwarded),
+			 .logHealDidNotClear(_, let forwarded),
+			 .reapplyRemoteTokenAndRefresh(_, _, let forwarded):
+			return forwarded
+		}
+	}
+
 	func crashForCrashlytics() {
 		fatalError("Crashing app to test crashlytics")
 	}

@@ -78,6 +78,7 @@ extension CoreContext: RemotePushTokenSink {
 	func deliverRemotePushToken(_ token: String, completion: @escaping () -> Void) {
 		doOnCoreQueue { core in
 			Log.info("Forwarding remote push token to core")
+			self.recordRemotePushTokenForwarded(token)
 			core.didRegisterForRemotePushWithStringifiedToken(deviceTokenStr: token + ":remote")
 			DispatchQueue.main.async {
 				completion()
