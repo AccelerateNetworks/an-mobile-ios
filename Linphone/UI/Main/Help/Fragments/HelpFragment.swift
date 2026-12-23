@@ -28,9 +28,13 @@ struct HelpFragment: View {
 	@State var clickCounter: Int = 0
 	
 	var showAssistant: Bool {
-		(CoreContext.shared.codeScannerIsOpen && CoreContext.shared.accounts.isEmpty)
-		|| (CoreContext.shared.coreIsStarted && CoreContext.shared.accounts.isEmpty)
-		|| SharedMainViewModel.shared.displayProfileMode
+		CoreContext.shouldShowAssistant(
+			coreIsStarted: CoreContext.shared.coreIsStarted,
+			accountsEmpty: CoreContext.shared.accounts.isEmpty,
+			codeScannerIsOpen: CoreContext.shared.codeScannerIsOpen,
+			assistantProvisioningInProgress: CoreContext.shared.assistantProvisioningInProgress,
+			displayProfileMode: SharedMainViewModel.shared.displayProfileMode
+		)
 	}
 
 	var body: some View {

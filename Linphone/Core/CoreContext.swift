@@ -106,6 +106,21 @@ class CoreContext: ObservableObject {
 	@Published var coreHasStartedOnce: Bool = false
 	@Published var coreIsStarted: Bool = false // published for the view layer; doOnCoreQueue no longer gates on this
 	@Published var codeScannerIsOpen: Bool = false
+	@Published var assistantProvisioningInProgress: Bool = false
+
+	/// Pure predicate shared by `RootView` and `HelpFragment` (#61): keeps the assistant
+	/// mounted while a manually entered provisioning link restarts the Core (when `coreIsStarted`
+	/// transiently drops to `false` with zero accounts).
+	static func shouldShowAssistant(
+		coreIsStarted: Bool,
+		accountsEmpty: Bool,
+		codeScannerIsOpen: Bool,
+		assistantProvisioningInProgress: Bool,
+		displayProfileMode: Bool
+	) -> Bool {
+		((codeScannerIsOpen || assistantProvisioningInProgress || coreIsStarted) && accountsEmpty)
+			|| displayProfileMode
+	}
 	@Published var accounts: [AccountModel] = []
 	@Published var shortcuts: [ShortcutModel] = []
 	var mCore: Core!
@@ -693,7 +708,8 @@ class CoreContext: ObservableObject {
 	/// misc/config-uri is written before the fetch, so the previous value is
 	/// restored if the attempt fails, otherwise a bad URL is retried on every start.
 	/// Must run on the core queue, and not from inside a Core callback, as it stops the Core.
-	func applyRemoteProvisioning(core: Core, url: String) {
+	@discardableResult
+	func applyRemoteProvisioning(core: Core, url: String) -> Bool {
 		let previous = core.provisioningUri
 		// Armed before the URI is written so that it's never on disk without its rollback.
 		// If an attempt is already pending, keep the URI from before it, the pending one isn't confirmed
@@ -714,7 +730,7 @@ class CoreContext: ObservableObject {
 			DispatchQueue.main.async {
 				ToastViewModel.shared.show("Failed_remote_provisioning_bad_uri")
 			}
-			return
+			return false
 		}
 
 		// Flush now, the app may well be killed while the fetch is in flight
@@ -723,8 +739,10 @@ class CoreContext: ObservableObject {
 		core.stop()
 		do {
 			try core.start()
+			return true
 		} catch {
 			Log.error("[CoreContext] Unable to restart Core after setting remote provisioning URI: \(error)")
+			return false
 		}
 	}
 

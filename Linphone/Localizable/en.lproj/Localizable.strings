@@ -677,3 +677,7 @@
 "help_troubleshooting_clean_logs_dialog_message" = "Logs that haven't been shared yet will be lost. Support may need them to look into a problem.";
 "help_troubleshooting_clean_logs_dialog_confirm" = "Clear logs";
 "call_outgoing_refused_toast" = "Unable to start the call";
+"assistant_enter_provisioning_url" = "Enter a configuration link";
+"assistant_provisioning_url_hint" = "https://…";
+"assistant_provisioning_url_apply" = "Apply configuration";
+"assistant_provisioning_url_applying" = "Applying configuration…";

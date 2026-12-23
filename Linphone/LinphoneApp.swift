@@ -483,9 +483,13 @@ struct RootView: View {
 	}
 
 	var showAssistant: Bool {
-		(coreContext.codeScannerIsOpen && coreContext.accounts.isEmpty)
-		|| (coreContext.coreIsStarted && coreContext.accounts.isEmpty)
-		|| sharedMainViewModel.displayProfileMode
+		CoreContext.shouldShowAssistant(
+			coreIsStarted: coreContext.coreIsStarted,
+			accountsEmpty: coreContext.accounts.isEmpty,
+			codeScannerIsOpen: coreContext.codeScannerIsOpen,
+			assistantProvisioningInProgress: coreContext.assistantProvisioningInProgress,
+			displayProfileMode: sharedMainViewModel.displayProfileMode
+		)
 	}
 }
 

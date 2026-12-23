@@ -108,4 +108,50 @@ final class ProvisioningUrlTests: XCTestCase {
 			"Failed_remote_provisioning_file_unreadable"
 		)
 	}
+
+	func testManualProvisioningUrlApplyButtonEnablement() {
+		XCTAssertFalse(AccountLoginViewModel.canApplyProvisioningUrl("", inProgress: false))
+		XCTAssertFalse(AccountLoginViewModel.canApplyProvisioningUrl("   \n\t ", inProgress: false))
+		XCTAssertTrue(AccountLoginViewModel.canApplyProvisioningUrl("https://pbx.example.com/p", inProgress: false))
+		XCTAssertFalse(AccountLoginViewModel.canApplyProvisioningUrl("https://pbx.example.com/p", inProgress: true))
+		// Email copy-paste with surrounding whitespace/newlines parses cleanly
+		XCTAssertEqual(
+			ProvisioningUrl.parse("  \nhttps://pbx.example.com/provisioning/abc\r\n  "),
+			"https://pbx.example.com/provisioning/abc"
+		)
+	}
+
+	func testShowAssistantStaysMountedDuringProvisioningCoreRestart() {
+		// Regression for #61 Must-Fix A: applyRemoteProvisioning stops the Core (coreIsStarted=false)
+		// while accounts are empty; assistant must remain mounted so LoginFragment isn't torn down.
+		XCTAssertTrue(
+			CoreContext.shouldShowAssistant(
+				coreIsStarted: false,
+				accountsEmpty: true,
+				codeScannerIsOpen: false,
+				assistantProvisioningInProgress: true,
+				displayProfileMode: false
+			)
+		)
+		// Once provisioning creates an account, assistant dismisses even before progress clears
+		XCTAssertFalse(
+			CoreContext.shouldShowAssistant(
+				coreIsStarted: true,
+				accountsEmpty: false,
+				codeScannerIsOpen: false,
+				assistantProvisioningInProgress: true,
+				displayProfileMode: false
+			)
+		)
+		// Idle stopped Core with no provisioning/scanner open does not force assistant
+		XCTAssertFalse(
+			CoreContext.shouldShowAssistant(
+				coreIsStarted: false,
+				accountsEmpty: true,
+				codeScannerIsOpen: false,
+				assistantProvisioningInProgress: false,
+				displayProfileMode: false
+			)
+		)
+	}
 }
