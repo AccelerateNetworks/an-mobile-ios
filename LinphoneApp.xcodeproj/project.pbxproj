@@ -1502,7 +1502,7 @@
 				D7D5AD7C2DD34E7C00016721 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
 				D7DF8BE42E2104D0003A3BC7 /* XCRemoteSwiftPackageReference "Elegant-Emoji-Picker" */,
 				EFD4E66F489AAE9226488561 /* XCRemoteSwiftPackageReference "PhoneNumberKit" */,
-				D7C158003090B00300F678AF /* XCRemoteSwiftPackageReference "linphone-sdk-swift-ios" */,
+				C618BF542D75CA03005A00E0 /* XCLocalSwiftPackageReference "linphone-sdk-swift-ios" */,
 			);
 			productRefGroup = D719ABB42ABC67BF00B41C10 /* Products */;
 			projectDirPath = "";
@@ -2602,23 +2602,14 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		C618BF542D75CA03005A00E0 /* XCLocalSwiftPackageReference "linphone-sdk-swift-ios" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../../linphone-sdk/build-ios/linphone-sdk-swift-ios";
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
-		C618BF542D75CA03005A00E0 /* XCRemoteSwiftPackageReference "linphone-sdk-swift-ios" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://gitlab.linphone.org/BC/public/linphone-sdk-swift-ios.git";
-			requirement = {
-				branch = stable;
-				kind = branch;
-			};
-		};
-		D7C158003090B00300F678AF /* XCRemoteSwiftPackageReference "linphone-sdk-swift-ios" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/BelledonneCommunications/linphone-sdk-swift-ios.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 5.5.39;
-			};
-		};
 		D7D5AD7B2DD34E4D00016721 /* XCRemoteSwiftPackageReference "AppAuth-iOS" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/openid/AppAuth-iOS.git";
@@ -2656,12 +2647,12 @@
 /* Begin XCSwiftPackageProductDependency section */
 		C618BF552D75CA03005A00E0 /* linphonesw */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = C618BF542D75CA03005A00E0 /* XCRemoteSwiftPackageReference "linphone-sdk-swift-ios" */;
+			package = C618BF542D75CA03005A00E0 /* XCLocalSwiftPackageReference "linphone-sdk-swift-ios" */;
 			productName = linphonesw;
 		};
 		C618BF572D75CA0D005A00E0 /* linphonesw */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = C618BF542D75CA03005A00E0 /* XCRemoteSwiftPackageReference "linphone-sdk-swift-ios" */;
+			package = C618BF542D75CA03005A00E0 /* XCLocalSwiftPackageReference "linphone-sdk-swift-ios" */;
 			productName = linphonesw;
 		};
 		D7D5AD7E2DD34F0E00016721 /* AppAuth */ = {
