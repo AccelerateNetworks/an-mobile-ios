@@ -20,6 +20,41 @@
 import linphonesw
 import SwiftUI
 
+/// Shared bounds, defaults, and formatting for user-adjustable call audio gains (#38).
+/// Kept consistent across iOS and Android (`AudioGainConfig.kt`).
+enum AudioGainConfig {
+	static let minGainDb: Float = -12
+	static let maxGainDb: Float = 12
+	static let defaultMicGainDb: Float = 6
+	static let defaultSpeakerGainDb: Float = 0
+	static let soundSection = "sound"
+	static let micGainKey = "mic_gain_db"
+
+	/// Seeds `defaultMicGainDb` once for existing installs whose user config has no
+	/// `[sound] mic_gain_db` entry yet. Leaves any previously saved value untouched so user
+	/// adjustments survive cold starts (#38).
+	@discardableResult
+	static func seedDefaultMicGainIfUnset(core: Core) -> Bool {
+		guard let config = core.config else { return false }
+		if config.hasEntry(section: soundSection, key: micGainKey) != 0 {
+			return false
+		}
+		core.micGainDb = defaultMicGainDb
+		return true
+	}
+
+	static func clampGainDb(_ raw: Float) -> Float {
+		guard raw.isFinite else { return 0 }
+		let rounded = raw.rounded()
+		return min(max(rounded, minGainDb), maxGainDb)
+	}
+
+	static func formatGainDb(_ raw: Float) -> String {
+		let db = Int(clampGainDb(raw))
+		return db > 0 ? "+\(db) dB" : "\(db) dB"
+	}
+}
+
 class SettingsViewModel: ObservableObject {
 	
 	static let TAG = "[SettingsViewModel]"
@@ -59,6 +94,8 @@ class SettingsViewModel: ObservableObject {
 	
 	// Advanced settings
 	@Published var enableFec: Bool = false
+	@Published var micGainDb: Double = Double(AudioGainConfig.defaultMicGainDb)
+	@Published var playbackGainDb: Double = Double(AudioGainConfig.defaultSpeakerGainDb)
 	@Published var mediaEncryption: String = ""
 	@Published var mediaEncryptionMandatory: Bool = false
 	@Published var acceptEarlyMedia: Bool = false
@@ -109,6 +146,8 @@ class SettingsViewModel: ObservableObject {
 			
 			// Advanced settings
 			let enableFecTmp = core.fecEnabled
+			let micGainDbTmp = Double(AudioGainConfig.clampGainDb(core.micGainDb))
+			let playbackGainDbTmp = Double(AudioGainConfig.clampGainDb(core.playbackGainDb))
 			var mediaEncryptionTmp = ""
 			switch core.mediaEncryption {
 			case .None:
@@ -157,6 +196,8 @@ class SettingsViewModel: ObservableObject {
 				
 				// Advanced settings
 				self.enableFec = enableFecTmp
+				self.micGainDb = micGainDbTmp
+				self.playbackGainDb = playbackGainDbTmp
 				self.mediaEncryption = mediaEncryptionTmp
 				self.mediaEncryptionMandatory = mediaEncryptionMandatoryTmp
 				self.acceptEarlyMedia = acceptEarlyMediaTmp
@@ -577,6 +618,31 @@ class SettingsViewModel: ObservableObject {
 			if core.logCollectionUploadServerUrl != self.logsUploadServerUrl && !(core.logCollectionUploadServerUrl == nil && self.logsUploadServerUrl.isEmpty) {
 				core.logCollectionUploadServerUrl = self.logsUploadServerUrl
 			}
+		}
+	}
+
+	func applyAudioGains() {
+		let clampedMic = AudioGainConfig.clampGainDb(Float(micGainDb))
+		let clampedSpeaker = AudioGainConfig.clampGainDb(Float(playbackGainDb))
+		CoreContext.shared.doOnCoreQueue { core in
+			if core.micGainDb != clampedMic {
+				core.micGainDb = clampedMic
+			}
+			if core.playbackGainDb != clampedSpeaker {
+				core.playbackGainDb = clampedSpeaker
+			}
+		}
+	}
+
+	func resetAudioGainsToDefaults() {
+		let defaultMic = AudioGainConfig.defaultMicGainDb
+		let defaultSpeaker = AudioGainConfig.defaultSpeakerGainDb
+		micGainDb = Double(defaultMic)
+		playbackGainDb = Double(defaultSpeaker)
+		CoreContext.shared.doOnCoreQueue { core in
+			core.micGainDb = defaultMic
+			core.playbackGainDb = defaultSpeaker
+			Log.info("[SettingsViewModel] Reset audio gains to defaults (mic=\(defaultMic) dB, speaker=\(defaultSpeaker) dB)")
 		}
 	}
 }

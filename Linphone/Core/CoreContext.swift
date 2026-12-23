@@ -1059,6 +1059,13 @@ class CoreContext: ObservableObject {
 			
 			UserDefaults.standard.set("6.2.0", forKey: "lastMigrationVersion")
 		}
+
+		// Seed +6 dB mic gain default once for existing installs without overwriting user adjustments (#38)
+		doOnCoreQueueCoreStarted { core in
+			if AudioGainConfig.seedDefaultMicGainIfUnset(core: core) {
+				Log.info("[CoreContext] Seeded default mic_gain_db=[\(AudioGainConfig.defaultMicGainDb)] dB")
+			}
+		}
 	}
 	
 	func runMigration600() {

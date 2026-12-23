@@ -538,6 +538,9 @@
 "settings_advanced_upload_server_url" = "File sharing server URL";
 "settings_advanced_logs_upload_server_url" = "Logs sharing server URL";
 "settings_advanced_calls" = "Advanced calls settings";
+"settings_advanced_calls_mic_gain_title" = "Microphone gain";
+"settings_advanced_calls_speaker_gain_title" = "Speaker gain";
+"settings_advanced_calls_reset_audio_gains" = "Reset audio gains to defaults";
 "settings_advanced_video_codecs_title" = "Video codecs";
 "settings_calls_adaptive_rate_control_title" = "Adaptive rate control";
 "settings_calls_auto_record_title" = "Automatically start recording calls";
