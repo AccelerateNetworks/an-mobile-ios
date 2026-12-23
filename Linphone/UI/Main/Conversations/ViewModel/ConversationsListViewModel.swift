@@ -48,9 +48,10 @@ class ConversationsListViewModel: ObservableObject {
 	}
 	
 	func computeChatRoomsList() {
+		let activeFilter = self.currentFilter
 		coreContext.doOnCoreQueue { core in
 			if let account = core.defaultAccount {
-				let conversationsListTmp = account.filterChatRooms(filter: self.currentFilter)
+				let conversationsListTmp = account.filterChatRooms(filter: activeFilter)
 				var conversationsTmp: [ConversationModel] = []
 				conversationsListTmp.forEach { chatRoom in
 					let model = ConversationModel(chatRoom: chatRoom)
@@ -239,7 +240,7 @@ class ConversationsListViewModel: ObservableObject {
 						if core.globalState == .On {
 							switch state {
 							case .Created:
-								self.addChatRoom(chatRoom: chatroom)
+								self.addChatRoom(chatRoom: chatroom, core: core)
 							case .Deleted:
 								self.removeChatRoom(chatRoom: chatroom)
 							default:
@@ -247,11 +248,14 @@ class ConversationsListViewModel: ObservableObject {
 							}
 						}
 					}
-				}, onMessageRetracted: { (core: Core, chatRoom: ChatRoom, message: ChatMessage) in
+				}, onMessageRetracted: { (_: Core, chatRoom: ChatRoom, _: ChatMessage) in
 					let idTmp = LinphoneUtils.getChatRoomId(room: chatRoom)
 					DispatchQueue.main.async {
-						let model = self.conversationsList.first(where: { $0.id == idTmp }) ?? ConversationModel(chatRoom: chatRoom)
-						model.getContentTextMessage(chatRoom: chatRoom)
+						if let model = self.conversationsList.first(where: { $0.id == idTmp }) {
+							self.coreContext.doOnCoreQueue { _ in
+								model.getContentTextMessage(chatRoom: chatRoom)
+							}
+						}
 					}
 					SharedMainViewModel.shared.updateUnreadMessagesCount()
 				}
@@ -260,10 +264,11 @@ class ConversationsListViewModel: ObservableObject {
 		}
 	}
 	
-	private func addChatRoom(chatRoom: ChatRoom) {
+	private func addChatRoom(chatRoom: ChatRoom, core: Core) {
 		let identifier = chatRoom.identifier
+		let roomId = LinphoneUtils.getChatRoomId(room: chatRoom)
 		let chatRoomAccount = chatRoom.account
-		let defaultAccount = LinphoneUtils.getDefaultAccount()
+		let defaultAccount = core.defaultAccount ?? core.accountList.first
 		
 		if defaultAccount == nil || chatRoomAccount == nil { //} || chatRoomAccount != defaultAccount {
 			Log.warn(
@@ -272,33 +277,31 @@ class ConversationsListViewModel: ObservableObject {
 			return
 		}
 		
-		let hideEmptyChatRooms = coreContext.mCore.config == nil ? true : coreContext.mCore.config!.getBool(section: "misc", key: "hide_empty_chat_rooms", defaultValue: true)
+		let hideEmptyChatRooms = core.config == nil ? true : core.config!.getBool(section: "misc", key: "hide_empty_chat_rooms", defaultValue: true)
 		// Hide empty chat rooms only applies to 1-1 conversations
 		if (hideEmptyChatRooms && !LinphoneUtils.isChatRoomAGroup(chatRoom: chatRoom) && chatRoom.lastMessageInHistory == nil) {
 			Log.warn("\(ConversationsListViewModel.TAG) Chat room with identifier \(identifier ?? "Identifier error") is empty, not adding it to match Core setting")
 			return
 		}
+
+		// Build ConversationModel on the core queue so liblinphone objects are never touched on main (#48)
+		let model = ConversationModel(chatRoom: chatRoom)
 		
 		DispatchQueue.main.async {
-			let currentList = self.conversationsList
-			let found = currentList.first(where: {$0.chatRoom.identifier == identifier})
-			if (found != nil) {
+			if self.conversationsList.contains(where: { $0.id == roomId }) {
 				Log.warn("\(ConversationsListViewModel.TAG) Created chat room with identifier \(identifier ?? "Identifier error") is already in the list, skipping")
 				return
 			}
 			
-			if !self.currentFilter.isEmpty {
-				let filteredRooms = defaultAccount!.filterChatRooms(filter: self.currentFilter)
-				let found = filteredRooms.first(where: {$0.identifier == chatRoom.identifier})
-				if found == nil {
-					return
-				}
+			let activeFilter = self.currentFilter
+			if !activeFilter.isEmpty {
+				// Rebuild filtered list on the core queue instead of calling filterChatRooms on main (#48)
+				self.filterConversations(filter: activeFilter)
+				return
 			}
 			
-			var newList: [ConversationModel] = []
-			let model = ConversationModel(chatRoom: chatRoom)
-			newList.append(model)
-			newList.append(contentsOf: currentList)
+			var newList: [ConversationModel] = [model]
+			newList.append(contentsOf: self.conversationsList)
 			Log.info("\(ConversationsListViewModel.TAG) Adding chat room with identifier \(identifier ?? "Identifier error") to list")
 			
 			self.conversationsList = newList
@@ -307,9 +310,10 @@ class ConversationsListViewModel: ObservableObject {
 
 	private func removeChatRoom(chatRoom: ChatRoom) {
 		let identifier = chatRoom.identifier
+		let roomId = LinphoneUtils.getChatRoomId(room: chatRoom)
 		DispatchQueue.main.async {
 			let currentList = self.conversationsList
-			let foundIndex = currentList.firstIndex(where: {$0.chatRoom.identifier == identifier})
+			let foundIndex = currentList.firstIndex(where: { $0.id == roomId })
 			if foundIndex != nil {
 				var newList: [ConversationModel] = []
 				newList.append(contentsOf: currentList)

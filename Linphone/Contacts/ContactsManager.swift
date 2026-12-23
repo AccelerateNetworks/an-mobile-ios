@@ -551,15 +551,15 @@ final class ContactsManager: ObservableObject {
 	}
 	
 	func addFriendListDelegate() {
-		self.coreContext.doOnCoreQueue { _ in
-			CoreContext.shared.mCore.friendListSubscriptionEnabled = true
+		self.coreContext.doOnCoreQueue { core in
+			core.friendListSubscriptionEnabled = true
 			
-			CoreContext.shared.mCore.friendsLists.forEach { friendList in
+			core.friendsLists.forEach { friendList in
 				friendList.updateSubscriptions()
 			}
 			
 			if let friendListDelegateToDelete = self.friendListDelegate {
-				CoreContext.shared.mCore.friendsLists.forEach { friendList in
+				core.friendsLists.forEach { friendList in
 					friendList.removeDelegate(delegate: friendListDelegateToDelete)
 				}
 			}
@@ -579,7 +579,7 @@ final class ContactsManager: ObservableObject {
 					Log.info("\(ContactsManager.TAG) FriendListDelegateStub onSyncStatusChanged \(friendList.displayName ?? "No Display Name") -- Status: \(status != nil ? String(describing: status!) : "No Status")")
 					if status == .Successful {
 						if friendList.type == .VCard4 {
-							self.enableDirectoryPresenceSubscriptions(friendList: friendList)
+							self.enableDirectoryPresenceSubscriptions(friendList: friendList, core: core)
 						}
                         if friendList.displayName != self.nativeAddressBookFriendList && friendList.displayName != self.linphoneAddressBookFriendList {
                             if let tempRemoteFriendList = self.tempRemoteFriendList {
@@ -754,15 +754,15 @@ final class ContactsManager: ObservableObject {
 			
 			self.friendListDelegate = friendListDelegateTmp
 			
-			CoreContext.shared.mCore.friendsLists.forEach { friendList in
+			core.friendsLists.forEach { friendList in
 				friendList.addDelegate(delegate: friendListDelegateTmp)
 			}
 
 			// VCard4 directory list can sync before this delegate attaches (its
 			// onSyncStatusChanged is then missed), so enable presence here too
-			CoreContext.shared.mCore.friendsLists.forEach { friendList in
+			core.friendsLists.forEach { friendList in
 				if friendList.type == .VCard4 && !friendList.friends.isEmpty {
-					self.enableDirectoryPresenceSubscriptions(friendList: friendList)
+					self.enableDirectoryPresenceSubscriptions(friendList: friendList, core: core)
 				}
 			}
 		}
@@ -786,10 +786,10 @@ final class ContactsManager: ObservableObject {
 					if self.friendListDelegate != nil {
 						friendList.removeDelegate(delegate: self.friendListDelegate!)
 					}
-				}, onDefaultAccountChanged: { (_: Core, _: Account?) in
+				}, onDefaultAccountChanged: { (delegateCore: Core, _: Account?) in
 					Log.info("\(ContactsManager.TAG) Default account changed, update all contacts' model showTrust value")
 					//updateContactsModelDependingOnDefaultAccountMode()
-					MagicSearchSingleton.shared.refreshLinphoneDomain(core: CoreContext.shared.mCore)
+					MagicSearchSingleton.shared.refreshLinphoneDomain(core: delegateCore)
 				}
 			)
 			
@@ -810,8 +810,8 @@ final class ContactsManager: ObservableObject {
 		}
 	}
 	
-	func enableDirectoryPresenceSubscriptions(friendList: FriendList) {
-		guard let homeDomain = LinphoneUtils.getDefaultAccount()?.params?.domain else { return }
+	func enableDirectoryPresenceSubscriptions(friendList: FriendList, core: Core) {
+		guard let homeDomain = (core.defaultAccount ?? core.accountList.first)?.params?.domain else { return }
 		var changed = false
 		friendList.friends.forEach { friend in
 			if !friend.subscribesEnabled && friend.addresses.contains(where: { $0.domain == homeDomain }) {

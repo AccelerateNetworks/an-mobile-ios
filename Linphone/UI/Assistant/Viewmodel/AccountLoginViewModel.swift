@@ -189,7 +189,7 @@ class AccountLoginViewModel: ObservableObject {
 					}
 				})
 				
-				self.coreContext.mCore.addDelegate(delegate: self.mCoreDelegate)
+				core.addDelegate(delegate: self.mCoreDelegate)
 				
 				// Now that our AccountParams is configured, we can create the Account object
 				let account = try core.createAccount(params: accountParams)

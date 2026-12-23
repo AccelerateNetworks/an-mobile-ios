@@ -557,7 +557,7 @@ struct EditContactFragment: View {
 			let entries = LinphoneUtils.movePhoneNumbersOutOfSipEntries(
 				sipAddresses: editContactViewModel.sipAddresses,
 				phoneNumbers: editContactViewModel.phoneNumbers,
-				ownDomain: LinphoneUtils.getDefaultAccount()?.params?.domain
+				ownDomain: (core.defaultAccount ?? core.accountList.first)?.params?.domain
 			)
 			let movedSipToPhone = entries.sipAddresses.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count < nonEmptySipBefore
 			let newContact = Contact(
