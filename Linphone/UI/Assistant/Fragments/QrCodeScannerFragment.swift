@@ -26,14 +26,45 @@ struct QrCodeScannerFragment: View {
 	@Environment(\.dismiss) var dismiss
 	
 	@State var scanResult = "Scan a QR code"
+	@State private var cameraState: QRScannerCameraState = .ready
 	
 	var body: some View {
 		ZStack(alignment: .top) {
-			QRScanner(result: $scanResult)
+			QRScanner(result: $scanResult, cameraState: $cameraState)
 			
-			Text(scanResult)
-				.default_text_style_white_800(styleSize: 20)
-				.padding(.top, 175)
+			if cameraState == .ready {
+				Text(scanResult)
+					.default_text_style_white_800(styleSize: 20)
+					.padding(.top, 175)
+			} else {
+				VStack(spacing: 16) {
+					Spacer()
+					Text(
+						cameraState == .denied
+							? "Camera access is required to scan a QR code."
+							: "Camera is not available on this device."
+					)
+					.default_text_style_white_600(styleSize: 16)
+					.multilineTextAlignment(.center)
+					.padding(.horizontal, 32)
+					
+					if cameraState == .denied {
+						Button {
+							if let settingsUrl = URL(string: UIApplication.openSettingsURLString) {
+								UIApplication.shared.open(settingsUrl)
+							}
+						} label: {
+							Text("Open Settings")
+								.default_text_style_white_600(styleSize: 16)
+								.padding(.horizontal, 24)
+								.padding(.vertical, 12)
+								.background(Color.orangeMain500)
+								.cornerRadius(60)
+						}
+					}
+					Spacer()
+				}
+			}
 			
 			HStack {
 				Button {

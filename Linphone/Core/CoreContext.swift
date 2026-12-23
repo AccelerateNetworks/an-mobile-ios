@@ -1060,10 +1060,14 @@ class CoreContext: ObservableObject {
 			UserDefaults.standard.set("6.2.0", forKey: "lastMigrationVersion")
 		}
 
-		// Seed +6 dB mic gain default once for existing installs without overwriting user adjustments (#38)
+		// Seed +6 dB mic gain default once for existing installs without overwriting user adjustments (#38),
+		// and replace legacy Belledonne update-check URLs with Accelerate Networks' server (#29 / #8).
 		doOnCoreQueueCoreStarted { core in
 			if AudioGainConfig.seedDefaultMicGainIfUnset(core: core) {
 				Log.info("[CoreContext] Seeded default mic_gain_db=[\(AudioGainConfig.defaultMicGainDb)] dB")
+			}
+			if let config = core.config, CorePreferences.migrateLegacyUpdateCheckServerUrl(config: config) {
+				Log.info("[CoreContext] Replaced legacy update check server URL with Accelerate Networks server")
 			}
 		}
 	}

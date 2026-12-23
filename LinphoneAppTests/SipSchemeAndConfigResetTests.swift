@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+import AVFoundation
 import XCTest
 import linphonesw
 @testable import LinphoneApp
@@ -129,5 +130,106 @@ final class SipSchemeAndConfigResetTests: XCTestCase {
 		core.config?.setBool(section: "ui", key: "hide_sip_addresses", value: false)
 		prefs.reloadFromConfig()
 		XCTAssertFalse(prefs.hideSipAddresses)
+	}
+
+	// MARK: - #29 / #8: Legacy Belledonne update-check URL migration & Help button gating
+
+	func testMigrateLegacyUpdateCheckServerUrlReplacesUpstreamUrls() throws {
+		let dir = FileManager.default.temporaryDirectory
+			.appendingPathComponent("an-update-url-\(UUID().uuidString)", isDirectory: true)
+		try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: dir) }
+
+		let rcUrl = dir.appendingPathComponent("linphonerc")
+		try "".write(to: rcUrl, atomically: true, encoding: .utf8)
+		let config = try Factory.Instance.createConfig(path: rcUrl.path)
+
+		for legacy in [
+			"https://www.linphone.org/releases",
+			"https://www.linphone.org/releases/",
+			"https://download.linphone.org/releases",
+			"https://download.linphone.org/releases/",
+			"  http://DOWNLOAD.LINPHONE.ORG/Releases/  "
+		] {
+			config.setString(section: "misc", key: "version_check_url_root", value: legacy)
+			XCTAssertTrue(CorePreferences.migrateLegacyUpdateCheckServerUrl(config: config), "Expected migration for \(legacy)")
+			XCTAssertEqual(
+				config.getString(section: "misc", key: "version_check_url_root", defaultString: ""),
+				CorePreferences.anUpdateCheckServerUrl
+			)
+			// Idempotence: second call on the AN URL returns false
+			XCTAssertFalse(CorePreferences.migrateLegacyUpdateCheckServerUrl(config: config))
+		}
+	}
+
+	func testMigrateLegacyUpdateCheckServerUrlPreservesAbsentCustomAndNearMissUrls() throws {
+		let dir = FileManager.default.temporaryDirectory
+			.appendingPathComponent("an-update-url-keep-\(UUID().uuidString)", isDirectory: true)
+		try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: dir) }
+
+		let rcUrl = dir.appendingPathComponent("linphonerc")
+		try "".write(to: rcUrl, atomically: true, encoding: .utf8)
+		let config = try Factory.Instance.createConfig(path: rcUrl.path)
+
+		// Absent key stays untouched
+		XCTAssertFalse(CorePreferences.migrateLegacyUpdateCheckServerUrl(config: config))
+		XCTAssertEqual(config.hasEntry(section: "misc", key: "version_check_url_root"), 0)
+
+		// Empty string removes the key in lpconfig; absent/empty stays untouched (disables update check)
+		config.setString(section: "misc", key: "version_check_url_root", value: "")
+		XCTAssertFalse(CorePreferences.migrateLegacyUpdateCheckServerUrl(config: config))
+		XCTAssertEqual(config.hasEntry(section: "misc", key: "version_check_url_root"), 0)
+		XCTAssertFalse(CorePreferences.isUpdateCheckEnabled(url: ""))
+		XCTAssertFalse(CorePreferences.isUpdateCheckEnabled(url: "   "))
+		XCTAssertTrue(CorePreferences.isUpdateCheckEnabled(url: CorePreferences.anUpdateCheckServerUrl))
+
+		// Custom MDM/staging URLs and near-misses must not migrate
+		for keep in [
+			"https://staging.example.com/app/linphone",
+			"https://download.linphone.org/releases/ios",
+			"https://linphone.org.example.com/releases",
+			"https://download.linphone.org/releases?v=1"
+		] {
+			config.setString(section: "misc", key: "version_check_url_root", value: keep)
+			XCTAssertFalse(CorePreferences.migrateLegacyUpdateCheckServerUrl(config: config), "Must not migrate \(keep)")
+			XCTAssertEqual(config.getString(section: "misc", key: "version_check_url_root", defaultString: ""), keep)
+		}
+	}
+
+	// MARK: - #9: Deferred camera permission & QR scanner action mapping
+
+	func testQRScannerCameraActionMapping() {
+		XCTAssertEqual(QRScannerController.cameraAction(for: .authorized), .startSession)
+		XCTAssertEqual(QRScannerController.cameraAction(for: .notDetermined), .requestPermission)
+		XCTAssertEqual(QRScannerController.cameraAction(for: .denied), .showDenied)
+		XCTAssertEqual(QRScannerController.cameraAction(for: .restricted), .showDenied)
+	}
+
+	func testOnboardingPermissionsCompletionIgnoresCameraStatus() {
+		XCTAssertTrue(
+			PermissionManager.allOnboardingPermissionsRequested(
+				micDetermined: true,
+				contactsNeeded: false,
+				contactsDetermined: false,
+				notificationsDetermined: true
+			)
+		)
+		XCTAssertFalse(
+			PermissionManager.allOnboardingPermissionsRequested(
+				micDetermined: true,
+				contactsNeeded: true,
+				contactsDetermined: false,
+				notificationsDetermined: true
+			)
+		)
+		XCTAssertFalse(
+			PermissionManager.allOnboardingPermissionsRequested(
+				micDetermined: false,
+				contactsNeeded: false,
+				contactsDetermined: true,
+				notificationsDetermined: true
+			)
+		)
 	}
 }

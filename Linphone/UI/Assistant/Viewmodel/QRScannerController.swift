@@ -21,56 +21,157 @@ import Foundation
 import SwiftUI
 import AVFoundation
 
+enum QRScannerCameraAction: Equatable {
+	case startSession
+	case requestPermission
+	case showDenied
+}
+
+enum QRScannerCameraState: Equatable {
+	case ready
+	case denied
+	case unavailable
+}
+
 class QRScannerController: UIViewController {
 	var captureSession = AVCaptureSession()
 	var videoPreviewLayer: AVCaptureVideoPreviewLayer?
 	var qrCodeFrameView: UIView?
-	
+
 	var delegate: AVCaptureMetadataOutputObjectsDelegate?
-	
+	var onCameraStateChanged: ((QRScannerCameraState) -> Void)?
+
+	private let sessionQueue = DispatchQueue(label: "com.acceleratenetworks.qrscanner.session", qos: .userInitiated)
+	private var isSessionConfigured = false
+
+	static func cameraAction(for status: AVAuthorizationStatus) -> QRScannerCameraAction {
+		switch status {
+		case .authorized:
+			return .startSession
+		case .notDetermined:
+			return .requestPermission
+		case .denied, .restricted:
+			return .showDenied
+		@unknown default:
+			return .showDenied
+		}
+	}
+
 	override func viewDidLoad() {
 		super.viewDidLoad()
-		
-		// Get the back-facing camera for capturing videos
-		guard let captureDevice = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
-			print("Failed to get the camera device")
-			return
-		}
-		
-		let videoInput: AVCaptureDeviceInput
-		
-		do {
-			// Get an instance of the AVCaptureDeviceInput class using the previous device object.
-			videoInput = try AVCaptureDeviceInput(device: captureDevice)
-			
-		} catch {
-			// If any error occurs, simply print it out and don't continue any more.
-			print(error)
-			return
-		}
-		
-		// Set the input device on the capture session.
-		captureSession.addInput(videoInput)
-		
-		// Initialize a AVCaptureMetadataOutput object and set it as the output device to the capture session.
-		let captureMetadataOutput = AVCaptureMetadataOutput()
-		captureSession.addOutput(captureMetadataOutput)
-		
-		// Set delegate and use the default dispatch queue to execute the call back
-		captureMetadataOutput.setMetadataObjectsDelegate(delegate, queue: DispatchQueue.main)
-		captureMetadataOutput.metadataObjectTypes = [ .qr ]
-		
-		// Initialize the video preview layer and add it as a sublayer to the viewPreview view's layer.
-		videoPreviewLayer = AVCaptureVideoPreviewLayer(session: captureSession)
-		videoPreviewLayer?.videoGravity = AVLayerVideoGravity.resizeAspectFill
-		videoPreviewLayer?.frame = view.layer.bounds
-		view.layer.addSublayer(videoPreviewLayer!)
-		
-		// Start video capture.
-		DispatchQueue.global(qos: .background).async {
-			self.captureSession.startRunning()
-		}
-		
+		view.backgroundColor = .black
 	}
-	
+
+	override func viewWillAppear(_ animated: Bool) {
+		super.viewWillAppear(animated)
+		requestCameraAccessAndStartIfAuthorized()
+	}
+
+	override func viewDidLayoutSubviews() {
+		super.viewDidLayoutSubviews()
+		videoPreviewLayer?.frame = view.layer.bounds
+	}
+
+	override func viewWillDisappear(_ animated: Bool) {
+		super.viewWillDisappear(animated)
+		let session = captureSession
+		sessionQueue.async {
+			if session.isRunning {
+				session.stopRunning()
+			}
+		}
+	}
+
+	private func notifyCameraState(_ state: QRScannerCameraState) {
+		DispatchQueue.main.async { [weak self] in
+			self?.onCameraStateChanged?(state)
+		}
+	}
+
+	private func requestCameraAccessAndStartIfAuthorized() {
+		switch Self.cameraAction(for: AVCaptureDevice.authorizationStatus(for: .video)) {
+		case .startSession:
+			configureAndStartCaptureSession()
+		case .requestPermission:
+			AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+				DispatchQueue.main.async {
+					PermissionManager.shared.cameraPermissionGranted = granted
+					guard let self = self else { return }
+					guard granted else {
+						Log.warn("[QRScanner] Camera permission denied by user")
+						self.onCameraStateChanged?(.denied)
+						return
+					}
+					guard self.isViewLoaded, self.view.window != nil else { return }
+					self.configureAndStartCaptureSession()
+				}
+			}
+		case .showDenied:
+			Log.warn("[QRScanner] Camera permission unavailable (denied or restricted)")
+			notifyCameraState(.denied)
+		}
+	}
+
+	private func configureAndStartCaptureSession() {
+		let delegateRef = delegate
+		let session = captureSession
+		sessionQueue.async { [weak self] in
+			guard let self = self else { return }
+
+			if !self.isSessionConfigured {
+				guard let captureDevice = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
+					Log.error("[QRScanner] Failed to get the back camera device")
+					self.notifyCameraState(.unavailable)
+					return
+				}
+
+				let videoInput: AVCaptureDeviceInput
+				do {
+					videoInput = try AVCaptureDeviceInput(device: captureDevice)
+				} catch {
+					Log.error("[QRScanner] Failed to create camera input: \(error.localizedDescription)")
+					self.notifyCameraState(.unavailable)
+					return
+				}
+
+				session.beginConfiguration()
+				guard session.canAddInput(videoInput) else {
+					session.commitConfiguration()
+					Log.error("[QRScanner] Cannot add camera input to capture session")
+					self.notifyCameraState(.unavailable)
+					return
+				}
+				session.addInput(videoInput)
+
+				let captureMetadataOutput = AVCaptureMetadataOutput()
+				guard session.canAddOutput(captureMetadataOutput) else {
+					session.commitConfiguration()
+					Log.error("[QRScanner] Cannot add metadata output to capture session")
+					self.notifyCameraState(.unavailable)
+					return
+				}
+				session.addOutput(captureMetadataOutput)
+				captureMetadataOutput.setMetadataObjectsDelegate(delegateRef, queue: DispatchQueue.main)
+				if captureMetadataOutput.availableMetadataObjectTypes.contains(.qr) {
+					captureMetadataOutput.metadataObjectTypes = [.qr]
+				}
+				session.commitConfiguration()
+				self.isSessionConfigured = true
+
+				DispatchQueue.main.async { [weak self] in
+					guard let self = self, self.videoPreviewLayer == nil else { return }
+					let previewLayer = AVCaptureVideoPreviewLayer(session: session)
+					previewLayer.videoGravity = AVLayerVideoGravity.resizeAspectFill
+					previewLayer.frame = self.view.layer.bounds
+					self.view.layer.addSublayer(previewLayer)
+					self.videoPreviewLayer = previewLayer
+				}
+			}
+
+			if !session.isRunning {
+				session.startRunning()
+			}
+			self.notifyCameraState(.ready)
+		}
+	}
 }

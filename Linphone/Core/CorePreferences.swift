@@ -131,6 +131,53 @@ class CorePreferences: ObservableObject {
 		}
 	}
 	
+	static let anUpdateCheckServerUrl = "https://acceleratenetworks.sip.callpipe.com/app/linphone"
+
+	private static let legacyUpstreamUpdateCheckHosts: Set<String> = [
+		"www.linphone.org",
+		"download.linphone.org"
+	]
+
+	/// Returns true when `raw` matches a stock Belledonne update-check root URL
+	/// (`http(s)://(www|download).linphone.org/releases[/]`, case-insensitive),
+	/// while rejecting near-misses (subpaths, other hosts), custom URLs, and empty strings.
+	static func shouldMigrateLegacyUpdateCheckServerUrl(_ raw: String) -> Bool {
+		let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !trimmed.isEmpty, let components = URLComponents(string: trimmed) else {
+			return false
+		}
+		guard let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+			return false
+		}
+		guard let host = components.host?.lowercased(), legacyUpstreamUpdateCheckHosts.contains(host) else {
+			return false
+		}
+		guard components.query == nil, components.fragment == nil else {
+			return false
+		}
+		let normalizedPath = components.path.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+		return normalizedPath == "releases"
+	}
+
+	/// Replaces stock Belledonne update-check URLs left behind by 5.x installs with Accelerate
+	/// Networks' update server (#29 / #8), matching Android (`CoreContext.kt`).
+	/// Absent/empty keys and custom provisioned/MDM URLs stay untouched.
+	@discardableResult
+	static func migrateLegacyUpdateCheckServerUrl(config: Config) -> Bool {
+		let raw = config.getString(section: "misc", key: "version_check_url_root", defaultString: "")
+		guard shouldMigrateLegacyUpdateCheckServerUrl(raw) else {
+			return false
+		}
+		config.setString(section: "misc", key: "version_check_url_root", value: anUpdateCheckServerUrl)
+		return true
+	}
+
+	/// Matches Android (`HelpViewModel.kt`): the "Check for update" button is shown only when a
+	/// non-empty update check server URL is configured.
+	static func isUpdateCheckEnabled(url: String) -> Bool {
+		!url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+	}
+
 	var checkForUpdateServerUrl: String {
 		get {
 			let raw = config.getString(section: "misc", key: "version_check_url_root", defaultString: "")
