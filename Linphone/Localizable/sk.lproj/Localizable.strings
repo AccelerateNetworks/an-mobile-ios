@@ -450,3 +450,10 @@
 "assistant_recover_email_account_label" = "E-mailu";
 "assistant_recover_phone_number_account_label" = "Telefónneho čísla";
 "assistant_recover_phone_number_account_unavailable_no_push_warning" = "Push notifikácie sú na Vašom zariadení nedostupné, avšak sú nevyhnutné pre obnovu účtu s telefónnym číslom v mobilnej aplikácii.";
+"settings_tunnel_title" = "Tunnel";
+"settings_tunnel_main_host_label" = "Host";
+"settings_tunnel_main_port_label" = "Port";
+"settings_tunnel_mode_label" = "Mode";
+"settings_tunnel_mode_disabled_label" = "Disabled";
+"settings_tunnel_mode_always_label" = "Always";
+"settings_tunnel_mode_auto_label" = "Auto";

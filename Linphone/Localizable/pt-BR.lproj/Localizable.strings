@@ -595,3 +595,10 @@
 "settings_meetings_show_past_meetings_title" = "Exibir reuniões anteriores";
 "Voicemail" = "Correio de voz";
 "conversation_info_leave_chatroom_confirm" = "Sair";
+"settings_tunnel_title" = "Tunnel";
+"settings_tunnel_main_host_label" = "Host";
+"settings_tunnel_main_port_label" = "Port";
+"settings_tunnel_mode_label" = "Mode";
+"settings_tunnel_mode_disabled_label" = "Disabled";
+"settings_tunnel_mode_always_label" = "Always";
+"settings_tunnel_mode_auto_label" = "Auto";

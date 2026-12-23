@@ -18,3 +18,10 @@
 "message_delivery_info_error_title" = "Error";
 "settings_contacts_carddav_name_title" = "Nom a mostrar";
 "sip_address_display_name" = "Nom a mostrar";
+"settings_tunnel_title" = "Tunnel";
+"settings_tunnel_main_host_label" = "Host";
+"settings_tunnel_main_port_label" = "Port";
+"settings_tunnel_mode_label" = "Mode";
+"settings_tunnel_mode_disabled_label" = "Disabled";
+"settings_tunnel_mode_always_label" = "Always";
+"settings_tunnel_mode_auto_label" = "Auto";

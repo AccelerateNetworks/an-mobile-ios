@@ -90,6 +90,12 @@ class SettingsViewModel: ObservableObject {
 	
 	// Network settings
 	@Published var useWifiOnly: Bool = false
+	// Tunnel (SIP and RTP over TLS 443, an-tunnel)
+	@Published var isTunnelAvailable: Bool = false
+	@Published var tunnelHost: String = ""
+	@Published var tunnelPort: String = ""
+	@Published var tunnelModeIndex: Int = 0 // 0 disabled, 1 always, 2 auto: same order as Tunnel.Mode
+	private var tunnelInitial: (host: String, port: String, mode: Int) = ("", "", 0)
 	@Published var allowIpv6: Bool = false
 	
 	// Advanced settings
@@ -143,6 +149,11 @@ class SettingsViewModel: ObservableObject {
 			
 			let useWifiOnlyTmp = core.wifiOnlyEnabled
 			let allowIpv6Tmp = core.ipv6Enabled
+			let tunnelAvailableTmp = Core.tunnelAvailable()
+			let tunnelServerTmp = core.tunnel?.servers.first
+			let tunnelHostTmp = tunnelServerTmp?.host ?? ""
+			let tunnelPortTmp = tunnelServerTmp.map { String($0.port) } ?? ""
+			let tunnelModeTmp = Int(core.tunnel?.mode.rawValue ?? 0)
 			
 			// Advanced settings
 			let enableFecTmp = core.fecEnabled
@@ -193,6 +204,11 @@ class SettingsViewModel: ObservableObject {
 				
 				self.useWifiOnly = useWifiOnlyTmp
 				self.allowIpv6 = allowIpv6Tmp
+				self.isTunnelAvailable = tunnelAvailableTmp
+				self.tunnelHost = tunnelHostTmp
+				self.tunnelPort = tunnelPortTmp
+				self.tunnelModeIndex = tunnelModeTmp
+				self.tunnelInitial = (tunnelHostTmp, tunnelPortTmp, tunnelModeTmp)
 				
 				// Advanced settings
 				self.enableFec = enableFecTmp
@@ -509,6 +525,36 @@ class SettingsViewModel: ObservableObject {
 		}
 	}
 
+	static let defaultTunnelMirrorPort = 20000 // our tunnel server's Auto mode probe port
+	static let defaultTunnelMirrorDelayMs = 1000
+
+	private func saveTunnelConfig(core: Core) {
+		guard Core.tunnelAvailable(), let tunnel = core.tunnel else { return }
+		let host = self.tunnelHost.trimmingCharacters(in: .whitespacesAndNewlines)
+		let port = self.tunnelPort.trimmingCharacters(in: .whitespacesAndNewlines)
+		if (host, port, self.tunnelModeIndex) == self.tunnelInitial { return }
+
+		// Keep the Auto mode probe settings that came from provisioning: they are not
+		// shown here, and a new TunnelConfig would reset the mirror port to 12345,
+		// where our server does not answer, so Auto would always use the tunnel.
+		let previous = tunnel.servers.first
+		if host != self.tunnelInitial.host || port != self.tunnelInitial.port {
+			tunnel.cleanServers()
+			if !host.isEmpty, let config = try? Factory.Instance.createTunnelConfig() {
+				config.host = host
+				config.port = Int(port) ?? 443
+				config.remoteUdpMirrorPort = previous?.remoteUdpMirrorPort ?? SettingsViewModel.defaultTunnelMirrorPort
+				config.delay = previous?.delay ?? SettingsViewModel.defaultTunnelMirrorDelayMs
+				tunnel.addServer(tunnelConfig: config)
+			}
+		}
+		if let mode = Tunnel.Mode(rawValue: self.tunnelModeIndex) {
+			tunnel.mode = mode
+		}
+		self.tunnelInitial = (host, port, self.tunnelModeIndex)
+		Log.info("\(SettingsViewModel.TAG) Tunnel set to mode \(self.tunnelModeIndex) via \(host):\(port)")
+	}
+
 	func saveChangesWhenLeaving() {
 		CoreContext.shared.doOnCoreQueue { core in
 			if AppServices.corePreferences.vfsEnabled != self.enableVfs {
@@ -558,6 +604,8 @@ class SettingsViewModel: ObservableObject {
 			if core.wifiOnlyEnabled != self.useWifiOnly {
 				core.wifiOnlyEnabled = self.useWifiOnly
 			}
+
+			self.saveTunnelConfig(core: core)
 			
 			if core.ipv6Enabled != self.allowIpv6 {
 				core.ipv6Enabled = self.allowIpv6

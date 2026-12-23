@@ -495,3 +495,10 @@
 "conversation_info_leave_chatroom_confirm" = "Verlaten";
 "history_list_filter_all" = "Alle oproepen";
 "history_list_filter_missed" = "Gemist";
+"settings_tunnel_title" = "Tunnel";
+"settings_tunnel_main_host_label" = "Host";
+"settings_tunnel_main_port_label" = "Port";
+"settings_tunnel_mode_label" = "Mode";
+"settings_tunnel_mode_disabled_label" = "Disabled";
+"settings_tunnel_mode_always_label" = "Always";
+"settings_tunnel_mode_auto_label" = "Auto";
