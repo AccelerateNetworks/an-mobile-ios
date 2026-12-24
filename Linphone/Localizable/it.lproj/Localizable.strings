@@ -637,3 +637,14 @@
 "website_open_source_licences_usage_url" = "https://wiki.linphone.org/xwiki/wiki/public/view/Linphone/Third%20party%20components%20/";
 "website_privacy_policy_url" = "https://linphone.org/en/privacy-policy";
 "website_terms_and_conditions_url" = "https://www.linphone.org/en/terms-of-use";
+"settings_tunnel_title" = "Tunnel";
+"settings_tunnel_main_host_label" = "Host";
+"settings_tunnel_main_port_label" = "Port";
+"settings_tunnel_mode_label" = "Mode";
+"settings_tunnel_mode_disabled_label" = "Disabled";
+"settings_tunnel_mode_always_label" = "Always";
+"settings_tunnel_mode_auto_label" = "Auto";
+"settings_tunnel_multipath_label" = "Keep calls up with mobile data";
+"settings_tunnel_multipath_off_label" = "Off";
+"settings_tunnel_multipath_standby_label" = "Standby";
+"settings_tunnel_multipath_duplicate_label" = "Duplicate";

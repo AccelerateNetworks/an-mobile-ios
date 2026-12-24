@@ -32,6 +32,7 @@ struct SettingsFragment: View {
 	@State var contactsIsOpen: Bool = false
 	@State var meetingsIsOpen: Bool = false
 	@State var networkIsOpen: Bool = false
+	@State var tunnelIsOpen: Bool = false
 	@State var userInterfaceIsOpen: Bool = false
 	
 	var body: some View {
@@ -553,6 +554,144 @@ struct SettingsFragment: View {
 								.cornerRadius(15)
 								.padding(.horizontal, 20)
 								.zIndex(-6)
+								.transition(.move(edge: .top))
+								.background(Color.gray100)
+							}
+
+							if settingsViewModel.isTunnelAvailable {
+								HStack(alignment: .center) {
+									Text("settings_tunnel_title")
+										.default_text_style_800(styleSize: 18)
+										.frame(maxWidth: .infinity, alignment: .leading)
+
+									Spacer()
+
+									Image(tunnelIsOpen ? "caret-up" : "caret-down")
+										.renderingMode(.template)
+										.resizable()
+										.foregroundStyle(Color.grayMain2c600)
+										.frame(width: 25, height: 25, alignment: .leading)
+										.padding(.all, 10)
+								}
+								.padding(.vertical, 10)
+								.padding(.horizontal, 20)
+								.background(Color.gray100)
+								.onTapGesture {
+									withAnimation {
+										tunnelIsOpen.toggle()
+									}
+								}
+							}
+
+							if settingsViewModel.isTunnelAvailable && tunnelIsOpen {
+								VStack(spacing: 0) {
+									VStack(spacing: 30) {
+										VStack(alignment: .leading) {
+											Text("settings_tunnel_main_host_label")
+												.default_text_style_700(styleSize: 15)
+												.padding(.bottom, -5)
+
+											TextField("settings_tunnel_main_host_label", text: $settingsViewModel.tunnelHost)
+												.default_text_style(styleSize: 15)
+												.frame(height: 25)
+												.padding(.horizontal, 20)
+												.padding(.vertical, 15)
+												.cornerRadius(60)
+												.overlay(
+													RoundedRectangle(cornerRadius: 60)
+														.inset(by: 0.5)
+														.stroke(Color.gray200, lineWidth: 1)
+												)
+												.textInputAutocapitalization(.never)
+												.autocorrectionDisabled()
+												.keyboardType(.URL)
+										}
+										VStack(alignment: .leading) {
+											Text("settings_tunnel_main_port_label")
+												.default_text_style_700(styleSize: 15)
+												.padding(.bottom, -5)
+
+											TextField("settings_tunnel_main_port_label", text: $settingsViewModel.tunnelPort)
+												.default_text_style(styleSize: 15)
+												.frame(height: 25)
+												.padding(.horizontal, 20)
+												.padding(.vertical, 15)
+												.cornerRadius(60)
+												.overlay(
+													RoundedRectangle(cornerRadius: 60)
+														.inset(by: 0.5)
+														.stroke(Color.gray200, lineWidth: 1)
+												)
+												.textInputAutocapitalization(.never)
+												.autocorrectionDisabled()
+												.keyboardType(.numberPad)
+										}
+										VStack(alignment: .leading) {
+											Text("settings_tunnel_mode_label")
+												.default_text_style_700(styleSize: 15)
+												.padding(.bottom, -5)
+
+											Menu {
+												Button("settings_tunnel_mode_disabled_label") { settingsViewModel.tunnelModeIndex = 0 }
+												Button("settings_tunnel_mode_always_label") { settingsViewModel.tunnelModeIndex = 1 }
+												Button("settings_tunnel_mode_auto_label") { settingsViewModel.tunnelModeIndex = 2 }
+											} label: {
+												Text(settingsViewModel.tunnelModeIndex == 1 ? "settings_tunnel_mode_always_label" : settingsViewModel.tunnelModeIndex == 2 ? "settings_tunnel_mode_auto_label" : "settings_tunnel_mode_disabled_label")
+													.default_text_style(styleSize: 15)
+													.frame(maxWidth: .infinity, alignment: .leading)
+												Image("caret-down")
+													.renderingMode(.template)
+													.resizable()
+													.foregroundStyle(Color.grayMain2c500)
+													.frame(width: 20, height: 20)
+											}
+											.frame(height: 25)
+											.padding(.horizontal, 20)
+											.padding(.vertical, 15)
+											.cornerRadius(60)
+											.overlay(
+												RoundedRectangle(cornerRadius: 60)
+													.inset(by: 0.5)
+													.stroke(Color.gray200, lineWidth: 1)
+											)
+										}
+										VStack(alignment: .leading) {
+											Text("settings_tunnel_multipath_label")
+												.default_text_style_700(styleSize: 15)
+												.padding(.bottom, -5)
+
+											Menu {
+												Button("settings_tunnel_multipath_off_label") { settingsViewModel.tunnelMultipathIndex = 0 }
+												Button("settings_tunnel_multipath_standby_label") { settingsViewModel.tunnelMultipathIndex = 1 }
+												Button("settings_tunnel_multipath_duplicate_label") { settingsViewModel.tunnelMultipathIndex = 2 }
+											} label: {
+												Text(settingsViewModel.tunnelMultipathIndex == 1 ? "settings_tunnel_multipath_standby_label" : settingsViewModel.tunnelMultipathIndex == 2 ? "settings_tunnel_multipath_duplicate_label" : "settings_tunnel_multipath_off_label")
+													.default_text_style(styleSize: 15)
+													.frame(maxWidth: .infinity, alignment: .leading)
+												Image("caret-down")
+													.renderingMode(.template)
+													.resizable()
+													.foregroundStyle(Color.grayMain2c500)
+													.frame(width: 20, height: 20)
+											}
+											.frame(height: 25)
+											.padding(.horizontal, 20)
+											.padding(.vertical, 15)
+											.cornerRadius(60)
+											.overlay(
+												RoundedRectangle(cornerRadius: 60)
+													.inset(by: 0.5)
+													.stroke(Color.gray200, lineWidth: 1)
+											)
+										}
+									}
+									.padding(.vertical, 30)
+									.padding(.horizontal, 20)
+								}
+								.background(.white)
+								.cornerRadius(15)
+								.padding(.horizontal, 20)
+								.zIndex(-7)
 								.transition(.move(edge: .top))
 								.background(Color.gray100)
 							}
