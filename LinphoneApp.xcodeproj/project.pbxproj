@@ -2605,7 +2605,7 @@
 /* Begin XCLocalSwiftPackageReference section */
 		C618BF542D75CA03005A00E0 /* XCLocalSwiftPackageReference "linphone-sdk-swift-ios" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = "../../linphone-sdk/build-ios/linphone-sdk-swift-ios";
+			relativePath = "sdk-spm/linphone-sdk-swift-ios";
 		};
 /* End XCLocalSwiftPackageReference section */
 
