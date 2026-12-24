@@ -1,4 +1,4 @@
-# Bundled Linphone SDK (5.5.46-an1)
+# Bundled Linphone SDK (5.5.46-an2)
 
 Our own build of the Linphone SDK with the an-tunnel client and our liblinphone
 patches, packaged as a local Swift package so Xcode Cloud can build the app
