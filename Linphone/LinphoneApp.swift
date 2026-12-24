@@ -139,6 +139,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 		NotificationCenter.default.addObserver(self, selector: #selector(onCoreContextInstantiated), name: CoreContext.didInstantiateNotification, object: nil)
 		attachSharedCoreContextIfInstantiated()
 
+		// Daily debug log upload; must be registered before launch ends
+		AutoLogUploader.registerBackgroundTask()
+
 		return true
 	}
 
