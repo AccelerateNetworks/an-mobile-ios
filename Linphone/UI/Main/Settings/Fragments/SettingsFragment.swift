@@ -655,6 +655,35 @@ struct SettingsFragment: View {
 													.stroke(Color.gray200, lineWidth: 1)
 											)
 										}
+										VStack(alignment: .leading) {
+											Text("settings_tunnel_multipath_label")
+												.default_text_style_700(styleSize: 15)
+												.padding(.bottom, -5)
+
+											Menu {
+												Button("settings_tunnel_multipath_off_label") { settingsViewModel.tunnelMultipathIndex = 0 }
+												Button("settings_tunnel_multipath_standby_label") { settingsViewModel.tunnelMultipathIndex = 1 }
+												Button("settings_tunnel_multipath_duplicate_label") { settingsViewModel.tunnelMultipathIndex = 2 }
+											} label: {
+												Text(settingsViewModel.tunnelMultipathIndex == 1 ? "settings_tunnel_multipath_standby_label" : settingsViewModel.tunnelMultipathIndex == 2 ? "settings_tunnel_multipath_duplicate_label" : "settings_tunnel_multipath_off_label")
+													.default_text_style(styleSize: 15)
+													.frame(maxWidth: .infinity, alignment: .leading)
+												Image("caret-down")
+													.renderingMode(.template)
+													.resizable()
+													.foregroundStyle(Color.grayMain2c500)
+													.frame(width: 20, height: 20)
+											}
+											.frame(height: 25)
+											.padding(.horizontal, 20)
+											.padding(.vertical, 15)
+											.cornerRadius(60)
+											.overlay(
+												RoundedRectangle(cornerRadius: 60)
+													.inset(by: 0.5)
+													.stroke(Color.gray200, lineWidth: 1)
+											)
+										}
 									}
 									.padding(.vertical, 30)
 									.padding(.horizontal, 20)

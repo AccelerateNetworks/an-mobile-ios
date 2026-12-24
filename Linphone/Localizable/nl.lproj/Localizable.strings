@@ -502,3 +502,7 @@
 "settings_tunnel_mode_disabled_label" = "Disabled";
 "settings_tunnel_mode_always_label" = "Always";
 "settings_tunnel_mode_auto_label" = "Auto";
+"settings_tunnel_multipath_label" = "Keep calls up with mobile data";
+"settings_tunnel_multipath_off_label" = "Off";
+"settings_tunnel_multipath_standby_label" = "Standby";
+"settings_tunnel_multipath_duplicate_label" = "Duplicate";

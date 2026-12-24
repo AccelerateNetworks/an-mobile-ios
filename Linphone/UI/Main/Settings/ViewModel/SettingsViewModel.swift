@@ -96,6 +96,10 @@ class SettingsViewModel: ObservableObject {
 	@Published var tunnelPort: String = ""
 	@Published var tunnelModeIndex: Int = 0 // 0 disabled, 1 always, 2 auto: same order as Tunnel.Mode
 	private var tunnelInitial: (host: String, port: String, mode: Int) = ("", "", 0)
+	// an-tunnel multipath ("Keep calls up with mobile data"): [tunnel] an_multipath
+	@Published var tunnelMultipathIndex: Int = 0 // 0 off, 1 standby, 2 duplicate
+	private var tunnelMultipathInitial: Int = 0
+	static let tunnelMultipathValues = ["off", "standby", "duplicate"]
 	@Published var allowIpv6: Bool = false
 	
 	// Advanced settings
@@ -154,6 +158,12 @@ class SettingsViewModel: ObservableObject {
 			let tunnelHostTmp = tunnelServerTmp?.host ?? ""
 			let tunnelPortTmp = tunnelServerTmp.map { String($0.port) } ?? ""
 			let tunnelModeTmp = Int(core.tunnel?.mode.rawValue ?? 0)
+			let tunnelMultipathTmp: Int
+			switch core.config?.getString(section: "tunnel", key: "an_multipath", defaultString: "off") ?? "off" {
+			case "standby", "1": tunnelMultipathTmp = 1
+			case "duplicate", "2": tunnelMultipathTmp = 2
+			default: tunnelMultipathTmp = 0
+			}
 			
 			// Advanced settings
 			let enableFecTmp = core.fecEnabled
@@ -209,6 +219,8 @@ class SettingsViewModel: ObservableObject {
 				self.tunnelPort = tunnelPortTmp
 				self.tunnelModeIndex = tunnelModeTmp
 				self.tunnelInitial = (tunnelHostTmp, tunnelPortTmp, tunnelModeTmp)
+				self.tunnelMultipathIndex = tunnelMultipathTmp
+				self.tunnelMultipathInitial = tunnelMultipathTmp
 				
 				// Advanced settings
 				self.enableFec = enableFecTmp
@@ -530,6 +542,14 @@ class SettingsViewModel: ObservableObject {
 
 	private func saveTunnelConfig(core: Core) {
 		guard Core.tunnelAvailable(), let tunnel = core.tunnel else { return }
+		if self.tunnelMultipathIndex != self.tunnelMultipathInitial {
+			let value = SettingsViewModel.tunnelMultipathValues.indices.contains(self.tunnelMultipathIndex)
+				? SettingsViewModel.tunnelMultipathValues[self.tunnelMultipathIndex] : "off"
+			core.config?.setString(section: "tunnel", key: "an_multipath", value: value)
+			try? core.config?.sync()
+			self.tunnelMultipathInitial = self.tunnelMultipathIndex
+			Log.info("\(SettingsViewModel.TAG) Tunnel an_multipath set to \(value)")
+		}
 		let host = self.tunnelHost.trimmingCharacters(in: .whitespacesAndNewlines)
 		let port = self.tunnelPort.trimmingCharacters(in: .whitespacesAndNewlines)
 		if (host, port, self.tunnelModeIndex) == self.tunnelInitial { return }
