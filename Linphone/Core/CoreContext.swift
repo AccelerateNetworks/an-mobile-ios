@@ -386,6 +386,9 @@ class CoreContext: ObservableObject {
 			}
 			
 			self.mCoreDelegate = CoreDelegateStub(onGlobalStateChanged: { (core: Core, state: GlobalState, _: String) in
+				if state == GlobalState.Startup {
+					CoreContext.forgetSharedInstanceId(core: core)
+				}
 				if state == GlobalState.On {
 					if let dbPath = ConversationAliasMerger.defaultDatabasePath(appGroupId: SharedMainViewModel.appGroupName) {
 						// Core has opened the merged DB and loaded chat rooms; delete the short-lived backup.
@@ -1233,3 +1236,25 @@ enum AppServices {
 // swiftlint:enable line_length
 // swiftlint:enable cyclomatic_complexity
 // swiftlint:enable identifier_name
+
+extension CoreContext {
+	// Our provisioning template used to give every device this same [misc] uuid, so every phone registered
+	// with the same +sip.instance (and GRUU): two devices on one extension replaced each other's binding.
+	// Replace it with an id made once for this install, kept in [app] so a provisioning that still sends the
+	// shared one can't make the device change identity on every launch. The Core reads [misc] uuid right
+	// after GlobalState.Startup, including when remote provisioning restarts it.
+	static func forgetSharedInstanceId(core: Core) {
+		let sharedUuid = "317971da-65c4-419f-a0ca-69fe26523e2b"
+		guard let config = core.config,
+			  config.getString(section: "misc", key: "uuid", defaultString: "") == sharedUuid else { return }
+
+		var own = config.getString(section: "app", key: "instance_uuid", defaultString: "")
+		if own.isEmpty || own == sharedUuid {
+			own = UUID().uuidString.lowercased()
+			config.setString(section: "app", key: "instance_uuid", value: own)
+		}
+		Log.warn("[CoreContext] [misc] uuid is the one our provisioning gave every device, using this install's own [\(own)]")
+		config.setString(section: "misc", key: "uuid", value: own)
+		_ = try? config.sync()
+	}
+}
