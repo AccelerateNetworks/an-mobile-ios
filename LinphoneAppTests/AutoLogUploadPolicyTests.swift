@@ -60,4 +60,24 @@ final class AutoLogUploadPolicyTests: XCTestCase {
 		XCTAssertFalse(AutoLogUploadPolicy.isDailyUploadDue(lastSuccess: now - 60, now: now))
 		XCTAssertTrue(AutoLogUploadPolicy.isDailyUploadDue(lastSuccess: now + 60, now: now))
 	}
+
+	func testBackoffDoublesFromFifteenMinutesUpToSixHours() {
+		XCTAssertEqual(AutoLogUploadPolicy.backoff(failures: 0), 0)
+		XCTAssertEqual(AutoLogUploadPolicy.backoff(failures: 1), 15 * 60)
+		XCTAssertEqual(AutoLogUploadPolicy.backoff(failures: 2), 30 * 60)
+		XCTAssertEqual(AutoLogUploadPolicy.backoff(failures: 5), 4 * 3600)
+		XCTAssertEqual(AutoLogUploadPolicy.backoff(failures: 6), 6 * 3600)
+		XCTAssertEqual(AutoLogUploadPolicy.backoff(failures: 100), 6 * 3600)
+	}
+
+	func testBackingOffOnlyWithinTheWait() {
+		let now: TimeInterval = 1_800_000_000
+		XCTAssertFalse(AutoLogUploadPolicy.isBackingOff(failures: 0, lastFailure: now - 1, now: now))
+		XCTAssertTrue(AutoLogUploadPolicy.isBackingOff(failures: 1, lastFailure: now - 60, now: now))
+		XCTAssertFalse(AutoLogUploadPolicy.isBackingOff(failures: 1, lastFailure: now - 15 * 60, now: now))
+		XCTAssertTrue(AutoLogUploadPolicy.isBackingOff(failures: 3, lastFailure: now - 50 * 60, now: now))
+		XCTAssertFalse(AutoLogUploadPolicy.isBackingOff(failures: 3, lastFailure: 0, now: now))
+		// a clock moved back ends the wait
+		XCTAssertFalse(AutoLogUploadPolicy.isBackingOff(failures: 3, lastFailure: now + 60, now: now))
+	}
 }

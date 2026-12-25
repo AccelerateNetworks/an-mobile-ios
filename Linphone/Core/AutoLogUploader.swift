@@ -60,6 +60,23 @@ enum AutoLogUploadPolicy {
 		return lastSuccess <= 0 || now < lastSuccess || now - lastSuccess >= dailyRecentEnough
 	}
 
+	/// First wait after a failed automatic upload; it doubles with each further failure
+	static let firstBackoff: TimeInterval = 15 * 60
+	static let maxBackoff: TimeInterval = 6 * 3600
+
+	/// How long automatic uploads wait after `failures` failures in a row
+	static func backoff(failures: Int) -> TimeInterval {
+		guard failures > 0 else { return 0 }
+		let doublings = min(failures - 1, 16)
+		return min(firstBackoff * pow(2, Double(doublings)), maxBackoff)
+	}
+
+	/// True while automatic uploads should wait after failures. A clock moved back ends the wait.
+	static func isBackingOff(failures: Int, lastFailure: TimeInterval, now: TimeInterval) -> Bool {
+		guard failures > 0, lastFailure > 0, now >= lastFailure else { return false }
+		return now - lastFailure < backoff(failures: failures)
+	}
+
 	private static func isUpstreamHost(_ host: String) -> Bool {
 		var h = host.lowercased()
 		while h.hasSuffix(".") { h.removeLast() }
@@ -84,6 +101,8 @@ final class AutoLogUploader {
 	static let enabledKey = "auto_log_upload"
 	static let userDisabledKey = "auto_log_upload_user_disabled"
 	static let lastSuccessKey = "auto_log_upload_last_success"
+	static let lastFailureKey = "auto_log_upload_last_failure"
+	static let failuresKey = "auto_log_upload_failures"
 	static var refreshTaskId: String { (Bundle.main.bundleIdentifier ?? "com.acceleratenetworks.mobile") + ".autologupload" }
 
 	private static let minInterval: TimeInterval = 30
@@ -94,6 +113,12 @@ final class AutoLogUploader {
 	private var waitingForWifi = false
 	private var lastAttempt = Date.distantPast
 	private var completions: [(Bool) -> Void] = []
+	/// An automatic upload timed out; its late result must not reach the Help screen's flow
+	private var timedOutPending = false
+	/// The user sent logs from the Help screen; its result goes to that flow
+	private var manualPending = false
+	/// The daily background task started the core and waits for the upload that follows its start
+	private var backgroundCompletion: ((Bool) -> Void)?
 	private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 	private var unmetered = false
 	private let pathMonitor = NWPathMonitor()
@@ -130,7 +155,14 @@ final class AutoLogUploader {
 			core.config?.cleanEntry(section: "misc", key: "log_collection_upload_server_url")
 		}
 		Core.setLogCollectionMaxFileSize(size: AutoLogUploadPolicy.maxLogFileBytes)
-		uploadIfDailyDue(core: core)
+		let completion = backgroundCompletion
+		backgroundCompletion = nil
+		uploadIfDailyDue(core: core, completion: completion)
+	}
+
+	/// The Help screen is sending logs now. Must run on the core queue.
+	func noteManualUpload() {
+		manualPending = true
 	}
 
 	/// The last call was released. Must run on the core queue.
@@ -149,7 +181,14 @@ final class AutoLogUploader {
 
 	/// Uploads now if allowed on this network. `completion` gets false only when an upload was tried and failed.
 	func uploadIfAllowed(core: Core, reason: String, completion: ((Bool) -> Void)? = nil) {
-		guard isEnabled(core: core), core.calls.isEmpty else {
+		guard isEnabled(core: core), core.calls.isEmpty, !manualPending else {
+			completion?(true)
+			return
+		}
+		let failures = core.config?.getInt(section: "app", key: AutoLogUploader.failuresKey, defaultValue: 0) ?? 0
+		let lastFailure = TimeInterval(core.config?.getString(section: "app", key: AutoLogUploader.lastFailureKey, defaultString: "") ?? "") ?? 0
+		if AutoLogUploadPolicy.isBackingOff(failures: failures, lastFailure: lastFailure, now: Date().timeIntervalSince1970) {
+			Log.info("[AutoLogUploader] \(failures) failed upload(s), waiting before the next one (\(reason))")
 			completion?(true)
 			return
 		}
@@ -181,6 +220,8 @@ final class AutoLogUploader {
 		coreQueue.asyncAfter(deadline: .now() + AutoLogUploader.uploadTimeout) {
 			if self.isUploading && self.lastAttempt == started {
 				Log.warn("[AutoLogUploader] No answer from the upload in time")
+				self.timedOutPending = true
+				self.recordFailure(core: core)
 				self.finish(core: core, success: false)
 			}
 		}
@@ -189,20 +230,57 @@ final class AutoLogUploader {
 
 	/// Returns true when this was an automatic upload, so the caller skips the Help screen's clipboard and toast.
 	func onUploadStateChanged(core: Core, state: Core.LogCollectionUploadState, info: String) -> Bool {
-		guard isUploading else { return false }
+		let ended = state == .Delivered || state == .NotDelivered
+		if manualPending {
+			// The Help screen asked: its flow shows the result, even if an automatic upload was also running
+			if ended {
+				manualPending = false
+				timedOutPending = false
+				if isUploading {
+					if state == .Delivered { recordSuccess(core: core) } else { recordFailure(core: core) }
+					finish(core: core, success: state == .Delivered)
+				}
+			}
+			return false
+		}
+		if !isUploading {
+			guard timedOutPending else { return false }
+			// The result of an upload that already timed out
+			if ended {
+				timedOutPending = false
+				if state == .Delivered {
+					Log.info("[AutoLogUploader] Logs delivered after the timeout, starting new ones")
+					recordSuccess(core: core)
+				}
+			}
+			return true
+		}
 		switch state {
 		case .Delivered:
 			Log.info("[AutoLogUploader] Logs delivered, starting new ones")
-			core.config?.setString(section: "app", key: AutoLogUploader.lastSuccessKey, value: String(Int(Date().timeIntervalSince1970)))
-			Core.resetLogCollection()
+			recordSuccess(core: core)
 			finish(core: core, success: true)
 		case .NotDelivered:
 			Log.warn("[AutoLogUploader] Logs not delivered: \(info)")
+			recordFailure(core: core)
 			finish(core: core, success: false)
 		default:
 			break
 		}
 		return true
+	}
+
+	private func recordSuccess(core: Core) {
+		core.config?.setString(section: "app", key: AutoLogUploader.lastSuccessKey, value: String(Int(Date().timeIntervalSince1970)))
+		core.config?.setInt(section: "app", key: AutoLogUploader.failuresKey, value: 0)
+		core.config?.cleanEntry(section: "app", key: AutoLogUploader.lastFailureKey)
+		Core.resetLogCollection()
+	}
+
+	private func recordFailure(core: Core) {
+		let failures = core.config?.getInt(section: "app", key: AutoLogUploader.failuresKey, defaultValue: 0) ?? 0
+		core.config?.setInt(section: "app", key: AutoLogUploader.failuresKey, value: min(failures + 1, 100))
+		core.config?.setString(section: "app", key: AutoLogUploader.lastFailureKey, value: String(Int(Date().timeIntervalSince1970)))
 	}
 
 	private func finish(core: Core, success: Bool) {
@@ -266,16 +344,28 @@ final class AutoLogUploader {
 			}
 		}
 		task.expirationHandler = { complete(false) }
-		CoreContext.shared.doOnCoreQueue { core in
-			guard self.isEnabled(core: core) else {
+		// Straight on the core queue: doOnCoreQueue would wait for a start that only this task makes
+		coreQueue.async {
+			guard let core = CoreContext.shared.mCore, self.isEnabled(core: core) else {
 				complete(true)
 				return
 			}
+			if core.globalState == .On {
+				self.uploadIfDailyDue(core: core, completion: complete)
+				return
+			}
+			// onCoreStarted runs the daily upload and hands it this completion
+			self.backgroundCompletion = complete
 			if core.globalState == .Off {
 				Log.info("[AutoLogUploader] Starting the core for the daily upload")
-				try? core.start()
+				do {
+					try core.start()
+				} catch {
+					Log.warn("[AutoLogUploader] Could not start the core for the daily upload: \(error)")
+					self.backgroundCompletion = nil
+					complete(false)
+				}
 			}
-			self.uploadIfDailyDue(core: core, completion: complete)
 		}
 	}
 }

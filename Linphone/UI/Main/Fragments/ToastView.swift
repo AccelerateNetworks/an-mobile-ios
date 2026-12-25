@@ -165,6 +165,13 @@ struct ToastView: View {
 							.default_text_style(styleSize: 15)
 							.padding(8)
 						
+					case "Failed_send_logs":
+						Text("help_troubleshooting_debug_logs_upload_error_toast_message")
+							.multilineTextAlignment(.center)
+							.foregroundStyle(Color.redDanger500)
+							.default_text_style(styleSize: 15)
+							.padding(8)
+						
 					case "Success_send_logs":
 						Text("debug_logs_copied_to_clipboard_toast")
 							.multilineTextAlignment(.center)

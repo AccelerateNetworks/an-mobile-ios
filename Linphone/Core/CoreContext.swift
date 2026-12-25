@@ -465,6 +465,10 @@ class CoreContext: ObservableObject {
 				TelecomManager.shared.onCallStateChanged(core: core, call: call, state: cstate, message: message)
 				
 				if cstate == .Released && core.calls.isEmpty {
+					// A mute must not carry over into the next call
+					if !core.micEnabled {
+						core.micEnabled = true
+					}
 					AutoLogUploader.shared.onLastCallReleased(core: core)
 				}
 				
@@ -575,6 +579,11 @@ class CoreContext: ObservableObject {
 				// Automatic uploads must not touch the clipboard or show the Help screen's toast
 				if AutoLogUploader.shared.onUploadStateChanged(core: core, state: state, info: info) {
 					return
+				}
+				if state == .NotDelivered {
+					DispatchQueue.main.async {
+						ToastViewModel.shared.show("Failed_send_logs")
+					}
 				}
 				if info.starts(with: "http") || info.starts(with: "https") {
 					DispatchQueue.main.async {
@@ -851,9 +860,10 @@ class CoreContext: ObservableObject {
 			}
 		}
 
-		AutoLogUploader.scheduleBackgroundRefresh()
-
 		coreQueue.async {
+			if AutoLogUploader.shared.isEnabled(core: self.mCore) {
+				AutoLogUploader.scheduleBackgroundRefresh()
+			}
 			Log.info("[onEnterForegroundOrBackground] Entering background, un-PUBLISHING presence info")
 			
 			self.updatePresence(core: self.mCore, presence: .Offline)
@@ -871,7 +881,9 @@ class CoreContext: ObservableObject {
 			completion()
 			return
 		}
-		guard mCore.currentCall == nil && mCore.globalState == .On else {
+		// calls, not currentCall: a call still in PushIncomingReceived is not current yet, and stopping the
+		// core would end it after CallKit was told about it
+		guard mCore.calls.isEmpty && mCore.globalState == .On else {
 			Log.info("[onEnterForegroundOrBackground] Skipped stop: core not fully On or active call in progress")
 			completion()
 			return
@@ -890,6 +902,11 @@ class CoreContext: ObservableObject {
 		}
 		if !registering.isEmpty {
 			Log.warn("[onEnterForegroundOrBackground] Registration still in flight after \(Double(attempt) * 0.25)s, stopping core anyway; it will re-register on next start")
+		}
+		guard mCore.calls.isEmpty else {
+			Log.info("[onEnterForegroundOrBackground] Skipped stop: a call arrived while waiting")
+			completion()
+			return
 		}
 		Log.info("[onEnterForegroundOrBackground] Stopping core because no active calls")
 		mCore.stop()

@@ -77,6 +77,10 @@ class HelpViewModel: ObservableObject {
 							self.logsUploadInProgress = false
 							self.logText = info
 						}
+					} else if state == .NotDelivered {
+						DispatchQueue.main.async {
+							self.logsUploadInProgress = false
+						}
 					}
 				},
 				onVersionUpdateCheckResultReceived: {(
@@ -133,7 +137,17 @@ class HelpViewModel: ObservableObject {
 	
 	func shareLogs() {
 		CoreContext.shared.doOnCoreQueue { core in
+			// Without a server the SDK returns without any callback, which would leave the spinner up forever
+			guard AutoLogUploadPolicy.isOwnServer(core.logCollectionUploadServerUrl) else {
+				Log.warn("\(self.TAG) No logs sharing server URL, cannot upload debug logs")
+				DispatchQueue.main.async {
+					self.logsUploadInProgress = false
+					ToastViewModel.shared.show("Failed_send_logs")
+				}
+				return
+			}
 			Log.info("\(self.TAG) Uploading debug logs for sharing")
+			AutoLogUploader.shared.noteManualUpload()
 			core.uploadLogCollection()
 			DispatchQueue.main.async {
 				self.logsUploadInProgress = true
