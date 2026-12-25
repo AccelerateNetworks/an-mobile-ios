@@ -379,7 +379,9 @@ struct CallView: View {
 						.frame(height: topBarHeight)
 						.zIndex(1)
 						
-						if !telecomManager.outgoingCallStarted && telecomManager.callInProgress {
+						// AN: calls go through our PBX without end-to-end encryption, so "Call is not encrypted" showed on
+						// every call and only worried people (Dan 2026-12-25). Encrypted and ZRTP states still show.
+						if !telecomManager.outgoingCallStarted && telecomManager.callInProgress && !callViewModel.isNotEncrypted {
 							// Compute the image, text, and color before the HStack
 							let encryptionInfo: (image: String, textKey: LocalizedStringKey, color: Color) = {
 								if callViewModel.isMediaEncrypted && callViewModel.isRemoteDeviceTrusted && callViewModel.isZrtp {
