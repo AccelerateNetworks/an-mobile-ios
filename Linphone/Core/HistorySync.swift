@@ -379,8 +379,8 @@ final class HistorySync {
 								let retry = HistorySync.groupPending(core: core, sameUrl: sameUrl).filter { !fetched.contains($0) }
 								self.retryGroups(config: config, ids: retry) { again in
 									CoreContext.shared.doOnCoreQueue { core in
-										finish(self.importAll(core: core, config: config, calls: calls,
-															  texts: (texts.items + again.items, texts.cursor), asked: again.asked))
+										self.importAll(core: core, config: config, calls: calls,
+															texts: (texts.items + again.items, texts.cursor), asked: again.asked, completion: finish)
 									}
 								}
 							}
@@ -664,153 +664,231 @@ final class HistorySync {
 		return room
 	}
 
-	/// One core-queue task and one SDK import batch for everything fetched; cursors are saved after the import.
+	/// Items imported per core-queue task. A first sync can bring thousands of items at a few ms each: in one
+	/// task the core queue (calls, registration, opening a conversation) would wait for all of them.
+	static let importChunk = 100
+
+	/// State of one import, carried from chunk to chunk. Core queue only.
+	private final class ImportRun {
+		let config: HistoryApiConfig
+		let account: Account
+		let local: Address
+		let calls: [HistoryCallItem]
+		let texts: [HistoryTextItem]
+		let callsCursor: String
+		let textsCursor: String
+		var result = HistorySyncResult()
+		var recordingFlags: [String: HistoryRecordingStore.Flags] = [:]
+		var touchedRooms = Set<String>()
+		var groupPending: [String: Int]
+		var pictures: [(message: ChatMessage, url: String)] = []
+		var rooms: [String: ChatRoom] = [:]
+		var groupRooms: [String: ChatRoom] = [:]
+		var seen = Set<String>()
+		var next = 0
+		var batched = false
+		/// CoreContext.foregroundGeneration when the import started
+		let generation = CoreContext.shared.foregroundGeneration
+
+		init(config: HistoryApiConfig, account: Account, local: Address, calls: (items: [HistoryCallItem], cursor: String),
+			 texts: (items: [HistoryTextItem], cursor: String), groupPending: [String: Int]) {
+			self.config = config
+			self.account = account
+			self.local = local
+			self.calls = calls.items.sorted(by: { $0.start < $1.start })
+			self.texts = texts.items.sorted(by: { $0.time < $1.time })
+			self.callsCursor = calls.cursor
+			self.textsCursor = texts.cursor
+			self.groupPending = groupPending
+			result.callsFetched = calls.items.count
+			result.textsFetched = texts.items.count
+		}
+
+		var total: Int { calls.count + texts.count }
+	}
+
+	/// Imports everything fetched in chunks of importChunk items, one core-queue task and one SDK import batch each,
+	/// so other core work runs in between. Cursors are saved after the last chunk only: a sync cut short (core
+	/// stopped, app killed) is fetched again and the SDK drops what it already has. completion runs on the core queue.
 	private func importAll(core: Core, config: HistoryApiConfig,
 						   calls: (items: [HistoryCallItem], cursor: String),
-						   texts: (items: [HistoryTextItem], cursor: String), asked: [String] = []) -> Result<HistorySyncResult, HistorySyncError>? {
+						   texts: (items: [HistoryTextItem], cursor: String), asked: [String] = [],
+						   completion: @escaping (Result<HistorySyncResult, HistorySyncError>?) -> Void) {
 		guard core.globalState == .On else {
 			Log.warn("\(HistorySync.TAG) Core stopped before the import, nothing imported, will retry")
-			return nil
-		}
-		guard HistoryApiConfig.from(core: core) == config else {
-			Log.warn("\(HistorySync.TAG) Provisioning changed during the sync, dropping this batch")
-			return nil
+			completion(nil)
+			return
 		}
 		guard let account = core.defaultAccount ?? core.accountList.first,
 			  let local = account.params?.identityAddress?.clone() else {
 			Log.warn("\(HistorySync.TAG) No account, nothing imported")
-			return nil
+			completion(nil)
+			return
 		}
 		local.clean()
-
-		var result = HistorySyncResult()
-		result.callsFetched = calls.items.count
-		result.textsFetched = texts.items.count
-		var recordingFlags: [String: HistoryRecordingStore.Flags] = [:]
-		var touchedRooms = Set<String>()
-
 		var groupPending = HistorySync.loadGroupPending(core: core)
 		// asked for again but no longer returned (deleted, out of the window): stop asking
 		let returned = Set(texts.items.map { $0.id })
 		for id in asked where !returned.contains(id) { groupPending.removeValue(forKey: id) }
-		var pictures: [(message: ChatMessage, url: String)] = []
+		let run = ImportRun(config: config, account: account, local: local, calls: calls, texts: texts, groupPending: groupPending)
+		importChunk(core: core, run: run, completion: completion)
+	}
 
+	private func importChunk(core: Core, run: ImportRun, completion: @escaping (Result<HistorySyncResult, HistorySyncError>?) -> Void) {
+		guard core.globalState == .On else {
+			Log.warn("\(HistorySync.TAG) Core stopped during the import (\(run.next)/\(run.total) done), cursors kept, will retry")
+			completion(nil)
+			return
+		}
+		guard HistoryApiConfig.from(core: core) == run.config else {
+			Log.warn("\(HistorySync.TAG) Provisioning changed during the sync, dropping this batch")
+			completion(nil)
+			return
+		}
+		let end = min(run.next + HistorySync.importChunk, run.total)
 		let batched = core.beginHistoryImport()
+		run.batched = run.batched || batched
 		do {
 			defer {
 				if batched { core.endHistoryImport() }
 			}
-
-			for item in calls.items.sorted(by: { $0.start < $1.start }) {
-				if item.hasRecording == true || item.hasTranscript == true || item.mine == false || item.transcriptPending == true {
-					recordingFlags[item.id] = HistoryRecordingStore.Flags(recording: item.hasRecording == true, transcript: item.hasTranscript == true,
-																		  notMine: item.mine == false, pending: item.transcriptPending == true)
-				}
-				guard let remote = HistorySync.remoteCallAddress(core: core, account: account, number: item.remoteNumber) else {
-					Log.warn("\(HistorySync.TAG) Call [\(item.id)] has no usable remote number, skipped")
-					result.failed += 1
-					continue
-				}
-				let incoming = item.direction == "in"
-				let imported = core.importCallLog(
-					from: incoming ? remote : local,
-					to: incoming ? local : remote,
-					dir: incoming ? .Incoming : .Outgoing,
-					duration: max(0, item.duration ?? 0),
-					startTime: time_t(item.start),
-					connectedTime: time_t(item.answer ?? 0),
-					status: HistorySync.callStatus(item.status, incoming: incoming),
-					callId: "pbx:" + item.id,
-					refKey: item.id,
-					matchWindow: HistorySync.callMatchWindow
-				)
-				if imported != nil {
-					result.callsImported += 1
+			while run.next < end {
+				if run.next < run.calls.count {
+					importCall(core: core, run: run, item: run.calls[run.next])
 				} else {
-					result.callsDuplicate += 1
+					importText(core: core, run: run, item: run.texts[run.next - run.calls.count])
 				}
-			}
-
-			var rooms: [String: ChatRoom] = [:]
-			var groupRooms: [String: ChatRoom] = [:]
-			let domain = local.domain ?? ""
-			var seen = Set<String>()
-			for item in texts.items.sorted(by: { $0.time < $1.time }) {
-				if !seen.insert(item.id).inserted { continue }
-				let incoming = item.direction == "in"
-				let mediaUrl = item.media?.url ?? ""
-				let isMedia = mediaUrl.hasPrefix("https://") || HistoryApiConfig.isDebugHttp(mediaUrl)
-				let text = item.text ?? ""
-				if text.isEmpty && !isMedia {
-					result.textsSkippedMedia += 1
-					continue
-				}
-				let room: ChatRoom?
-				var sender: Address?
-				if let group = item.groupId, !group.isEmpty {
-					// only into the bridged group room live group messages use; none (no conference server) = skip
-					guard item.groupRoom?.isEmpty == false, account.params?.conferenceFactoryAddress != nil else {
-						// kept and asked for again on later syncs, until the room exists or it leaves the window
-						groupPending[item.id] = item.time
-						result.textsSkippedGroup += 1
-						continue
-					}
-					groupPending.removeValue(forKey: item.id)
-					room = HistorySync.groupRoom(core: core, account: account, domain: domain, item: item, cache: &groupRooms)
-					if incoming, let from = item.remoteNumber?.filter({ $0.isNumber }), !from.isEmpty {
-						sender = core.interpretUrl(url: "sip:\(from)@\(domain)", applyInternationalPrefix: false)
-					}
-				} else {
-					let number = item.remoteE164?.isEmpty == false ? item.remoteE164 : item.remoteNumber
-					room = HistorySync.room(core: core, account: account, number: number, cache: &rooms)
-				}
-				guard let room else {
-					Log.warn("\(HistorySync.TAG) Text [\(item.id)] has no usable conversation, skipped")
-					result.failed += 1
-					continue
-				}
-				let imported: ChatMessage?
-				if isMedia {
-					// a file transfer content with the signed URL: downloaded only when tapped
-					let name = item.media?.name?.isEmpty == false ? item.media!.name! : "picture"
-					imported = room.importFileMessage(sender: sender, fileUrl: mediaUrl, fileName: name,
-													  contentType: item.media?.contentType, fileSize: item.media?.size ?? 0,
-													  incoming: incoming, time: time_t(item.time), messageId: item.id,
-													  matchWindow: HistorySync.textMatchWindow)
-				} else {
-					imported = room.importMessageFrom(sender: sender, text: text, incoming: incoming, time: time_t(item.time),
-													  messageId: item.id, matchWindow: HistorySync.textMatchWindow)
-				}
-				if let imported {
-					result.textsImported += 1
-					// the SDK content type is the file transfer XML's: the picture's own type comes from the PBX
-					if isMedia, item.media?.contentType?.hasPrefix("image/") == true { pictures.append((imported, mediaUrl)) }
-					touchedRooms.insert(LinphoneUtils.getChatRoomId(room: room))
-				} else {
-					result.textsDuplicate += 1
-				}
+				run.next += 1
 			}
 		}
+		if run.next < run.total {
+			// Behind whatever else waits for the core (doOnCoreQueue would run it inline from here). A core
+			// stopped or restarted in between ends the import: room and message objects belong to the old start.
+			coreQueue.async {
+				let context = CoreContext.shared
+				guard context.foregroundGeneration == run.generation, let core = context.mCore else {
+					Log.warn("\(HistorySync.TAG) Core restarted during the import (\(run.next)/\(run.total) done), cursors kept, will retry")
+					completion(nil)
+					return
+				}
+				self.importChunk(core: core, run: run, completion: completion)
+			}
+			return
+		}
+		completion(finishImport(core: core, run: run))
+	}
 
-		autoDownload(core: core, pictures: pictures)
-		HistorySync.saveGroupPending(core: core, groupPending)
+	private func importCall(core: Core, run: ImportRun, item: HistoryCallItem) {
+		if item.hasRecording == true || item.hasTranscript == true || item.mine == false || item.transcriptPending == true {
+			run.recordingFlags[item.id] = HistoryRecordingStore.Flags(recording: item.hasRecording == true, transcript: item.hasTranscript == true,
+																	  notMine: item.mine == false, pending: item.transcriptPending == true)
+		}
+		guard let remote = HistorySync.remoteCallAddress(core: core, account: run.account, number: item.remoteNumber) else {
+			Log.warn("\(HistorySync.TAG) Call [\(item.id)] has no usable remote number, skipped")
+			run.result.failed += 1
+			return
+		}
+		let incoming = item.direction == "in"
+		let imported = core.importCallLog(
+			from: incoming ? remote : run.local,
+			to: incoming ? run.local : remote,
+			dir: incoming ? .Incoming : .Outgoing,
+			duration: max(0, item.duration ?? 0),
+			startTime: time_t(item.start),
+			connectedTime: time_t(item.answer ?? 0),
+			status: HistorySync.callStatus(item.status, incoming: incoming),
+			callId: "pbx:" + item.id,
+			refKey: item.id,
+			matchWindow: HistorySync.callMatchWindow
+		)
+		if imported != nil {
+			run.result.callsImported += 1
+		} else {
+			run.result.callsDuplicate += 1
+		}
+	}
+
+	private func importText(core: Core, run: ImportRun, item: HistoryTextItem) {
+		if !run.seen.insert(item.id).inserted { return }
+		let account = run.account
+		let domain = run.local.domain ?? ""
+		let incoming = item.direction == "in"
+		let mediaUrl = item.media?.url ?? ""
+		let isMedia = mediaUrl.hasPrefix("https://") || HistoryApiConfig.isDebugHttp(mediaUrl)
+		let text = item.text ?? ""
+		if text.isEmpty && !isMedia {
+			run.result.textsSkippedMedia += 1
+			return
+		}
+		let room: ChatRoom?
+		var sender: Address?
+		if let group = item.groupId, !group.isEmpty {
+			// only into the bridged group room live group messages use; none (no conference server) = skip
+			guard item.groupRoom?.isEmpty == false, account.params?.conferenceFactoryAddress != nil else {
+				// kept and asked for again on later syncs, until the room exists or it leaves the window
+				run.groupPending[item.id] = item.time
+				run.result.textsSkippedGroup += 1
+				return
+			}
+			run.groupPending.removeValue(forKey: item.id)
+			room = HistorySync.groupRoom(core: core, account: account, domain: domain, item: item, cache: &run.groupRooms)
+			if incoming, let from = item.remoteNumber?.filter({ $0.isNumber }), !from.isEmpty {
+				sender = core.interpretUrl(url: "sip:\(from)@\(domain)", applyInternationalPrefix: false)
+			}
+		} else {
+			let number = item.remoteE164?.isEmpty == false ? item.remoteE164 : item.remoteNumber
+			room = HistorySync.room(core: core, account: account, number: number, cache: &run.rooms)
+		}
+		guard let room else {
+			Log.warn("\(HistorySync.TAG) Text [\(item.id)] has no usable conversation, skipped")
+			run.result.failed += 1
+			return
+		}
+		let imported: ChatMessage?
+		if isMedia {
+			// a file transfer content with the signed URL: downloaded only when tapped
+			let name = item.media?.name?.isEmpty == false ? item.media!.name! : "picture"
+			imported = room.importFileMessage(sender: sender, fileUrl: mediaUrl, fileName: name,
+											  contentType: item.media?.contentType, fileSize: item.media?.size ?? 0,
+											  incoming: incoming, time: time_t(item.time), messageId: item.id,
+											  matchWindow: HistorySync.textMatchWindow)
+		} else {
+			imported = room.importMessageFrom(sender: sender, text: text, incoming: incoming, time: time_t(item.time),
+											  messageId: item.id, matchWindow: HistorySync.textMatchWindow)
+		}
+		if let imported {
+			run.result.textsImported += 1
+			// the SDK content type is the file transfer XML's: the picture's own type comes from the PBX
+			if isMedia, item.media?.contentType?.hasPrefix("image/") == true { run.pictures.append((imported, mediaUrl)) }
+			run.touchedRooms.insert(LinphoneUtils.getChatRoomId(room: room))
+		} else {
+			run.result.textsDuplicate += 1
+		}
+	}
+
+	/// After the last chunk: pictures, pending groups, cursors, then the lists and badges. Core queue.
+	private func finishImport(core: Core, run: ImportRun) -> Result<HistorySyncResult, HistorySyncError> {
+		autoDownload(core: core, pictures: run.pictures)
+		HistorySync.saveGroupPending(core: core, run.groupPending)
 		if let appConfig = core.config {
-			appConfig.setString(section: "app", key: HistoryApiConfig.cursorUrlKey, value: config.url)
-			appConfig.setString(section: "app", key: HistoryApiConfig.callsCursorKey, value: calls.cursor)
-			appConfig.setString(section: "app", key: HistoryApiConfig.textsCursorKey, value: texts.cursor)
+			appConfig.setString(section: "app", key: HistoryApiConfig.cursorUrlKey, value: run.config.url)
+			appConfig.setString(section: "app", key: HistoryApiConfig.callsCursorKey, value: run.callsCursor)
+			appConfig.setString(section: "app", key: HistoryApiConfig.textsCursorKey, value: run.textsCursor)
 			try? appConfig.sync()
 		}
 
-		Log.info("\(HistorySync.TAG) Imported (batched \(batched)): \(result.summary)")
+		let chunks = (run.total + HistorySync.importChunk - 1) / HistorySync.importChunk
+		Log.info("\(HistorySync.TAG) Imported (batched \(run.batched), \(chunks) chunk(s)): \(run.result.summary)")
 
-		let touched = Array(touchedRooms)
+		let touched = Array(run.touchedRooms)
+		let recordingFlags = run.recordingFlags
 		DispatchQueue.main.async {
 			HistoryRecordingStore.shared.merge(recordingFlags)
 			NotificationCenter.default.post(name: .anHistoryImported, object: nil, userInfo: ["rooms": touched])
 			SharedMainViewModel.shared.updateMissedCallsCount()
 			SharedMainViewModel.shared.updateUnreadMessagesCount()
 		}
-		return .success(result)
+		return .success(run.result)
 	}
 
 	// MARK: Recordings and transcripts
