@@ -188,8 +188,14 @@ class NotificationService: UNNotificationServiceExtension {
                     Log.info("fetch chat room for invite, addr: \(chatRoomInviteAddr)")
                     let chatRoom = lc?.getNewChatRoomFromConfAddr(chatRoomAddr: chatRoomInviteAddr)
                     Log.info("chat room invite received from: \(chatRoom?.subject ?? "unknown")")
+                    // Always show the invite. When the room could not be fetched here (for example the app is
+                    // suspended and holds the shared core), tapping the banner opens the app, and the server
+                    // sends the invite again once the app registers.
+                    if lc?.config?.getBool(section: "app", key: "do_not_disturb", defaultValue: false) == true {
+                        bestAttemptContent.sound = nil
+                    }
                     stopCore()
-                    deliver(UNNotificationContent())
+                    showGroupInvite(bestAttemptContent, subject: chatRoom?.subject)
                     return
 
                 } else if let callId = bestAttemptContent.userInfo["call-id"] as? String {
@@ -264,6 +270,17 @@ class NotificationService: UNNotificationServiceExtension {
         }
     }
     
+    /// A visible banner for a group invite: the group name when known, otherwise the generic text.
+    private func showGroupInvite(_ content: UNMutableNotificationContent, subject: String?) {
+        if let subject = subject, !subject.isEmpty {
+            content.title = subject
+        } else {
+            content.title = String(localized: "notification_chat_message_received_title")
+        }
+        content.body = String(localized: "GC_MSG")
+        deliver(content)
+    }
+
     override func serviceExtensionTimeWillExpire() {
         // Called just before the extension will be terminated by the system.
         // Use this as an opportunity to deliver your "best attempt" at modified content, otherwise the original push payload will be used.
@@ -272,8 +289,11 @@ class NotificationService: UNNotificationServiceExtension {
             NSLog("[msgNotificationService] serviceExtensionTimeWillExpire")
             bestAttemptContent.categoryIdentifier = "app_active"
             if let chatRoomInviteAddr = bestAttemptContent.userInfo["chat-room-addr"] as? String, !chatRoomInviteAddr.isEmpty {
+                if lc?.config?.getBool(section: "app", key: "do_not_disturb", defaultValue: false) == true {
+                    bestAttemptContent.sound = nil
+                }
                 stopCore()
-                deliver(UNNotificationContent())
+                showGroupInvite(bestAttemptContent, subject: nil)
                 return
             } else if let callId = bestAttemptContent.userInfo["call-id"] as? String {
                 // Do not disturb (#22): read before stopCore(), while the shared config is still loaded.
