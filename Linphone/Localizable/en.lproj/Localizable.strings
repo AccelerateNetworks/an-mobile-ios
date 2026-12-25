@@ -219,6 +219,9 @@
 "contact_presence_status_on_a_call" = "On a call";
 "contact_presence_status_do_not_disturb" = "Do not disturb";
 "contact_pick_up_action" = "Pick up";
+"contact_pick_up_action_named" = "Pick up call ringing on %@";
+"contact_presence_status_online" = "Online";
+"contact_presence_status_away" = "Away";
 "contact_presence_status_ringing" = "Ringing";
 "contacts_list_all_contacts_title" = "All contacts";
 "contacts_list_empty" = "No contact for the moment…";

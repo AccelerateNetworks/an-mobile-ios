@@ -167,7 +167,7 @@ struct ContactInnerFragment: View {
 												telecomManager.doCallOrJoinConf(address: address, isVideo: false)
 											}
 										}, label: {
-											Text("contact_pick_up_action")
+											Text(String(format: String(localized: "contact_pick_up_action_named"), contactAvatarModel.name))
 												.default_text_style_white_600(styleSize: 16)
 												.frame(maxWidth: .infinity)
 												.padding(.vertical, 12)
