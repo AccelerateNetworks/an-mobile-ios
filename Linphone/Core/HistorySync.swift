@@ -30,6 +30,8 @@ struct HistoryApiConfig: Equatable {
 	static let callsCursorKey = "history_calls_cursor"
 	static let textsCursorKey = "history_texts_cursor"
 	static let cursorUrlKey = "history_cursor_url"
+	/// JSON {server id: time} of group texts skipped while their room did not exist; asked for again each sync
+	static let groupPendingKey = "history_group_pending"
 
 	/// Must run on the core queue.
 	static func from(core: Core) -> HistoryApiConfig? {
@@ -373,13 +375,97 @@ final class HistorySync {
 							finish(.failure(error))
 						case .success(let texts):
 							CoreContext.shared.doOnCoreQueue { core in
-								finish(self.importAll(core: core, config: config, calls: calls, texts: texts))
+								let fetched = Set(texts.items.map { $0.id })
+								let retry = HistorySync.groupPending(core: core, sameUrl: sameUrl).filter { !fetched.contains($0) }
+								self.retryGroups(config: config, ids: retry) { again in
+									CoreContext.shared.doOnCoreQueue { core in
+										finish(self.importAll(core: core, config: config, calls: calls,
+															  texts: (texts.items + again.items, texts.cursor), asked: again.asked))
+									}
+								}
 							}
 						}
 					}
 				}
 			}
 		}
+	}
+
+	// MARK: Group texts skipped before their room existed
+
+	static let groupPendingMaxAge = 90 * 24 * 3600
+
+	/// Must run on the core queue. Oldest first, at most 100; entries past the 90-day window are left out (and
+	/// dropped at the next save). A different history URL starts over.
+	static func groupPending(core: Core, sameUrl: Bool) -> [String] {
+		guard sameUrl else {
+			core.config?.setString(section: "app", key: HistoryApiConfig.groupPendingKey, value: "")
+			return []
+		}
+		let now = Int(Date().timeIntervalSince1970)
+		return loadGroupPending(core: core).filter { now - $0.value <= groupPendingMaxAge }
+			.sorted { $0.value < $1.value }.prefix(100).map { $0.key }
+	}
+
+	static func loadGroupPending(core: Core) -> [String: Int] {
+		let raw = core.config?.getString(section: "app", key: HistoryApiConfig.groupPendingKey, defaultString: "") ?? ""
+		guard let data = raw.data(using: .utf8), !raw.isEmpty,
+			  let dict = try? JSONDecoder().decode([String: Int].self, from: data) else { return [:] }
+		return dict
+	}
+
+	static func saveGroupPending(core: Core, _ pending: [String: Int]) {
+		let now = Int(Date().timeIntervalSince1970)
+		let kept = pending.filter { now - $0.value <= groupPendingMaxAge }
+		let json = (try? JSONEncoder().encode(kept)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+		core.config?.setString(section: "app", key: HistoryApiConfig.groupPendingKey, value: kept.isEmpty ? "" : json)
+	}
+
+	/// Asks the PBX again for skipped group texts (action=texts&ids=). Failures only log: they stay pending.
+	private func retryGroups(config: HistoryApiConfig, ids: [String],
+							 _ completion: @escaping ((items: [HistoryTextItem], asked: [String])) -> Void) {
+		guard !ids.isEmpty,
+			  let req = config.request([URLQueryItem(name: "action", value: "texts"), URLQueryItem(name: "ids", value: ids.joined(separator: ","))]) else {
+			completion(([], []))
+			return
+		}
+		session.dataTask(with: req) { data, response, error in
+			guard HistorySync.check(response, error) == nil, let data,
+				  let page = try? JSONDecoder().decode(HistoryPage<HistoryTextItem>.self, from: data) else {
+				Log.warn("\(HistorySync.TAG) Group re-read failed, will ask again next sync")
+				completion(([], []))
+				return
+			}
+			Log.info("\(HistorySync.TAG) Asked again for \(ids.count) skipped group text(s), \(page.items.filter { $0.groupRoom?.isEmpty == false }.count) have a room now")
+			completion((page.items, ids))
+		}.resume()
+	}
+
+	/// Imported pictures follow the auto-download setting like received ones, small images only (at most 5 MB and
+	/// the setting's own limit), newest first, 50 per sync; everything else stays tap to load. Core queue.
+	private static func autoDownload(core: Core, pictures: [ChatMessage]) {
+		let limit = core.maxSizeForAutoDownloadIncomingFiles
+		guard limit >= 0, !pictures.isEmpty else { return }
+		let cap = 5 * 1024 * 1024
+		let max = limit == 0 ? cap : min(limit, cap)
+		let dir = FileUtil.sharedContainerUrl().appendingPathComponent("Library").appendingPathComponent("Images")
+		try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+		var started = 0
+		for message in pictures.sorted(by: { $0.time > $1.time }) {
+			if started >= 50 { break }
+			guard let content = message.contents.first(where: { $0.isFileTransfer }), let name = content.name, !name.isEmpty,
+				  content.fileSize > 0, content.fileSize <= max, content.type == "image",
+				  (content.filePath ?? "").isEmpty else { continue }
+			var url = dir.appendingPathComponent(name)
+			var counter = 1
+			while FileManager.default.fileExists(atPath: url.path) {
+				url = dir.appendingPathComponent("\(counter)_\(name)")
+				counter += 1
+			}
+			content.filePath = url.path
+			if message.downloadContent(content: content) { started += 1 }
+		}
+		if started > 0 { Log.info("\(HistorySync.TAG) Auto-downloading \(started) imported picture(s)") }
 	}
 
 	/// Transcripts are written minutes after the call, after the cursor passed it: re-read the flags of calls
@@ -559,7 +645,7 @@ final class HistorySync {
 	/// One core-queue task and one SDK import batch for everything fetched; cursors are saved after the import.
 	private func importAll(core: Core, config: HistoryApiConfig,
 						   calls: (items: [HistoryCallItem], cursor: String),
-						   texts: (items: [HistoryTextItem], cursor: String)) -> Result<HistorySyncResult, HistorySyncError>? {
+						   texts: (items: [HistoryTextItem], cursor: String), asked: [String] = []) -> Result<HistorySyncResult, HistorySyncError>? {
 		guard core.globalState == .On else {
 			Log.warn("\(HistorySync.TAG) Core stopped before the import, nothing imported, will retry")
 			return nil
@@ -580,6 +666,12 @@ final class HistorySync {
 		result.textsFetched = texts.items.count
 		var recordingFlags: [String: HistoryRecordingStore.Flags] = [:]
 		var touchedRooms = Set<String>()
+
+		var groupPending = HistorySync.loadGroupPending(core: core)
+		// asked for again but no longer returned (deleted, out of the window): stop asking
+		let returned = Set(texts.items.map { $0.id })
+		for id in asked where !returned.contains(id) { groupPending.removeValue(forKey: id) }
+		var pictures: [ChatMessage] = []
 
 		let batched = core.beginHistoryImport()
 		do {
@@ -620,7 +712,9 @@ final class HistorySync {
 			var rooms: [String: ChatRoom] = [:]
 			var groupRooms: [String: ChatRoom] = [:]
 			let domain = local.domain ?? ""
+			var seen = Set<String>()
 			for item in texts.items.sorted(by: { $0.time < $1.time }) {
+				if !seen.insert(item.id).inserted { continue }
 				let incoming = item.direction == "in"
 				let mediaUrl = item.media?.url ?? ""
 				let isMedia = mediaUrl.hasPrefix("https://") || HistoryApiConfig.isDebugHttp(mediaUrl)
@@ -634,9 +728,12 @@ final class HistorySync {
 				if let group = item.groupId, !group.isEmpty {
 					// only into the bridged group room live group messages use; none (no conference server) = skip
 					guard item.groupRoom?.isEmpty == false, account.params?.conferenceFactoryAddress != nil else {
+						// kept and asked for again on later syncs, until the room exists or it leaves the window
+						groupPending[item.id] = item.time
 						result.textsSkippedGroup += 1
 						continue
 					}
+					groupPending.removeValue(forKey: item.id)
 					room = HistorySync.groupRoom(core: core, account: account, domain: domain, item: item, cache: &groupRooms)
 					if incoming, let from = item.remoteNumber?.filter({ $0.isNumber }), !from.isEmpty {
 						sender = core.interpretUrl(url: "sip:\(from)@\(domain)", applyInternationalPrefix: false)
@@ -662,8 +759,9 @@ final class HistorySync {
 					imported = room.importMessageFrom(sender: sender, text: text, incoming: incoming, time: time_t(item.time),
 													  messageId: item.id, matchWindow: HistorySync.textMatchWindow)
 				}
-				if imported != nil {
+				if let imported {
 					result.textsImported += 1
+					if isMedia { pictures.append(imported) }
 					touchedRooms.insert(LinphoneUtils.getChatRoomId(room: room))
 				} else {
 					result.textsDuplicate += 1
@@ -671,6 +769,8 @@ final class HistorySync {
 			}
 		}
 
+		HistorySync.autoDownload(core: core, pictures: pictures)
+		HistorySync.saveGroupPending(core: core, groupPending)
 		if let appConfig = core.config {
 			appConfig.setString(section: "app", key: HistoryApiConfig.cursorUrlKey, value: config.url)
 			appConfig.setString(section: "app", key: HistoryApiConfig.callsCursorKey, value: calls.cursor)
