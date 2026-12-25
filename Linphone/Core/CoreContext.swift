@@ -390,6 +390,7 @@ class CoreContext: ObservableObject {
 				if state == GlobalState.Startup {
 					CoreContext.forgetSharedInstanceId(core: core)
 					CoreContext.renewInstanceIdAfterRestore(core: core, vendorId: UIDevice.current.identifierForVendor?.uuidString)
+					CoreContext.announceInstanceToProvisioning(core: core)
 				}
 				if state == GlobalState.On {
 					if let dbPath = ConversationAliasMerger.defaultDatabasePath(appGroupId: SharedMainViewModel.appGroupName) {
@@ -1333,6 +1334,25 @@ extension CoreContext {
 			config.setString(section: "misc", key: "uuid", value: fresh)
 		}
 		config.setString(section: "app", key: key, value: vendorId)
+		_ = try? config.sync()
+	}
+
+	// A provisioning link belongs to one device row in FusionPBX, but people reuse one link on several phones,
+	// and then every phone shares that row (its log upload, voicemail and file upload tokens). Send this
+	// install's +sip.instance with every provisioning request, so the server can give each install its own row.
+	// Runs at GlobalState.Startup, before the Core reads [misc] uuid and before remote provisioning starts.
+	static func announceInstanceToProvisioning(core: Core) {
+		guard let config = core.config else { return }
+		var own = config.getString(section: "misc", key: "uuid", defaultString: "")
+		if own.hasPrefix("urn:uuid:") { own = String(own.dropFirst("urn:uuid:".count)) }
+		if own.isEmpty {
+			own = UUID().uuidString.lowercased()
+			config.setString(section: "misc", key: "uuid", value: own)
+			config.setString(section: "app", key: "instance_uuid", value: own)
+		}
+		// We set no other provisioning header, so clearing first keeps exactly one copy across launches
+		core.clearProvisioningHeaders()
+		core.addProvisioningHeader(headerName: "X-AN-Instance", value: own)
 		_ = try? config.sync()
 	}
 }
