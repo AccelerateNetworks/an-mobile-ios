@@ -361,7 +361,7 @@ final class HistorySync {
 				Log.warn("\(HistorySync.TAG) Flags refresh failed, will ask again on the next sync")
 				return
 			}
-			let byId = Dictionary(answer.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+			let byId = Swift.Dictionary(answer.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 			DispatchQueue.main.async {
 				let store = HistoryRecordingStore.shared
 				var updated: [String: HistoryRecordingStore.Flags] = [:]
