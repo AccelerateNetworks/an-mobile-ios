@@ -36,6 +36,8 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 	var nativeUri: String = ""
 	var editable: Bool = true
 	var isReadOnly: Bool = false
+	// Entry of the provisioned PBX directory (read-only VCard4 list): it can still be starred
+	var isDirectory: Bool = false
 	var withPresence: Bool?
 	
 	@Published var starred: Bool = false
@@ -107,6 +109,7 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 			let nativeUriTmp = friend?.nativeUri ?? ""
 			let editableTmp = friend?.friendList?.type == .CardDAV || nativeUriTmp.isEmpty
 			let isReadOnlyTmp = (friend?.isReadOnly == true) || (friend?.inList() == false)
+			let isDirectoryTmp = friend?.friendList?.type == .VCard4
 			let withPresenceTmp = withPresence
 			let starredTmp = friend?.starred ?? false
 			let vcardTmp = friend?.vcard ?? nil
@@ -161,6 +164,7 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 				self.nativeUri = nativeUriTmp
 				self.editable = editableTmp
 				self.isReadOnly = isReadOnlyTmp
+				self.isDirectory = isDirectoryTmp
 				self.withPresence = withPresenceTmp
 				self.starred = starredTmp
 				self.vcard = vcardTmp
