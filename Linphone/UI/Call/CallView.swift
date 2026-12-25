@@ -138,8 +138,8 @@ struct CallView: View {
 							isShowTransferPopup: .constant(false),
 							currentCall: callViewModel.currentCall
 						)
-						.presentationDetents([.medium])
-						.presentationBackgroundInteraction(.enabled(upThrough: .medium))
+						.presentationDetents([DialerBottomSheet.sheetDetent])
+						.presentationBackgroundInteraction(.enabled(upThrough: DialerBottomSheet.sheetDetent))
 					}
 				} else if #available(iOS 16.0, *), idiom != .pad {
 					innerView(
@@ -185,7 +185,7 @@ struct CallView: View {
 							isShowTransferPopup: .constant(false),
 							currentCall: callViewModel.currentCall
 						)
-						.presentationDetents([.medium])
+						.presentationDetents([DialerBottomSheet.sheetDetent])
 					}
 				} else {
 					innerView(
