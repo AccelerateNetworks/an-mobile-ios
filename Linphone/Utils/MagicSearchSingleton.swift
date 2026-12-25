@@ -133,6 +133,29 @@ final class MagicSearchSingleton: ObservableObject {
 				return searchResult.address
 			}
 
+			if lastSearchFriend.count > 1 {
+				let candidates = lastSearchFriend.enumerated().compactMap { idx, res -> ContactDeduplicator.ContactCandidate? in
+					guard let friend = res.friend else { return nil }
+					let flName = friend.friendList?.displayName ?? ""
+					return ContactDeduplicator.ContactCandidate(
+						index: idx,
+						nativePointer: Int(bitPattern: friend.getCobject),
+						displayName: friend.name ?? "",
+						phoneNumbers: friend.phoneNumbers,
+						sipUris: friend.addresses.map { $0.asStringUriOnly() },
+						isNative: flName == self.nativeAddressBookFriendList,
+						isReadOnly: friend.isReadOnly,
+						isStarred: friend.starred
+					)
+				}
+				let kept = Set(ContactDeduplicator.deduplicateIndices(candidates))
+				if kept.count < lastSearchFriend.count {
+					lastSearchFriend = lastSearchFriend.enumerated().compactMap { idx, res in
+						kept.contains(idx) ? res : nil
+					}
+				}
+			}
+
 			let sortedLastSearch = lastSearchFriend.sorted {
 				let name1 = $0.friend?.name?.lowercased()
 					.folding(options: .diacriticInsensitive, locale: .current) ?? ""

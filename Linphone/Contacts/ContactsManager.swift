@@ -579,6 +579,7 @@ final class ContactsManager: ObservableObject {
 					Log.info("\(ContactsManager.TAG) FriendListDelegateStub onSyncStatusChanged \(friendList.displayName ?? "No Display Name") -- Status: \(status != nil ? String(describing: status!) : "No Status")")
 					if status == .Successful {
 						if friendList.type == .VCard4 {
+							self.deduplicateProvisionedFriendLists(core: core, preferredKeep: friendList)
 							self.enableDirectoryPresenceSubscriptions(friendList: friendList, core: core)
 						}
                         if friendList.displayName != self.nativeAddressBookFriendList && friendList.displayName != self.linphoneAddressBookFriendList {
@@ -754,6 +755,8 @@ final class ContactsManager: ObservableObject {
 			
 			self.friendListDelegate = friendListDelegateTmp
 			
+			self.deduplicateProvisionedFriendLists(core: core)
+
 			core.friendsLists.forEach { friendList in
 				friendList.addDelegate(delegate: friendListDelegateTmp)
 			}
@@ -836,6 +839,46 @@ final class ContactsManager: ObservableObject {
 		}
 	}
 	
+	func deduplicateProvisionedFriendLists(core: Core, preferredKeep: FriendList? = nil) {
+		let lists = core.friendsLists
+		guard lists.count > 1 else { return }
+		let activeProvisionedUri = core.config?.getString(section: "misc", key: "contacts-vcard-list", defaultString: "") ?? ""
+		var preferredIdx: Int?
+		let preferredPtr = preferredKeep?.getCobject
+		let descriptors = lists.enumerated().map { idx, fl -> ContactDeduplicator.FriendListDescriptor in
+			if let p = preferredPtr, fl.getCobject == p {
+				preferredIdx = idx
+			}
+			let name = fl.displayName ?? ""
+			let isBuiltIn = name == self.nativeAddressBookFriendList
+				|| name == self.linphoneAddressBookFriendList
+				|| name == self.tempRemoteAddressBookFriendList
+				|| fl.type == .ApplicationCache
+			return ContactDeduplicator.FriendListDescriptor(
+				index: idx,
+				displayName: name,
+				uri: fl.uri ?? "",
+				isVCard4Directory: fl.type == .VCard4,
+				isProtectedBuiltIn: isBuiltIn,
+				friendCount: fl.friends.count
+			)
+		}
+		let toRemove = ContactDeduplicator.selectStaleOrDuplicateVCard4ListsToRemove(
+			descriptors,
+			activeProvisionedUri: activeProvisionedUri,
+			preferredKeepIndex: preferredIdx
+		)
+		guard !toRemove.isEmpty else { return }
+		for idx in toRemove.reversed() {
+			let dup = lists[idx]
+			Log.warn("\(ContactsManager.TAG) Removing stale/duplicate provisioned VCard4 friend list [\(dup.displayName ?? "")] with URI [\(dup.uri ?? "")] (an-mobile-android#39 parity)")
+			if let delegate = self.friendListDelegate {
+				dup.removeDelegate(delegate: delegate)
+			}
+			core.removeFriendList(list: dup)
+		}
+	}
+
 	func refreshCardDavContacts() {
 		self.coreContext.doOnCoreQueue { core in
 			core.friendsLists.forEach{ friendList in
@@ -845,6 +888,281 @@ final class ContactsManager: ObservableObject {
 				}
 			}
 		}
+	}
+}
+
+/// Pure contact & provisioned VCard4 friend-list deduplication helpers (an-mobile-android#39 cross-platform parity).
+///
+/// Collapses stale/duplicate provisioned VCard4 friend lists (leaving user-configured CardDAV lists
+/// untouched) and O(n) name-bucketed duplicate contact search results without silently dropping any
+/// phone number or SIP address.
+enum ContactDeduplicator {
+	struct FriendListDescriptor {
+		let index: Int
+		let displayName: String
+		let uri: String
+		let isVCard4Directory: Bool
+		let isProtectedBuiltIn: Bool
+		let friendCount: Int
+	}
+
+	struct ContactCandidate {
+		let index: Int
+		let nativePointer: Int
+		let displayName: String
+		let phoneNumbers: [String]
+		let sipUris: [String]
+		let isNative: Bool
+		let isReadOnly: Bool
+		let isStarred: Bool
+	}
+
+	private static func isValidNanp11(_ value: String) -> Bool {
+		guard value.count == 11, value.first == "1" else { return false }
+		let chars = Array(value)
+		guard chars.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+		return chars[1] >= "2" && chars[1] <= "9" && chars[4] >= "2" && chars[4] <= "9"
+	}
+
+	static func selectStaleOrDuplicateVCard4ListsToRemove(
+		_ lists: [FriendListDescriptor],
+		activeProvisionedUri: String = "",
+		preferredKeepIndex: Int? = nil
+	) -> [Int] {
+		let vcardLists = lists.filter { !$0.isProtectedBuiltIn && $0.isVCard4Directory }
+		guard vcardLists.count > 1 else { return [] }
+
+		let activeTrimmed = activeProvisionedUri.trimmingCharacters(in: .whitespacesAndNewlines)
+		var toRemove = Set<Int>()
+
+		if !activeTrimmed.isEmpty {
+			let matchingActive = vcardLists.filter {
+				$0.uri.trimmingCharacters(in: .whitespacesAndNewlines) == activeTrimmed
+					|| $0.displayName.trimmingCharacters(in: .whitespacesAndNewlines) == activeTrimmed
+			}
+			if !matchingActive.isEmpty {
+				let activeIndices = Set(matchingActive.map { $0.index })
+				for item in vcardLists where !activeIndices.contains(item.index) {
+					toRemove.insert(item.index)
+				}
+				if matchingActive.count > 1 {
+					let winner = pickFriendListWinner(matchingActive, preferredKeepIndex: preferredKeepIndex)
+					for item in matchingActive where item.index != winner.index {
+						toRemove.insert(item.index)
+					}
+				}
+				return toRemove.sorted()
+			}
+		}
+
+		var grouped: [String: [FriendListDescriptor]] = [:]
+		var order: [String] = []
+		for item in vcardLists {
+			let uriTrim = item.uri.trimmingCharacters(in: .whitespacesAndNewlines)
+			let key = uriTrim.isEmpty ? item.displayName.trimmingCharacters(in: .whitespacesAndNewlines) : uriTrim
+			guard !key.isEmpty else { continue }
+			if grouped[key] == nil {
+				order.append(key)
+			}
+			grouped[key, default: []].append(item)
+		}
+		for key in order {
+			guard let group = grouped[key], group.count > 1 else { continue }
+			let winner = pickFriendListWinner(group, preferredKeepIndex: preferredKeepIndex)
+			for item in group where item.index != winner.index {
+				toRemove.insert(item.index)
+			}
+		}
+		return toRemove.sorted()
+	}
+
+	private static func pickFriendListWinner(
+		_ group: [FriendListDescriptor],
+		preferredKeepIndex: Int?
+	) -> FriendListDescriptor {
+		if let preferredIdx = preferredKeepIndex,
+		   let preferred = group.first(where: { $0.index == preferredIdx }) {
+			return preferred
+		}
+		var best = group[0]
+		for i in 1..<group.count {
+			let cand = group[i]
+			if cand.friendCount > best.friendCount
+				|| (cand.friendCount == best.friendCount && cand.index < best.index) {
+				best = cand
+			}
+		}
+		return best
+	}
+
+	static func normalizeName(_ raw: String) -> String {
+		let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+			.components(separatedBy: .whitespacesAndNewlines)
+			.filter { !$0.isEmpty }
+		return parts.joined(separator: " ").lowercased()
+	}
+
+	static func normalizeEndpoints(phoneNumbers: [String], sipUris: [String]) -> Set<String> {
+		var out = Set<String>()
+		for raw in phoneNumbers {
+			let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+			guard !trimmed.isEmpty else { continue }
+			let canonical = WireNumberCanonicalizer.canonicalWire(trimmed)
+			if isValidNanp11(canonical) {
+				out.insert("tel:\(canonical)")
+			} else {
+				let stripped = trimmed.filter { $0.isNumber || $0 == "+" }
+				out.insert("tel:\(stripped.isEmpty ? trimmed.lowercased() : stripped)")
+			}
+		}
+		for raw in sipUris {
+			var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+			guard !s.isEmpty else { continue }
+			let lower = s.lowercased()
+			if lower.hasPrefix("sips:") {
+				s = String(s.dropFirst(5))
+			} else if lower.hasPrefix("sip:") {
+				s = String(s.dropFirst(4))
+			}
+			if let semi = s.firstIndex(of: ";") {
+				s = String(s[..<semi])
+			}
+			if let q = s.firstIndex(of: "?") {
+				s = String(s[..<q])
+			}
+			s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+			guard !s.isEmpty else { continue }
+
+			if let at = s.firstIndex(of: "@") {
+				let userRaw = String(s[..<at]).trimmingCharacters(in: .whitespacesAndNewlines)
+				let domain = String(s[s.index(after: at)...]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+				let userCanon = WireNumberCanonicalizer.canonicalWire(userRaw)
+				if isValidNanp11(userCanon) {
+					out.insert("tel:\(userCanon)")
+				} else {
+					out.insert("sip:\(userRaw.lowercased())@\(domain)")
+				}
+			} else {
+				let canon = WireNumberCanonicalizer.canonicalWire(s)
+				if isValidNanp11(canon) {
+					out.insert("tel:\(canon)")
+				} else {
+					out.insert("sip:\(s.lowercased())")
+				}
+			}
+		}
+		return out
+	}
+
+	static func deduplicateIndices(_ candidates: [ContactCandidate]) -> [Int] {
+		guard candidates.count > 1 else {
+			return candidates.map { $0.index }
+		}
+
+		final class Entry {
+			let candidate: ContactCandidate
+			let normName: String
+			let endpoints: Set<String>
+			let hasSipUri: Bool
+			var alive: Bool = true
+
+			init(candidate: ContactCandidate, normName: String, endpoints: Set<String>, hasSipUri: Bool) {
+				self.candidate = candidate
+				self.normName = normName
+				self.endpoints = endpoints
+				self.hasSipUri = hasSipUri
+			}
+		}
+
+		var entries: [Entry] = []
+		entries.reserveCapacity(candidates.count)
+		var seenPointers = Set<Int>()
+		var byName: [String: [Entry]] = [:]
+
+		for cand in candidates {
+			if cand.nativePointer != 0 && !seenPointers.insert(cand.nativePointer).inserted {
+				continue
+			}
+			let normName = normalizeName(cand.displayName)
+			let endpoints = normalizeEndpoints(phoneNumbers: cand.phoneNumbers, sipUris: cand.sipUris)
+			let entry = Entry(
+				candidate: cand,
+				normName: normName,
+				endpoints: endpoints,
+				hasSipUri: cand.sipUris.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+			)
+
+			if normName.isEmpty {
+				entries.append(entry)
+				continue
+			}
+
+			var bucket = byName[normName] ?? []
+			var subsumedByExisting = false
+			var toKill: [Entry] = []
+
+			for existing in bucket where existing.alive {
+				if !canCollapseByEndpoints(existing.candidate, existing.endpoints, cand, endpoints) {
+					continue
+				}
+				if isBetterWinner(
+					entry.endpoints, entry.candidate, entry.hasSipUri,
+					existing.endpoints, existing.candidate, existing.hasSipUri
+				) {
+					toKill.append(existing)
+				} else {
+					subsumedByExisting = true
+					break
+				}
+			}
+
+			if !subsumedByExisting {
+				for dead in toKill {
+					dead.alive = false
+				}
+				bucket.removeAll { !$0.alive }
+				bucket.append(entry)
+				byName[normName] = bucket
+				entries.append(entry)
+			}
+		}
+
+		return entries.compactMap { $0.alive ? $0.candidate.index : nil }
+	}
+
+	private static func canCollapseByEndpoints(
+		_ a: ContactCandidate, _ aEndpoints: Set<String>,
+		_ b: ContactCandidate, _ bEndpoints: Set<String>
+	) -> Bool {
+		if a.isNative && b.isNative {
+			return false
+		}
+		if aEndpoints.isEmpty && bEndpoints.isEmpty {
+			return true
+		}
+		if aEndpoints.isEmpty || bEndpoints.isEmpty {
+			return false
+		}
+		return aEndpoints.isSuperset(of: bEndpoints) || bEndpoints.isSuperset(of: aEndpoints)
+	}
+
+	private static func isBetterWinner(
+		_ challengerEndpoints: Set<String>, _ challenger: ContactCandidate, _ challengerHasSip: Bool,
+		_ incumbentEndpoints: Set<String>, _ incumbent: ContactCandidate, _ incumbentHasSip: Bool
+	) -> Bool {
+		if challengerEndpoints.count != incumbentEndpoints.count {
+			return challengerEndpoints.count > incumbentEndpoints.count
+		}
+		if challenger.isStarred != incumbent.isStarred {
+			return challenger.isStarred
+		}
+		if challengerHasSip != incumbentHasSip {
+			return challengerHasSip
+		}
+		if challenger.isReadOnly != incumbent.isReadOnly {
+			return !challenger.isReadOnly
+		}
+		return false
 	}
 }
 
