@@ -70,6 +70,11 @@ struct SettingsAdvancedFragment: View {
 				ScrollView {
 					VStack(spacing: 0) {
 						VStack(spacing: 30) {
+							if settingsViewModel.autoLogUploadAvailable {
+								Toggle("settings_advanced_auto_log_upload_title", isOn: $settingsViewModel.autoLogUpload)
+									.default_text_style_700(styleSize: 15)
+							}
+							
 							VStack(alignment: .leading) {
 								Text("settings_advanced_device_id")
 									.default_text_style_700(styleSize: 15)

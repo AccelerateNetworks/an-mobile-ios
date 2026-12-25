@@ -139,6 +139,7 @@ class CoreContext: ObservableObject {
 	/// Bumped on every foreground entry (on coreQueue) so a deferred background stop can tell it is stale.
 	private var foregroundGeneration = 0
 	private static let registerSettleAttempts = 20 // x 0.25 s
+	private static let logUploadSettleAttempts = 100 // x 0.25 s, within the ~30 s background time
 	private var callStateCallBacks: [((Call.State) -> Void)] = []
 	private var configuringStateCallBacks: [((ConfiguringState) -> Void)] = []
 	
@@ -444,6 +445,8 @@ class CoreContext: ObservableObject {
 					}
 					
 					self.runMigration()
+					// Also the daily catch-up: background refresh tasks are not guaranteed to run
+					AutoLogUploader.shared.onCoreStarted(core: core)
 					
 					DispatchQueue.main.async {
 						self.coreHasStartedOnce = true
@@ -460,6 +463,10 @@ class CoreContext: ObservableObject {
 				
 			}, onCallStateChanged: { (core: Core, call: Call, cstate: Call.State, message: String) in
 				TelecomManager.shared.onCallStateChanged(core: core, call: call, state: cstate, message: message)
+				
+				if cstate == .Released && core.calls.isEmpty {
+					AutoLogUploader.shared.onLastCallReleased(core: core)
+				}
 				
 				if core.calls.isEmpty {
 					DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
@@ -564,7 +571,11 @@ class CoreContext: ObservableObject {
 					}
 				}
 				self.handleConfigurationChanged(status: status)
-			}, onLogCollectionUploadStateChanged: { (_: Core, _: Core.LogCollectionUploadState, info: String) in
+			}, onLogCollectionUploadStateChanged: { (core: Core, state: Core.LogCollectionUploadState, info: String) in
+				// Automatic uploads must not touch the clipboard or show the Help screen's toast
+				if AutoLogUploader.shared.onUploadStateChanged(core: core, state: state, info: info) {
+					return
+				}
 				if info.starts(with: "http") || info.starts(with: "https") {
 					DispatchQueue.main.async {
 						UIPasteboard.general.setValue(info, forPasteboardType: UTType.plainText.identifier)
@@ -840,6 +851,8 @@ class CoreContext: ObservableObject {
 			}
 		}
 
+		AutoLogUploader.scheduleBackgroundRefresh()
+
 		coreQueue.async {
 			Log.info("[onEnterForegroundOrBackground] Entering background, un-PUBLISHING presence info")
 			
@@ -864,9 +877,11 @@ class CoreContext: ObservableObject {
 			return
 		}
 		let registering = mCore.accountList.filter { $0.state == .Progress }
-		if !registering.isEmpty && attempt < CoreContext.registerSettleAttempts {
+		// An automatic log upload after the last call also needs the core; it has its own timeout
+		let uploadingLogs = AutoLogUploader.shared.isUploading && attempt < CoreContext.logUploadSettleAttempts
+		if (!registering.isEmpty && attempt < CoreContext.registerSettleAttempts) || uploadingLogs {
 			if attempt == 0 {
-				Log.info("[onEnterForegroundOrBackground] Delaying core stop, \(registering.count) registration(s) in flight")
+				Log.info("[onEnterForegroundOrBackground] Delaying core stop, \(registering.count) registration(s) in flight, log upload \(AutoLogUploader.shared.isUploading)")
 			}
 			coreQueue.asyncAfter(deadline: .now() + 0.25) {
 				self.stopCoreWhenRegistrationsSettle(generation: generation, attempt: attempt + 1, completion: completion)
@@ -1105,7 +1120,6 @@ class CoreContext: ObservableObject {
 	func runMigration600() {
 		self.mCore.config!.setBool(section: "sip", key: "auto_answer_replacing_calls", value: false)
 		self.mCore.config!.setBool(section: "sip", key: "deliver_imdn", value: false)
-		self.mCore.config!.setString(section: "misc", key: "log_collection_upload_server_url", value: "https://files.linphone.org:443/http-file-transfer-server/hft.php")
 		self.mCore.config!.setString(section: "misc", key: "file_transfer_server_url", value: "https://files.linphone.org:443/http-file-transfer-server/hft.php")
 		self.mCore.config!.setString(section: "misc", key: "version_check_url_root", value: "https://download.linphone.org/releases")
 		

@@ -527,6 +527,7 @@
 "settings_advanced_audio_codecs_title" = "Audio codecs";
 "settings_advanced_audio_devices_title" = "Audio devices";
 "settings_advanced_device_id" = "Device ID";
+"settings_advanced_auto_log_upload_title" = "Send diagnostic logs automatically";
 "settings_advanced_device_id_hint" = "Alpha-numerical characters only";
 "settings_advanced_download_apply_remote_provisioning" = "Download & apply";
 "settings_advanced_input_audio_device_title" = "Default input audio device";

@@ -111,6 +111,8 @@ class SettingsViewModel: ObservableObject {
 	@Published var acceptEarlyMedia: Bool = false
 	@Published var allowOutgoingEarlyMedia: Bool = false
 	@Published var deviceId: String = ""
+	@Published var autoLogUploadAvailable: Bool = false
+	@Published var autoLogUpload: Bool = true
 	@Published var remoteProvisioningUrl: String = ""
 	
 	@Published var inputAudioDeviceLabels: [String] = []
@@ -184,6 +186,9 @@ class SettingsViewModel: ObservableObject {
 			let acceptEarlyMediaTmp = AppServices.corePreferences.acceptEarlyMedia
 			let allowOutgoingEarlyMediaTmp = AppServices.corePreferences.allowOutgoingEarlyMedia
 			let deviceIdTmp = AppServices.corePreferences.deviceName
+			// Only shown when provisioning turned automatic log upload on
+			let autoLogUploadAvailableTmp = core.config?.getBool(section: "app", key: AutoLogUploader.enabledKey, defaultValue: false) ?? false
+			let autoLogUploadTmp = !(core.config?.getBool(section: "app", key: AutoLogUploader.userDisabledKey, defaultValue: false) ?? false)
    			let remoteProvisioningUrlTmp = core.provisioningUri
 			
 			// Developer settings
@@ -232,6 +237,8 @@ class SettingsViewModel: ObservableObject {
 				self.allowOutgoingEarlyMedia = allowOutgoingEarlyMediaTmp
 				
 				self.deviceId = deviceIdTmp
+				self.autoLogUploadAvailable = autoLogUploadAvailableTmp
+				self.autoLogUpload = autoLogUploadTmp
 				self.remoteProvisioningUrl = remoteProvisioningUrlTmp ?? ""
 				
 				// Developer settings
@@ -668,6 +675,10 @@ class SettingsViewModel: ObservableObject {
 			
 			if AppServices.corePreferences.deviceName != self.deviceId {
 				AppServices.corePreferences.deviceName = self.deviceId
+			}
+			
+			if self.autoLogUploadAvailable {
+				core.config?.setBool(section: "app", key: AutoLogUploader.userDisabledKey, value: !self.autoLogUpload)
 			}
 			
 			// Developer settings

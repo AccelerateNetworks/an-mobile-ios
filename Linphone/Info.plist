@@ -142,8 +142,13 @@
 		<string>NotoSans-Bold.ttf</string>
 		<string>NotoSans-ExtraBold.ttf</string>
 	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).autologupload</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>fetch</string>
 		<string>remote-notification</string>
 		<string>voip</string>
 		<string>audio</string>
