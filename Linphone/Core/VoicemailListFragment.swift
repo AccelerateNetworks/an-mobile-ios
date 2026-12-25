@@ -192,7 +192,7 @@ struct VoicemailListFragment: View {
 					}
 					.buttonStyle(.borderless)
 					.accessibilityIdentifier("voicemail_play_" + message.id)
-					.accessibilityLabel(Text(viewModel.playingId == message.id && viewModel.isPlaying ? "voicemail_pause" : "voicemail_play"))
+					.accessibilityLabel(Text(LocalizedStringKey(viewModel.playingId == message.id && viewModel.isPlaying ? "voicemail_pause" : "voicemail_play")))
 				}
 			}
 
