@@ -25,10 +25,14 @@ import AVFoundation
 struct QRScanner: UIViewControllerRepresentable {
 	
 	@Binding var result: String
+	@Binding var cameraState: QRScannerCameraState
 	
 	func makeUIViewController(context: Context) -> QRScannerController {
 		let controller = QRScannerController()
 		controller.delegate = context.coordinator
+		controller.onCameraStateChanged = { newState in
+			self.cameraState = newState
+		}
 		
 		return controller
 	}
@@ -38,6 +42,9 @@ struct QRScanner: UIViewControllerRepresentable {
 	}
 	
 	func updateUIViewController(_ uiViewController: QRScannerController, context: Context) {
+		uiViewController.onCameraStateChanged = { newState in
+			self.cameraState = newState
+		}
 	}
 }
 

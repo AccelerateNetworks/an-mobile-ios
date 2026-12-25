@@ -88,6 +88,8 @@
 		D719ABBB2ABC67BF00B41C10 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D719ABBA2ABC67BF00B41C10 /* Assets.xcassets */; };
 		D719ABBF2ABC67BF00B41C10 /* Preview Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D719ABBE2ABC67BF00B41C10 /* Preview Assets.xcassets */; };
 		D719ABC92ABC6FD700B41C10 /* CoreContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = D719ABC82ABC6FD700B41C10 /* CoreContext.swift */; };
+		A1B2C3D42F00000100000002 /* ConversationAliasMerger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000100000001 /* ConversationAliasMerger.swift */; };
+		A1B2C3D42F00000100000004 /* merge_alias_chat_rooms.sql in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000100000003 /* merge_alias_chat_rooms.sql */; };
 		D719ABCC2ABC769C00B41C10 /* AssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D719ABCB2ABC769C00B41C10 /* AssistantView.swift */; };
 		D719ABCF2ABC779A00B41C10 /* AccountLoginViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D719ABCE2ABC779A00B41C10 /* AccountLoginViewModel.swift */; };
 		D719EF892EDF4AFA00509AAB /* AppGitInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = D719EF882EDF4AFA00509AAB /* AppGitInfo.swift */; };
@@ -374,6 +376,8 @@
 		D719ABBC2ABC67BF00B41C10 /* Linphone.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Linphone.entitlements; sourceTree = "<group>"; };
 		D719ABBE2ABC67BF00B41C10 /* Preview Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Preview Assets.xcassets"; sourceTree = "<group>"; };
 		D719ABC82ABC6FD700B41C10 /* CoreContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreContext.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00000100000001 /* ConversationAliasMerger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationAliasMerger.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00000100000003 /* merge_alias_chat_rooms.sql */ = {isa = PBXFileReference; lastKnownFileType = text; path = merge_alias_chat_rooms.sql; sourceTree = "<group>"; };
 		D719ABCB2ABC769C00B41C10 /* AssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantView.swift; sourceTree = "<group>"; };
 		D719ABCE2ABC779A00B41C10 /* AccountLoginViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountLoginViewModel.swift; sourceTree = "<group>"; };
 		D719EF882EDF4AFA00509AAB /* AppGitInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppGitInfo.swift; sourceTree = "<group>"; };
@@ -869,6 +873,8 @@
 				D756C8162D352C5600A58F2F /* CorePreferences.swift */,
 				D719ABC82ABC6FD700B41C10 /* CoreContext.swift */,
 				66C491FA2B24D32600CEA16D /* CoreExtension.swift */,
+				A1B2C3D42F00000100000001 /* ConversationAliasMerger.swift */,
+				A1B2C3D42F00000100000003 /* merge_alias_chat_rooms.sql */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -1541,6 +1547,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1B2C3D42F00000100000004 /* merge_alias_chat_rooms.sql in Resources */,
 				D7D24D142AC1B4E800C6F35B /* NotoSans-Regular.ttf in Resources */,
 				D7BC10D72F4EF25400F09BDA /* incoming_chat.wav in Resources */,
 				D7D24D182AC1B4E800C6F35B /* NotoSans-ExtraBold.ttf in Resources */,
@@ -1678,6 +1685,7 @@
 				C65270F82F879D2700FF248C /* EarlyPushkitDelegate.swift in Sources */,
 				D7C2DA1D2CA44DE400A2441B /* EventModel.swift in Sources */,
 				D719ABC92ABC6FD700B41C10 /* CoreContext.swift in Sources */,
+				A1B2C3D42F00000100000002 /* ConversationAliasMerger.swift in Sources */,
 				D70A26F22B7F5D95006CC8FC /* ConversationFragment.swift in Sources */,
 				D719EF892EDF4AFA00509AAB /* AppGitInfo.swift in Sources */,
 				D7D1F5282EDD939E0034EEB0 /* RecordingMediaPlayerViewModel.swift in Sources */,
@@ -2288,7 +2296,7 @@
 				INFOPLIST_KEY_ITSEncryptionExportComplianceCode = "b5cb085f-772a-4a4f-8c77-5d1332b1f93f";
 				INFOPLIST_KEY_NSCalendarsUsageDescription = "Deprecated - Prior to iOS 17 full calendar access is required";
 				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Camera usage is required for video VOIP calls";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used to scan provisioning QR codes or take photos to send in messages.";
 				INFOPLIST_KEY_NSContactsUsageDescription = "Make calls with your friends";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "App requires access to the local network to establish VoIP connections";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Microphone usage is required for VOIP calls";
@@ -2350,7 +2358,7 @@
 				INFOPLIST_KEY_ITSEncryptionExportComplianceCode = "b5cb085f-772a-4a4f-8c77-5d1332b1f93f";
 				INFOPLIST_KEY_NSCalendarsUsageDescription = "Deprecated - Prior to iOS 17 full calendar access is required";
 				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Camera usage is required for video VOIP calls";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used to scan provisioning QR codes or take photos to send in messages.";
 				INFOPLIST_KEY_NSContactsUsageDescription = "Make calls with your friends";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "App requires access to the local network to establish VoIP connections";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Microphone usage is required for VOIP calls";

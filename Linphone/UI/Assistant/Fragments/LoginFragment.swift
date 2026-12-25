@@ -31,6 +31,7 @@ struct LoginFragment: View {
 	
 	@FocusState var isNameFocused: Bool
 	@FocusState var isPasswordFocused: Bool
+	@FocusState var isProvisioningUrlFocused: Bool
 	
 	@State private var isShowPopup = false
 	
@@ -49,14 +50,25 @@ struct LoginFragment: View {
 		NavigationView {
 			ZStack {
 				GeometryReader { geometry in
-					if #available(iOS 16.4, *) {
-						ScrollView(.vertical) {
-							innerScrollView(geometry: geometry)
+					ScrollViewReader { scrollProxy in
+						Group {
+							if #available(iOS 16.4, *) {
+								ScrollView(.vertical) {
+									innerScrollView(geometry: geometry)
+								}
+								.scrollBounceBehavior(.basedOnSize)
+							} else {
+								ScrollView(.vertical) {
+									innerScrollView(geometry: geometry)
+								}
+							}
 						}
-						.scrollBounceBehavior(.basedOnSize)
-					} else {
-						ScrollView(.vertical) {
-							innerScrollView(geometry: geometry)
+						.onChange(of: isProvisioningUrlFocused) { focused in
+							if focused {
+								withAnimation {
+									scrollProxy.scrollTo("assistant_apply_provisioning_url_button", anchor: .bottom)
+								}
+							}
 						}
 					}
 					
@@ -310,6 +322,79 @@ struct LoginFragment: View {
 						.stroke(Color.orangeMain500, lineWidth: 1)
 				)
 				.padding(.bottom)
+
+				// #61: Allow entering a provisioning URL manually (parity with Android #41)
+				Button(action: {
+					withAnimation {
+						accountLoginViewModel.toggleProvisioningUrlInput()
+					}
+				}, label: {
+					Text("assistant_enter_provisioning_url")
+						.default_text_style_orange_600(styleSize: 20)
+						.frame(height: 35)
+						.frame(maxWidth: .infinity)
+				})
+				.padding(.horizontal, 20)
+				.padding(.vertical, 10)
+				.cornerRadius(60)
+				.overlay(
+					RoundedRectangle(cornerRadius: 60)
+						.inset(by: 0.5)
+						.stroke(Color.orangeMain500, lineWidth: 1)
+				)
+				.padding(.bottom)
+				.accessibilityIdentifier("assistant_enter_provisioning_url_button")
+
+				if accountLoginViewModel.showProvisioningUrlInput {
+					TextField("assistant_provisioning_url_hint", text: $accountLoginViewModel.provisioningUrl)
+						.default_text_style(styleSize: 15)
+						.keyboardType(.URL)
+						.textContentType(.URL)
+						.autocapitalization(.none)
+						.disableAutocorrection(true)
+						.submitLabel(.go)
+						.disabled(accountLoginViewModel.provisioningInProgress || coreContext.assistantProvisioningInProgress)
+						.onAppear {
+							DispatchQueue.main.async {
+								isProvisioningUrlFocused = true
+							}
+						}
+						.onSubmit {
+							accountLoginViewModel.applyProvisioningUrl()
+						}
+						.padding(.horizontal, 20)
+						.padding(.vertical, 15)
+						.cornerRadius(60)
+						.overlay(
+							RoundedRectangle(cornerRadius: 60)
+								.inset(by: 0.5)
+								.stroke(isProvisioningUrlFocused ? Color.orangeMain500 : Color.gray200, lineWidth: 1)
+						)
+						.padding(.bottom, 12)
+						.focused($isProvisioningUrlFocused)
+						.accessibilityLabel(Text("assistant_enter_provisioning_url"))
+						.accessibilityIdentifier("assistant_provisioning_url_field")
+
+					Button(action: {
+						isProvisioningUrlFocused = false
+						accountLoginViewModel.applyProvisioningUrl()
+					}, label: {
+						Text((accountLoginViewModel.provisioningInProgress || coreContext.assistantProvisioningInProgress)
+							? "assistant_provisioning_url_applying"
+							: "assistant_provisioning_url_apply")
+							.default_text_style_white_600(styleSize: 20)
+							.frame(height: 35)
+							.frame(maxWidth: .infinity)
+					})
+					.padding(.horizontal, 20)
+					.padding(.vertical, 10)
+					.background(accountLoginViewModel.isApplyProvisioningUrlEnabled ? Color.orangeMain500 : Color.orangeMain100)
+					.cornerRadius(60)
+					.disabled(!accountLoginViewModel.isApplyProvisioningUrlEnabled)
+					.padding(.bottom)
+					.id("assistant_apply_provisioning_url_button")
+					.accessibilityIdentifier("assistant_apply_provisioning_url_button")
+				}
 				
 				if false { // AccelerateNetworks: third-party SIP account hidden
 				NavigationLink(isActive: $isLinkSIPActive, destination: {

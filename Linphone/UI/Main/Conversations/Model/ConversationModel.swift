@@ -32,8 +32,6 @@ class ConversationModel: ObservableObject, Identifiable {
 	
 	var isDisabledBecauseNotSecured: Bool = false
 
-	var supersedingChatPeer: Address?
-
 	static let TAG = "[Conversation Model]"
 	
 	let id: String
@@ -42,6 +40,11 @@ class ConversationModel: ObservableObject, Identifiable {
 	let isGroup: Bool
 	@Published var isReadOnly: Bool
 	@Published var subject: String
+
+	var displaySubtitle: String {
+		if isGroup { return "" }
+		return PhoneNumberDisplayFormatter.subtitleUnderName(displayName: subject, rawNumber: remoteSipUri) ?? ""
+	}
 	@Published var participantsAddress: [String] = []
 	@Published var isComposing: Bool
 	@Published var lastUpdateTime: time_t
@@ -95,9 +98,7 @@ class ConversationModel: ObservableObject, Identifiable {
 			self.isDisabledBecauseNotSecured = false
 		}
 
-		self.supersedingChatPeer = LinphoneUtils.getSupersedingChatPeer(chatRoom: chatRoom)
-
-		self.isReadOnly = chatRoom.isReadOnly || self.isDisabledBecauseNotSecured || self.supersedingChatPeer != nil
+		self.isReadOnly = chatRoom.isReadOnly || self.isDisabledBecauseNotSecured
 
 		let chatRoomParticipants = chatRoom.participants
 		let addressFriend = (chatRoomParticipants.first != nil && chatRoomParticipants.first!.address != nil)
@@ -114,9 +115,10 @@ class ConversationModel: ObservableObject, Identifiable {
 			if chatRoomParticipants.first != nil
 				&& chatRoomParticipants.first!.address != nil {
 				
+				let fallbackRaw = chatRoomParticipants.first!.address!.username ?? LinphoneUtils.stripSipScheme(chatRoomParticipants.first!.address!.asStringUriOnly())
 				subjectTmp = chatRoomParticipants.first!.address!.displayName != nil
 				? chatRoomParticipants.first!.address!.displayName!
-				: (chatRoomParticipants.first!.address!.username ?? String(chatRoomParticipants.first!.address!.asStringUriOnly().dropFirst(4)))
+				: (AppServices.corePreferences.hideSipAddresses ? PhoneNumberDisplayFormatter.formatForDisplay(fallbackRaw) : fallbackRaw)
 				
 			}
 		}
@@ -332,7 +334,7 @@ class ConversationModel: ObservableObject, Identifiable {
 					} else if lastMessage!.fromAddress!.username != nil {
 						fromAddressFriend = lastMessage!.fromAddress!.username! + ": "
 					} else {
-						fromAddressFriend = String(lastMessage!.fromAddress!.asStringUriOnly().dropFirst(4)) + ": "
+						fromAddressFriend = LinphoneUtils.stripSipScheme(lastMessage!.fromAddress!.asStringUriOnly()) + ": "
 					}
 				} else {
 					fromAddressFriend! += ": "

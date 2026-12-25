@@ -112,7 +112,7 @@ struct ConversationFragment: View {
 		conversationViewModel.participantConversationModel.filter {
 			mentionQuery.isEmpty
 			|| $0.name.localizedCaseInsensitiveContains(mentionQuery)
-			|| String($0.address.dropFirst(4).split(separator: "@").first ?? "").localizedCaseInsensitiveContains(mentionQuery)
+			|| String(LinphoneUtils.stripSipScheme($0.address).split(separator: "@").first ?? "").localizedCaseInsensitiveContains(mentionQuery)
 		}
 	}
 	
@@ -354,6 +354,14 @@ struct ConversationFragment: View {
 									.frame(maxWidth: .infinity, alignment: .leading)
 									.padding(.top, 4)
 									.lineLimit(1)
+
+								if let subtitle = (SharedMainViewModel.shared.displayedConversation ?? cachedConversation)?.displaySubtitle, !subtitle.isEmpty {
+									Text(subtitle)
+										.foregroundStyle(Color.grayMain2c500)
+										.default_text_style_300(styleSize: 12)
+										.frame(maxWidth: .infinity, alignment: .leading)
+										.lineLimit(1)
+								}
 								
 								if isMuted || conversationViewModel.ephemeralTime != NSLocalizedString("conversation_ephemeral_messages_duration_disabled", comment: "") || ((SharedMainViewModel.shared.displayedConversation?.encryptionEnabled ?? cachedConversation!.encryptionEnabled) == false && (SharedMainViewModel.shared.displayedConversation?.isEndToEndEncryptionAvailable ?? cachedConversation!.isEndToEndEncryptionAvailable) == true) {
 									HStack {
@@ -771,37 +779,6 @@ struct ConversationFragment: View {
 						.transition(.move(edge: .bottom))
 					}
 					
-					if let supersedingChatPeer = (SharedMainViewModel.shared.displayedConversation ?? cachedConversation)?.supersedingChatPeer, !isSearchVisible {
-						Button {
-							conversationViewModel.openSupersedingConversation(chatPeer: supersedingChatPeer)
-						} label: {
-							HStack(alignment: .center, spacing: 8) {
-								Image("arrow-right")
-									.renderingMode(.template)
-									.resizable()
-									.foregroundStyle(Color.grayMain2c600)
-									.frame(width: 20, height: 20)
-								VStack(alignment: .leading, spacing: 2) {
-									Text("conversation_warning_superseded_title")
-										.default_text_style_700(styleSize: 12)
-										.foregroundStyle(Color.grayMain2c600)
-									Text("conversation_warning_superseded_subtitle")
-										.default_text_style(styleSize: 12)
-										.foregroundStyle(Color.grayMain2c400)
-										.multilineTextAlignment(.leading)
-								}
-								Spacer()
-							}
-							.padding(10)
-							.overlay(
-								RoundedRectangle(cornerRadius: 15)
-									.stroke(Color.gray200, lineWidth: 1)
-							)
-							.padding(.horizontal, 15)
-							.padding(.vertical, 5)
-						}
-					}
-
                     if !(SharedMainViewModel.shared.displayedConversation?.isReadOnly ?? cachedConversation!.isReadOnly) && !isSearchVisible {
 						if conversationViewModel.messageToReply != nil {
 							ZStack(alignment: .top) {
@@ -1108,7 +1085,7 @@ struct ConversationFragment: View {
 										ForEach(filteredParticipants, id: \.id) { participant in
 											Button {
 												messageText = String(messageText.dropLast(mentionQuery.count))
-												messageText.append((participant.address.dropFirst(4).split(separator: "@").first ?? "") + " ")
+												messageText.append((LinphoneUtils.stripSipScheme(participant.address).split(separator: "@").first ?? "") + " ")
 											} label: {
 												HStack {
 													Avatar(contactAvatarModel: participant, avatarSize: 40)

@@ -24,6 +24,8 @@ import linphonesw
 class MDMManagerTests: XCTestCase {
 
 	private let managedKey = "com.apple.configuration.managed"
+	private var suiteName: String!
+	private var testDefaults: UserDefaults!
 	private let dummyRootCa = """
 	-----BEGIN CERTIFICATE-----
 	MIIDdummyTESTCERTIFICATEVALUEForUnitTestsOnly1234567890abcdefABCDEF
@@ -32,23 +34,22 @@ class MDMManagerTests: XCTestCase {
 
 	override func setUp() {
 		super.setUp()
-		UserDefaults.standard.removeObject(forKey: managedKey)
-		UserDefaults.standard.removeObject(forKey: "MDMManager.hasMDMConfig")
-		UserDefaults.standard.removeObject(forKey: "MDMManager.lastXMLConfigSHA256")
-		UserDefaults.standard.removeObject(forKey: "MDMManager.lastCoreConfigSHA256")
+		suiteName = "MDMManagerTests.\(UUID().uuidString)"
+		testDefaults = UserDefaults(suiteName: suiteName)!
 	}
 
 	override func tearDown() {
-		UserDefaults.standard.removeObject(forKey: managedKey)
-		UserDefaults.standard.removeObject(forKey: "MDMManager.hasMDMConfig")
-		UserDefaults.standard.removeObject(forKey: "MDMManager.lastXMLConfigSHA256")
-		UserDefaults.standard.removeObject(forKey: "MDMManager.lastCoreConfigSHA256")
+		if let suiteName = suiteName {
+			UserDefaults.standard.removePersistentDomain(forName: suiteName)
+		}
+		testDefaults = nil
+		suiteName = nil
 		super.tearDown()
 	}
 
 	func testApplyMdmConfigSetsRootCa() throws {
 		let mdmConfig: [String: Any] = ["rootCa": dummyRootCa]
-		UserDefaults.standard.set(mdmConfig, forKey: managedKey)
+		testDefaults.set(mdmConfig, forKey: managedKey)
 
 		let config = Config.newForSharedCore(
 			appGroupId: Bundle.main.object(forInfoDictionaryKey: "APP_GROUP_NAME") as? String ?? "group.test",
@@ -57,13 +58,14 @@ class MDMManagerTests: XCTestCase {
 		)
 
 		let core = try Factory.Instance.createCoreWithConfig(config: config!, systemContext: nil)
+		let manager = MDMManager(userDefaults: testDefaults)
 
-		let appliedExpectation = expectation(forNotification: MDMManager.configurationAppliedNotification, object: nil) { notification in
+		let appliedExpectation = expectation(forNotification: MDMManager.configurationAppliedNotification, object: manager) { notification in
 			guard let config = notification.userInfo?["config"] as? [String: Any] else { return false }
 			return (config["rootCa"] as? String) == self.dummyRootCa
 		}
 
-		MDMManager.shared.applyMdmConfigToCore(core: core)
+		manager.applyMdmConfigToCore(core: core)
 
 		wait(for: [appliedExpectation], timeout: 5)
 

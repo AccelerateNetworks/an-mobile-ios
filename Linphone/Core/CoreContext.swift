@@ -106,6 +106,21 @@ class CoreContext: ObservableObject {
 	@Published var coreHasStartedOnce: Bool = false
 	@Published var coreIsStarted: Bool = false // published for the view layer; doOnCoreQueue no longer gates on this
 	@Published var codeScannerIsOpen: Bool = false
+	@Published var assistantProvisioningInProgress: Bool = false
+
+	/// Pure predicate shared by `RootView` and `HelpFragment` (#61): keeps the assistant
+	/// mounted while a manually entered provisioning link restarts the Core (when `coreIsStarted`
+	/// transiently drops to `false` with zero accounts).
+	static func shouldShowAssistant(
+		coreIsStarted: Bool,
+		accountsEmpty: Bool,
+		codeScannerIsOpen: Bool,
+		assistantProvisioningInProgress: Bool,
+		displayProfileMode: Bool
+	) -> Bool {
+		((codeScannerIsOpen || assistantProvisioningInProgress || coreIsStarted) && accountsEmpty)
+			|| displayProfileMode
+	}
 	@Published var accounts: [AccountModel] = []
 	@Published var shortcuts: [ShortcutModel] = []
 	var mCore: Core!
@@ -119,6 +134,8 @@ class CoreContext: ObservableObject {
 	private var mCoreDelegate: CoreDelegate!
 	// Open once the core has started and callers dispatch directly; closed (deferring) otherwise.
 	private let dispatchGate = DeferredDispatchGate<Core>()
+	/// Verifies registered `pn-prid` syntax after `.Ok` and performs bounded self-healing (#54). Must run on coreQueue.
+	private let pushPridCoordinator = PushPridHealCoordinator()
 	/// Bumped on every foreground entry (on coreQueue) so a deferred background stop can tell it is stale.
 	private var foregroundGeneration = 0
 	private static let registerSettleAttempts = 20 // x 0.25 s
@@ -169,7 +186,6 @@ class CoreContext: ObservableObject {
 				startCore = true
 			}
 			AppServices.resetConfig()
-			self.mCore.config?.reload()
 			if startCore {
 				try?core.start()
 			}
@@ -371,6 +387,11 @@ class CoreContext: ObservableObject {
 			
 			self.mCoreDelegate = CoreDelegateStub(onGlobalStateChanged: { (core: Core, state: GlobalState, _: String) in
 				if state == GlobalState.On {
+					if let dbPath = ConversationAliasMerger.defaultDatabasePath(appGroupId: SharedMainViewModel.appGroupName) {
+						// Core has opened the merged DB and loaded chat rooms; delete the short-lived backup.
+						_ = core.chatRooms
+						ConversationAliasMerger.cleanupBackup(dbPath: dbPath)
+					}
 #if DEBUG
 					let pushEnvironment = ".dev"
 #else
@@ -410,6 +431,7 @@ class CoreContext: ObservableObject {
 					}
 					
 					coreQueue.async {
+						self.pushPridCoordinator.beginCoreStartCycle()
 						self.startDispatch()
 					}
 					
@@ -569,6 +591,8 @@ class CoreContext: ObservableObject {
 					if self.mCore.consolidatedPresence !=  ConsolidatedPresence.Online {
 						self.updatePresence(core: self.mCore, presence: ConsolidatedPresence.Online)
 					}
+
+					self.verifyRegisteredPushPrid(core: core, account: account)
 				case .Cleared:
 					Log.info("[CoreContext][onAccountRegistrationStateChanged] Account \(account.displayName()) registration was cleared.")
 				case .Failed:
@@ -655,7 +679,21 @@ class CoreContext: ObservableObject {
 			self.mCore.addDelegate(delegate: self.mCoreDelegate)
 			
 			self.mCore.autoIterateEnabled = true
-			
+
+			if let dbPath = ConversationAliasMerger.defaultDatabasePath(appGroupId: SharedMainViewModel.appGroupName) {
+				let scheme = self.mCore.config?.getString(section: "app", key: "chat_peer_scheme", defaultString: "sip") ?? "sip"
+				do {
+					let result = try ConversationAliasMerger.runForIOS(dbPath: dbPath, preferredScheme: scheme)
+					if result.mergedRooms > 0 || result.renamedRooms > 0 {
+						Log.info("[CoreContext] ConversationAliasMerger merged=\(result.mergedRooms) renamed=\(result.renamedRooms) deduped=\(result.dedupedMessages)")
+					} else if result.skipped {
+						Log.info("[CoreContext] ConversationAliasMerger skipped (\(result.skipReason ?? ""))")
+					}
+				} catch {
+					Log.error("[CoreContext] ConversationAliasMerger failed (rolled back cleanly): \(error)")
+				}
+			}
+
 			try? self.mCore.start()
 		}
 	}
@@ -670,7 +708,8 @@ class CoreContext: ObservableObject {
 	/// misc/config-uri is written before the fetch, so the previous value is
 	/// restored if the attempt fails, otherwise a bad URL is retried on every start.
 	/// Must run on the core queue, and not from inside a Core callback, as it stops the Core.
-	func applyRemoteProvisioning(core: Core, url: String) {
+	@discardableResult
+	func applyRemoteProvisioning(core: Core, url: String) -> Bool {
 		let previous = core.provisioningUri
 		// Armed before the URI is written so that it's never on disk without its rollback.
 		// If an attempt is already pending, keep the URI from before it, the pending one isn't confirmed
@@ -691,7 +730,7 @@ class CoreContext: ObservableObject {
 			DispatchQueue.main.async {
 				ToastViewModel.shared.show("Failed_remote_provisioning_bad_uri")
 			}
-			return
+			return false
 		}
 
 		// Flush now, the app may well be killed while the fetch is in flight
@@ -700,8 +739,10 @@ class CoreContext: ObservableObject {
 		core.stop()
 		do {
 			try core.start()
+			return true
 		} catch {
 			Log.error("[CoreContext] Unable to restart Core after setting remote provisioning URI: \(error)")
+			return false
 		}
 	}
 
@@ -828,6 +869,82 @@ class CoreContext: ObservableObject {
 		completion()
 	}
 	
+	func recordRemotePushTokenForwarded(_ token: String) {
+		dispatchPrecondition(condition: .onQueue(coreQueue))
+		pushPridCoordinator.recordRemoteTokenForwarded(token)
+	}
+
+	/// Inspects the account-level push parameters registered after `.Ok` and logs a safely
+	/// redacted diagnostic (and performs at most one deferred, bounded remote-token re-apply
+	/// per start cycle when a remote-healable `pn-prid` defect is detected) (#54).
+	/// Must run on coreQueue.
+	private func verifyRegisteredPushPrid(core: Core, account: Account) {
+		dispatchPrecondition(condition: .onQueue(coreQueue))
+		guard core.pushNotificationEnabled, let params = account.params else { return }
+		let voipAllowed = params.pushNotificationAllowed
+		let remoteAllowed = params.remotePushNotificationAllowed
+		guard voipAllowed || remoteAllowed else { return }
+
+		// Read ONLY the account-level pn-prid (what the account's REGISTER actually carried);
+		// never fall back to core.pushNotificationConfig?.prid which can hold non-wire state.
+		let accountPrid = params.pushNotificationConfig?.prid
+		let knownVoipLen = core.pushNotificationConfig?.voipToken?.count ?? 0
+		let knownRemoteLen = core.pushNotificationConfig?.remoteToken?.count ?? 0
+		let hasAnyKnownToken = knownVoipLen > 0 || knownRemoteLen > 0
+		let accountKey = params.identityAddress?.asStringUriOnly() ?? account.displayName()
+
+		let action = pushPridCoordinator.evaluate(
+			accountKey: accountKey,
+			prid: accountPrid,
+			voipAllowed: voipAllowed,
+			remoteAllowed: remoteAllowed,
+			pushEnabled: core.pushNotificationEnabled,
+			hasAnyKnownToken: hasAnyKnownToken
+		)
+		let redactedPrid = PushPridValidator.redactForLog(accountPrid)
+		let meta = "(\(redactedPrid), forwardedInCycle=\(actionMetaForwarded(action)), "
+			+ "allowVoip=\(voipAllowed), allowRemote=\(remoteAllowed), "
+			+ "knownVoipLen=\(knownVoipLen), knownRemoteLen=\(knownRemoteLen))"
+
+		switch action {
+		case .none:
+			return
+		case .reapplyRemoteTokenAndRefresh(let token, let reason, _):
+			Log.error(
+				"[CoreContext][pn-prid] \(reason) for \(account.displayName()) \(meta); "
+				+ "scheduling deferred remote push token re-apply."
+			)
+			coreQueue.async { [weak self] in
+				guard let self = self, self.mCore.globalState == .On else { return }
+				self.mCore.didRegisterForRemotePushWithStringifiedToken(deviceTokenStr: token + ":remote")
+				if account.params?.pushNotificationConfig?.prid == accountPrid {
+					self.mCore.refreshRegisters()
+				}
+			}
+		case .logHealDidNotClear(let reason, _):
+			Log.error(
+				"[CoreContext][pn-prid] \(reason) for \(account.displayName()) \(meta); "
+				+ "prior remote token self-heal did not clear defect (no further re-REGISTER will be attempted this cycle)."
+			)
+		case .logOnly(let reason, _):
+			Log.error(
+				"[CoreContext][pn-prid] \(reason) for \(account.displayName()) \(meta); "
+				+ "logged only (not eligible for remote-token self-heal or no remote token known)."
+			)
+		}
+	}
+
+	private func actionMetaForwarded(_ action: PushPridRemediationAction) -> Bool {
+		switch action {
+		case .none:
+			return false
+		case .logOnly(_, let forwarded),
+			 .logHealDidNotClear(_, let forwarded),
+			 .reapplyRemoteTokenAndRefresh(_, _, let forwarded):
+			return forwarded
+		}
+	}
+
 	func crashForCrashlytics() {
 		fatalError("Crashing app to test crashlytics")
 	}
@@ -960,6 +1077,28 @@ class CoreContext: ObservableObject {
 			
 			UserDefaults.standard.set("6.2.0", forKey: "lastMigrationVersion")
 		}
+
+		// Seed +6 dB mic gain default once for existing installs without overwriting user adjustments (#38),
+		// and replace legacy Belledonne update-check URLs with Accelerate Networks' server (#29 / #8).
+		doOnCoreQueueCoreStarted { core in
+			if AudioGainConfig.seedDefaultMicGainIfUnset(core: core) {
+				Log.info("[CoreContext] Seeded default mic_gain_db=[\(AudioGainConfig.defaultMicGainDb)] dB")
+			}
+			if let config = core.config {
+				if CorePreferences.migrateLegacyUpdateCheckServerUrl(config: config) {
+					Log.info("[CoreContext] Replaced legacy update check server URL with Accelerate Networks server")
+				}
+				if CorePreferences.clearLegacyBelledonneServerDefaults(config: config) {
+					Log.info("[CoreContext] Cleared legacy Belledonne server defaults (rls_uri / account_creator / contacts_filter)")
+				}
+			}
+			for friendList in core.friendsLists {
+				if let rlsDomain = friendList.rlsAddress?.domain?.lowercased(), rlsDomain == "sip.linphone.org" {
+					Log.info("[CoreContext] Removing legacy Belledonne RLS URI from friend list [\(friendList.displayName ?? "")]")
+					friendList.rlsAddress = nil
+				}
+			}
+		}
 	}
 	
 	func runMigration600() {
@@ -967,7 +1106,7 @@ class CoreContext: ObservableObject {
 		self.mCore.config!.setBool(section: "sip", key: "deliver_imdn", value: false)
 		self.mCore.config!.setString(section: "misc", key: "log_collection_upload_server_url", value: "https://files.linphone.org:443/http-file-transfer-server/hft.php")
 		self.mCore.config!.setString(section: "misc", key: "file_transfer_server_url", value: "https://files.linphone.org:443/http-file-transfer-server/hft.php")
-		self.mCore.config!.setString(section: "misc", key: "version_check_url_root", value: "https://download.linphone.org/releases")
+		self.mCore.config!.setString(section: "misc", key: "version_check_url_root", value: CorePreferences.anUpdateCheckServerUrl)
 		
 		self.mCore.imdnToEverybodyThreshold = 1
 		self.imdnToEverybodyThreshold = self.mCore.imdnToEverybodyThreshold == 1
@@ -1042,16 +1181,33 @@ enum AppServices {
 			do {
 				try FileManager.default.createDirectory(at: rcDir, withIntermediateDirectories: true)
 				if let pathToDefaultConfig = Bundle.main.path(forResource: "linphonerc-default", ofType: nil) {
-					if FileManager.default.fileExists(atPath: rcFileUrl.path) {
-						try FileManager.default.removeItem(at: rcFileUrl)
-					}
-					try FileManager.default.copyItem(at: URL(fileURLWithPath: pathToDefaultConfig), to: rcFileUrl)
-					Log.info("Successfully copied linphonerc-default configuration")
 					configLock.lock()
-					_config = nil
+					let existingConfig = _config
 					configLock.unlock()
-					let _ = configIfAvailable
-					corePreferences = CorePreferences(config: config)
+
+					let replaceFile: () throws -> Void = {
+						if FileManager.default.fileExists(atPath: rcFileUrl.path) {
+							try FileManager.default.removeItem(at: rcFileUrl)
+						}
+						try FileManager.default.copyItem(at: URL(fileURLWithPath: pathToDefaultConfig), to: rcFileUrl)
+						Log.info("Successfully copied linphonerc-default configuration")
+					}
+
+					if let existingConfig = existingConfig {
+						// Keep the single shared Config and CorePreferences instances (#72):
+						// replacing _config or corePreferences splits settings from mCore.config
+						// and avoids reassigning static corePreferences off the main thread.
+						try reloadConfigInPlace(
+							config: existingConfig,
+							preferences: corePreferences,
+							userConfigPath: rcFileUrl.path,
+							factoryConfigPath: FileUtil.bundleFilePath("linphonerc-factory"),
+							replaceFile: replaceFile
+						)
+					} else {
+						try replaceFile()
+						let _ = configIfAvailable
+					}
 				}
 			} catch let error {
 				Log.error("Failed to copy default linphonerc file: \(error.localizedDescription)")
@@ -1059,7 +1215,30 @@ enum AppServices {
 		}
 	}
 
-	static var corePreferences = CorePreferences(config: config)
+	/// Replaces the backing config file on disk and reloads the existing `Config` and
+	/// `CorePreferences` in place so callers and `Core` continue sharing one `Config` (#72).
+	/// Re-applies `linphonerc-factory` (which `config.reload()` clears) followed by the user
+	/// config file so `user > factory` precedence matches initial construction.
+	static func reloadConfigInPlace(
+		config: Config,
+		preferences: CorePreferences,
+		userConfigPath: String? = nil,
+		factoryConfigPath: String? = nil,
+		replaceFile: () throws -> Void
+	) throws {
+		try replaceFile()
+		config.reload()
+		if let factoryConfigPath = factoryConfigPath, !factoryConfigPath.isEmpty {
+			try config.readFile(filename: factoryConfigPath)
+		}
+		if let userConfigPath = userConfigPath, !userConfigPath.isEmpty {
+			try config.readFile(filename: userConfigPath)
+		}
+		preferences.reloadFromConfig()
+	}
+
+	// Note: never access `corePreferences` while holding `configLock` (lazy init reads `config`).
+	static let corePreferences = CorePreferences(config: config)
 }
 
 // swiftlint:enable line_length

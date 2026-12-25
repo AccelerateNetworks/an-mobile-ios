@@ -43,9 +43,8 @@ class PermissionManager: ObservableObject {
 			
 			dispatchGroup.enter()
 			self.microphoneRequestPermission()
-			// No photo library prompt here (#9): attachments and avatars use PHPickerViewController,
-			// which needs no library permission, and onboarding never explained this one.
-			self.cameraRequestPermission()
+			// No photo library or camera prompt here (#9): attachments/avatars use PHPickerViewController
+			// (no library permission) and camera access is deferred until QR code scanning or taking a photo.
 			if AppServices.corePreferences.importNativeContacts {
 				self.contactsRequestPermission(group: dispatchGroup)
 			} else {
@@ -159,8 +158,18 @@ class PermissionManager: ObservableObject {
 		}
 	}
 	
+	/// Pure decision helper for onboarding completion (#9): camera and photo library are
+	/// requested on demand rather than blocking onboarding.
+	static func allOnboardingPermissionsRequested(
+		micDetermined: Bool,
+		contactsNeeded: Bool,
+		contactsDetermined: Bool,
+		notificationsDetermined: Bool
+	) -> Bool {
+		return micDetermined && (!contactsNeeded || contactsDetermined) && notificationsDetermined
+	}
+
 	func havePermissionsAlreadyBeenRequested() {
-		let cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
 		let micStatus = AVAudioSession.sharedInstance().recordPermission
 		let contactsStatus = CNContactStore.authorizationStatus(for: .contacts)
 		let contactsNeeded = AppServices.corePreferences.importNativeContacts
@@ -175,10 +184,12 @@ class PermissionManager: ObservableObject {
 		}
 		
 		notifGroup.notify(queue: .main) {
-			let allAlreadyRequested = cameraStatus != .notDetermined &&
-									  micStatus != .undetermined &&
-									  (!contactsNeeded || contactsStatus != .notDetermined) &&
-									  notifStatus != .notDetermined
+			let allAlreadyRequested = Self.allOnboardingPermissionsRequested(
+				micDetermined: micStatus != .undetermined,
+				contactsNeeded: contactsNeeded,
+				contactsDetermined: contactsStatus != .notDetermined,
+				notificationsDetermined: notifStatus != .notDetermined
+			)
 			
 			if allAlreadyRequested {
 				self.allPermissionsHaveBeenDisplayed = true

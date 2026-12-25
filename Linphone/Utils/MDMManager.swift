@@ -32,27 +32,33 @@ class MDMManager {
 	private static let lastXMLConfigSHA256Key = "MDMManager.lastXMLConfigSHA256"
 	private static let lastCoreConfigSHA256Key = "MDMManager.lastCoreConfigSHA256"
 
+	private let userDefaults: UserDefaults
+
+	init(userDefaults: UserDefaults = .standard) {
+		self.userDefaults = userDefaults
+	}
+
 	private var hasMDMConfig: Bool {
-		get { UserDefaults.standard.bool(forKey: MDMManager.hasMDMConfigKey) }
+		get { userDefaults.bool(forKey: MDMManager.hasMDMConfigKey) }
 		set {
-			guard UserDefaults.standard.bool(forKey: MDMManager.hasMDMConfigKey) != newValue else { return }
-			UserDefaults.standard.set(newValue, forKey: MDMManager.hasMDMConfigKey)
+			guard userDefaults.bool(forKey: MDMManager.hasMDMConfigKey) != newValue else { return }
+			userDefaults.set(newValue, forKey: MDMManager.hasMDMConfigKey)
 		}
 	}
 
 	private var lastXMLConfigSHA256: String? {
-		get { UserDefaults.standard.string(forKey: MDMManager.lastXMLConfigSHA256Key) }
+		get { userDefaults.string(forKey: MDMManager.lastXMLConfigSHA256Key) }
 		set {
-			guard UserDefaults.standard.string(forKey: MDMManager.lastXMLConfigSHA256Key) != newValue else { return }
-			UserDefaults.standard.set(newValue, forKey: MDMManager.lastXMLConfigSHA256Key)
+			guard userDefaults.string(forKey: MDMManager.lastXMLConfigSHA256Key) != newValue else { return }
+			userDefaults.set(newValue, forKey: MDMManager.lastXMLConfigSHA256Key)
 		}
 	}
 
 	private var lastCoreConfigSHA256: String? {
-		get { UserDefaults.standard.string(forKey: MDMManager.lastCoreConfigSHA256Key) }
+		get { userDefaults.string(forKey: MDMManager.lastCoreConfigSHA256Key) }
 		set {
-			guard UserDefaults.standard.string(forKey: MDMManager.lastCoreConfigSHA256Key) != newValue else { return }
-			UserDefaults.standard.set(newValue, forKey: MDMManager.lastCoreConfigSHA256Key)
+			guard userDefaults.string(forKey: MDMManager.lastCoreConfigSHA256Key) != newValue else { return }
+			userDefaults.set(newValue, forKey: MDMManager.lastCoreConfigSHA256Key)
 		}
 	}
 
@@ -62,7 +68,7 @@ class MDMManager {
 
 	func managedConfigChangedSinceLastCheck() -> Bool {
 		let signature: String
-		if let mdmConfig = UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed") {
+		if let mdmConfig = userDefaults.dictionary(forKey: "com.apple.configuration.managed") {
 			signature = sha256Hash(of: mdmConfig)
 		} else {
 			signature = ""
@@ -73,7 +79,7 @@ class MDMManager {
 	}
 
 	func loadXMLConfigFromMdm(config: Config) {
-		guard let mdmConfig = UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed"),
+		guard let mdmConfig = userDefaults.dictionary(forKey: "com.apple.configuration.managed"),
 			  let xmlConfig = mdmConfig["xmlConfig"] as? String else {
 			lastXMLConfigSHA256 = nil
 			return
@@ -104,7 +110,7 @@ class MDMManager {
 
 		loadXMLConfigFromMdm(config: core.config!)
 
-		guard let mdmConfig = UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed") else {
+		guard let mdmConfig = userDefaults.dictionary(forKey: "com.apple.configuration.managed") else {
 			if hasMDMConfig {
 				Log.info("[MDMManager] Managed configuration was removed")
 				lastXMLConfigSHA256 = nil

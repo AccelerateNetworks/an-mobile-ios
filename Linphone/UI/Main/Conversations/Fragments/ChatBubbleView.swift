@@ -1021,7 +1021,7 @@ struct DynamicLinkText: View {
 		// Mention
 		if isMention(word),
 		   let participant = participantConversationModel.first(
-				where: { ($0.address.dropFirst(4).split(separator: "@").first ?? "") == word.dropFirst() }
+				where: { (LinphoneUtils.stripSipScheme($0.address).split(separator: "@").first ?? "") == word.dropFirst() }
 		   ),
 		   let mentionURL = URL(string: "linphone-mention://\(participant.address)")
 		{

@@ -65,6 +65,7 @@ class SharedMainViewModel: ObservableObject {
 	@Published var disableChatFeature: Bool = false
 	@Published var disableMeetingFeature: Bool = false
 	@Published var doNotDisturb: Bool = false
+	private var didResetDoNotDisturbForUITest: Bool = false
 	
 	let welcomeViewKey = "welcome_view"
 	let generalTermsKey = "general_terms"
@@ -289,9 +290,29 @@ class SharedMainViewModel: ObservableObject {
 	
 	func updateDoNotDisturb() {
 		CoreContext.shared.doOnCoreQueue { _ in
+			#if DEBUG
+			if ProcessInfo.processInfo.arguments.contains("--uitest-reset-dnd") && !self.didResetDoNotDisturbForUITest {
+				self.didResetDoNotDisturbForUITest = true
+				AppServices.corePreferences.doNotDisturb = false
+			}
+			#endif
 			let doNotDisturbTmp = AppServices.corePreferences.doNotDisturb
 			DispatchQueue.main.async {
 				self.doNotDisturb = doNotDisturbTmp
+			}
+		}
+	}
+
+	/// Turns Do not disturb off directly from the main-screen banner (#22 / Dec 10 decision 3.4).
+	func disableDoNotDisturb() {
+		self.doNotDisturb = false
+		CoreContext.shared.doOnCoreQueue { _ in
+			if AppServices.corePreferences.doNotDisturb {
+				AppServices.corePreferences.doNotDisturb = false
+				Log.info("[SharedMainViewModel] Do not disturb turned off from main-screen banner")
+			}
+			DispatchQueue.main.async {
+				self.doNotDisturb = false
 			}
 		}
 	}

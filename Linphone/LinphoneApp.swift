@@ -78,6 +78,7 @@ extension CoreContext: RemotePushTokenSink {
 	func deliverRemotePushToken(_ token: String, completion: @escaping () -> Void) {
 		doOnCoreQueue { core in
 			Log.info("Forwarding remote push token to core")
+			self.recordRemotePushTokenForwarded(token)
 			core.didRegisterForRemotePushWithStringifiedToken(deviceTokenStr: token + ":remote")
 			DispatchQueue.main.async {
 				completion()
@@ -155,7 +156,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 	func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
 		let userInfo = response.notification.request.content.userInfo
 		
-		if let callId = userInfo["CallId"] as? String, let peerAddr = userInfo["peer_addr"] as? String, let localAddr = userInfo["local_addr"] as? String {
+		if let callId = userInfo["CallId"] as? String, let rawPeerAddr = userInfo["peer_addr"] as? String, let localAddr = userInfo["local_addr"] as? String {
+			let peerAddr = ConversationAliasMerger.resolvePeerAlias(rawPeerAddr)
 			if self.navigationManager != nil {
 				self.navigationManager!.selectedCallId = callId
 				self.navigationManager!.peerAddr = peerAddr
@@ -175,7 +177,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 		let userInfo = notification.request.content.userInfo
 		Log.info("Received push notification in foreground, payload= \(userInfo)")
 		
-		let strPeerAddr = userInfo["peer_addr"] as? String
+		let rawPeerAddr = userInfo["peer_addr"] as? String
+		let strPeerAddr = rawPeerAddr.map { ConversationAliasMerger.resolvePeerAlias($0) }
 		if strPeerAddr == nil {
 			guard let coreContext = coreContext else {
 				completionHandler([.banner, .sound])
@@ -358,13 +361,43 @@ struct AppView: View {
 	}
 }
 
+/// Single-slot last-URL-wins deferral for deep links arriving before Core starts (#51).
+/// Kept distinct from `CoreContext.doOnCoreQueue` (FIFO queue) and `RemotePushTokenForwarder`
+/// (conditional-clear push token) because replaying multiple queued URLs back-to-back would
+/// place duplicate calls or apply two provisioning configs in sequence.
+struct PendingURLSlot {
+	private(set) var pending: URL?
+
+	/// Stores `url`, returning any previously unreplayed URL that was overwritten.
+	@discardableResult
+	mutating func store(_ url: URL) -> URL? {
+		let overwritten = pending
+		pending = url
+		return overwritten
+	}
+
+	/// Consumes and returns the pending URL once, clearing the slot.
+	mutating func take() -> URL? {
+		let url = pending
+		pending = nil
+		return url
+	}
+}
+
 struct RootView: View {
 	@ObservedObject var coreContext: CoreContext
 	@ObservedObject var telecomManager: TelecomManager
 	@ObservedObject var sharedMainViewModel: SharedMainViewModel
 	@ObservedObject var navigationManager: NavigationManager
-	@State private var pendingURL: URL?
+	@State private var pendingURLSlot = PendingURLSlot()
 	let appDelegate: AppDelegate
+
+	private func flushPendingURLIfReady() {
+		// Preserve upstream timing: do not replay deferred deep links behind WelcomeView.
+		guard coreContext.coreIsStarted, !showWelcome, let url = pendingURLSlot.take() else { return }
+		Log.info("[RootView] Replaying deferred URL (scheme=\(url.scheme ?? "none"))")
+		URIHandler.handleURL(url: url)
+	}
 
 	var body: some View {
 		Group {
@@ -385,39 +418,31 @@ struct RootView: View {
 					.onAppear {
 						appDelegate.attach(coreContext: coreContext)
 					}
-					
-					if coreContext.coreIsStarted {
-						   VStack {} // Force trigger .onAppear
-							   .onAppear {
-								   if let url = pendingURL {
-									   URIHandler.handleURL(url: url)
-									   pendingURL = nil
-								   }
-							   }
-					   }
 				} else {
 					ZStack {
 						MainViewSwitcher(
 							coreContext: coreContext,
 							navigationManager: navigationManager,
 							sharedMainViewModel: sharedMainViewModel,
-							pendingURL: $pendingURL,
 							appDelegate: appDelegate
 						)
-						
-						if coreContext.coreIsStarted {
-							VStack {} // Force trigger .onAppear
-								.onAppear {
-									if let url = pendingURL {
-										URIHandler.handleURL(url: url)
-										pendingURL = nil
-									}
-								}
-						}
 					}
 				}
 			} else {
 				SplashScreen()
+			}
+		}
+		.onAppear {
+			flushPendingURLIfReady()
+		}
+		.onChange(of: coreContext.coreIsStarted) { started in
+			if started {
+				flushPendingURLIfReady()
+			}
+		}
+		.onChange(of: sharedMainViewModel.welcomeViewDisplayed) { displayed in
+			if displayed {
+				flushPendingURLIfReady()
 			}
 		}
 		.onOpenURL { url in
@@ -426,8 +451,12 @@ struct RootView: View {
 			}
 			if coreContext.coreIsStarted {
 				URIHandler.handleURL(url: url)
+			} else if let replaced = pendingURLSlot.store(url) {
+				Log.warn(
+					"[RootView] Overwriting unreplayed deferred URL (previous scheme=\(replaced.scheme ?? "none"), new scheme=\(url.scheme ?? "none"))"
+				)
 			} else {
-				pendingURL = url
+				Log.info("[RootView] Deferring URL until core starts (scheme=\(url.scheme ?? "none"))")
 			}
 		}
 		.onContinueUserActivity("INStartCallIntent") { activity in
@@ -454,9 +483,13 @@ struct RootView: View {
 	}
 
 	var showAssistant: Bool {
-		(coreContext.codeScannerIsOpen && coreContext.accounts.isEmpty)
-		|| (coreContext.coreIsStarted && coreContext.accounts.isEmpty)
-		|| sharedMainViewModel.displayProfileMode
+		CoreContext.shouldShowAssistant(
+			coreIsStarted: coreContext.coreIsStarted,
+			accountsEmpty: coreContext.accounts.isEmpty,
+			codeScannerIsOpen: coreContext.codeScannerIsOpen,
+			assistantProvisioningInProgress: coreContext.assistantProvisioningInProgress,
+			displayProfileMode: sharedMainViewModel.displayProfileMode
+		)
 	}
 }
 
@@ -464,7 +497,6 @@ struct MainViewSwitcher: View {
 	let coreContext: CoreContext
 	let navigationManager: NavigationManager
 	let sharedMainViewModel: SharedMainViewModel
-	@Binding var pendingURL: URL?
 	let appDelegate: AppDelegate
 	@ObservedObject private var colors = ColorProvider.shared
 

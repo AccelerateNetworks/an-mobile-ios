@@ -39,6 +39,7 @@ class CallViewModel: ObservableObject {
 	@Published var direction: Call.Dir = .Outgoing
 	@Published var remoteAddressString: String = ""
 	@Published var remoteAddressCleanedString: String = ""
+	@Published var displaySubtitle: String = ""
 	@Published var remoteAddress: Address?
 	@Published var avatarModel: ContactAvatarModel?
 	@Published var micMutted: Bool = false
@@ -361,7 +362,7 @@ class CallViewModel: ObservableObject {
 				
 				let remoteAddressTmp = self.currentCall!.remoteAddress!.clone()
 				
-				let remoteAddressStringTmp = remoteAddressTmp != nil ? String(remoteAddressTmp!.asStringUriOnly().dropFirst(4)) : ""
+				let remoteAddressStringTmp = remoteAddressTmp != nil ? LinphoneUtils.stripSipScheme(remoteAddressTmp!.asStringUriOnly()) : ""
 				
 				remoteAddressTmp!.clean()
 				
@@ -379,9 +380,12 @@ class CallViewModel: ObservableObject {
 						if self.currentCall!.remoteAddress!.displayName != nil {
 							displayNameTmp = self.currentCall!.remoteAddress!.displayName!
 						} else if self.currentCall!.remoteAddress!.username != nil && displayNameTmp.isEmpty {
-							displayNameTmp = self.currentCall!.remoteAddress!.username!
+							let rawUser = self.currentCall!.remoteAddress!.username!
+							displayNameTmp = AppServices.corePreferences.hideSipAddresses
+								? PhoneNumberDisplayFormatter.formatForDisplay(rawUser)
+								: rawUser
 						} else if displayNameTmp.isEmpty {
-							displayNameTmp = String(self.currentCall!.remoteAddress!.asStringUriOnly().dropFirst(4))
+							displayNameTmp = LinphoneUtils.stripSipScheme(self.currentCall!.remoteAddress!.asStringUriOnly())
 						}
 					}
 					
@@ -424,10 +428,23 @@ class CallViewModel: ObservableObject {
 					chatEnabledTmp = true
 				}
 				
+				let displaySubtitleTmp: String
+				if self.currentCall?.conference != nil {
+					displaySubtitleTmp = AppServices.corePreferences.hideSipAddresses ? "" : remoteAddressCleanedStringTmp
+				} else if AppServices.corePreferences.hideSipAddresses {
+					displaySubtitleTmp = PhoneNumberDisplayFormatter.subtitleUnderName(
+						displayName: displayNameTmp,
+						rawNumber: remoteAddressTmp?.asStringUriOnly()
+					) ?? ""
+				} else {
+					displaySubtitleTmp = remoteAddressCleanedStringTmp
+				}
+
 				DispatchQueue.main.async {
 					self.direction = directionTmp
 					self.remoteAddressString = remoteAddressStringTmp
 					self.remoteAddressCleanedString = remoteAddressCleanedStringTmp
+					self.displaySubtitle = displaySubtitleTmp
 					self.remoteAddress = remoteAddressTmp
 					self.displayName = displayNameTmp
 					
@@ -582,7 +599,7 @@ class CallViewModel: ObservableObject {
 						} else if activeSpeakerParticipantTmp!.address.username != nil {
 							activeSpeakerNameTmp = activeSpeakerParticipantTmp!.address.username!
 						} else {
-							activeSpeakerNameTmp = String(activeSpeakerParticipantTmp!.address.asStringUriOnly().dropFirst(4))
+							activeSpeakerNameTmp = LinphoneUtils.stripSipScheme(activeSpeakerParticipantTmp!.address.asStringUriOnly())
 						}
 					}
 				}
@@ -707,7 +724,7 @@ class CallViewModel: ObservableObject {
 								} else if activeSpeakerParticipantTmp!.address.username != nil {
 									activeSpeakerNameTmp = activeSpeakerParticipantTmp!.address.username!
 								} else {
-									activeSpeakerNameTmp = String(activeSpeakerParticipantTmp!.address.asStringUriOnly().dropFirst(4))
+									activeSpeakerNameTmp = LinphoneUtils.stripSipScheme(activeSpeakerParticipantTmp!.address.asStringUriOnly())
 						  		}
 							}
 							DispatchQueue.main.async {
@@ -814,7 +831,7 @@ class CallViewModel: ObservableObject {
                     } else if activeSpeakerParticipantTmp.address.username != nil {
                         activeSpeakerNameTmp = activeSpeakerParticipantTmp.address.username!
                     } else {
-                        activeSpeakerNameTmp = String(activeSpeakerParticipantTmp.address.asStringUriOnly().dropFirst(4))
+                        activeSpeakerNameTmp = LinphoneUtils.stripSipScheme(activeSpeakerParticipantTmp.address.asStringUriOnly())
                     }
                 }
                 
@@ -895,7 +912,7 @@ class CallViewModel: ObservableObject {
 						} else if activeSpeakerParticipantTmp.address.username != nil {
 							activeSpeakerNameTmp = activeSpeakerParticipantTmp.address.username!
 						} else {
-							activeSpeakerNameTmp = String(activeSpeakerParticipantTmp.address.asStringUriOnly().dropFirst(4))
+							activeSpeakerNameTmp = LinphoneUtils.stripSipScheme(activeSpeakerParticipantTmp.address.asStringUriOnly())
 						}
 					}
 					
@@ -952,6 +969,7 @@ class CallViewModel: ObservableObject {
 	}
 	
 	func acceptCall() {
+		let answerGen = telecomManager.markCallBecameActive()
 		withAnimation {
 			telecomManager.outgoingCallStarted = false
 			telecomManager.callInProgress = true
@@ -960,8 +978,10 @@ class CallViewModel: ObservableObject {
 		}
 		
 		coreContext.doOnCoreQueue { core in
-			if self.currentCall != nil {
-				self.telecomManager.acceptCall(core: core, call: self.currentCall!, hasVideo: false)
+			if let call = self.currentCall {
+				self.telecomManager.acceptCall(core: core, call: call, hasVideo: false)
+			} else if core.callsNb == 0 {
+				self.telecomManager.resetCallState(expectedGeneration: answerGen)
 			}
 		}
 		

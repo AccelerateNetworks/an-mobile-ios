@@ -90,7 +90,7 @@ struct HistoryListBottomSheet: View {
 					} else if let selectedCall = historyListViewModel.selectedCall {
 						withAnimation {
 							isShowEditContactFragment.toggle()
-							isShowEditContactFragmentAddress = String(selectedCall.address.dropFirst(4))
+							isShowEditContactFragmentAddress = LinphoneUtils.stripSipScheme(selectedCall.address)
 						}
 					}
 				} label: {
@@ -131,12 +131,12 @@ struct HistoryListBottomSheet: View {
 			Button {
 				if historyListViewModel.selectedCall != nil && historyListViewModel.selectedCall!.isOutgoing {
 					UIPasteboard.general.setValue(
-						historyListViewModel.selectedCall!.address.dropFirst(4),
+						LinphoneUtils.stripSipScheme(historyListViewModel.selectedCall!.address),
 						forPasteboardType: UTType.plainText.identifier
 					)
 				} else {
 					UIPasteboard.general.setValue(
-						historyListViewModel.selectedCall!.address.dropFirst(4),
+						LinphoneUtils.stripSipScheme(historyListViewModel.selectedCall!.address),
 						forPasteboardType: UTType.plainText.identifier
 					)
 				}

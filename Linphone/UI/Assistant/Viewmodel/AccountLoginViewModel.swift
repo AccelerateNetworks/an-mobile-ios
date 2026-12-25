@@ -32,10 +32,116 @@ class AccountLoginViewModel: ObservableObject {
 	@Published var authId: String = ""
 	@Published var sipProxyUrl: String = ""
 	@Published var outboundProxy: String = ""
+	@Published var showProvisioningUrlInput: Bool = false
+	@Published var provisioningUrl: String = ""
+	@Published var provisioningInProgress: Bool = false
 	
 	private var mCoreDelegate: CoreDelegate!
+	private var provisioningDelegate: CoreDelegateStub?
 	
 	init() {}
+
+	deinit {
+		// Remove any active delegate on the core queue where it is exclusively owned
+		let delegate = provisioningDelegate
+		let ctx = coreContext
+		if let delegate = delegate {
+			ctx.doOnCoreQueue { core in
+				core.removeDelegate(delegate: delegate)
+			}
+			DispatchQueue.main.async {
+				ctx.assistantProvisioningInProgress = false
+			}
+		}
+	}
+
+	/// Pure helper matching Android `AccountLoginViewModel.isApplyProvisioningUrlEnabled()` (#61).
+	static func canApplyProvisioningUrl(_ raw: String, inProgress: Bool) -> Bool {
+		!inProgress && !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+	}
+
+	var isApplyProvisioningUrlEnabled: Bool {
+		Self.canApplyProvisioningUrl(
+			provisioningUrl,
+			inProgress: provisioningInProgress || coreContext.assistantProvisioningInProgress
+		)
+	}
+
+	func toggleProvisioningUrlInput() {
+		showProvisioningUrlInput.toggle()
+	}
+
+	func applyProvisioningUrl() {
+		guard isApplyProvisioningUrlEnabled else { return }
+		let input = provisioningUrl
+		guard let parsed = ProvisioningUrl.parse(input) else {
+			Log.error("[AccountLoginViewModel] Manually entered URL [\(input)] isn't a valid remote provisioning URL")
+			DispatchQueue.main.async {
+				ToastViewModel.shared.show("Failed_remote_provisioning_bad_uri")
+			}
+			return
+		}
+
+		provisioningInProgress = true
+		coreContext.assistantProvisioningInProgress = true
+		let ctx = coreContext
+		ctx.doOnCoreQueue { [weak self] core in
+			guard let self = self else {
+				DispatchQueue.main.async {
+					ctx.assistantProvisioningInProgress = false
+				}
+				return
+			}
+			guard ctx.networkStatusIsConnected else {
+				DispatchQueue.main.async {
+					self.provisioningInProgress = false
+					ctx.assistantProvisioningInProgress = false
+					ToastViewModel.shared.show("Unavailable_network")
+				}
+				return
+			}
+			if let oldDelegate = self.provisioningDelegate {
+				core.removeDelegate(delegate: oldDelegate)
+				self.provisioningDelegate = nil
+			}
+			var delegateRef: CoreDelegateStub?
+			let finishOnCoreQueue: (Core) -> Void = { [weak self] core in
+				if let d = delegateRef {
+					core.removeDelegate(delegate: d)
+					if self?.provisioningDelegate === d {
+						self?.provisioningDelegate = nil
+					}
+					// Break retain cycle between CoreDelegateStub closures and delegateRef
+					delegateRef = nil
+				}
+				DispatchQueue.main.async {
+					self?.provisioningInProgress = false
+					ctx.assistantProvisioningInProgress = false
+				}
+			}
+			let delegate = CoreDelegateStub(
+				onGlobalStateChanged: { (core: Core, state: GlobalState, _: String) in
+					if state == .On {
+						finishOnCoreQueue(core)
+					}
+				},
+				onConfiguringStatus: { (core: Core, status: ConfiguringState, _: String) in
+					if status == .Failed {
+						finishOnCoreQueue(core)
+					}
+				}
+			)
+			delegateRef = delegate
+			self.provisioningDelegate = delegate
+			core.addDelegate(delegate: delegate)
+
+			Log.info("[AccountLoginViewModel] Applying manually entered remote provisioning URL [\(parsed)]")
+			let started = ctx.applyRemoteProvisioning(core: core, url: parsed)
+			if !started {
+				finishOnCoreQueue(core)
+			}
+		}
+	}
 	
 	func login() {
 		coreContext.doOnCoreQueue { core in
@@ -189,7 +295,7 @@ class AccountLoginViewModel: ObservableObject {
 					}
 				})
 				
-				self.coreContext.mCore.addDelegate(delegate: self.mCoreDelegate)
+				core.addDelegate(delegate: self.mCoreDelegate)
 				
 				// Now that our AccountParams is configured, we can create the Account object
 				let account = try core.createAccount(params: accountParams)

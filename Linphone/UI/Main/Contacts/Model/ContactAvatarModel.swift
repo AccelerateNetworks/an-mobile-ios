@@ -263,7 +263,7 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 					} else if address.username != nil {
 						name = address.username!
 					} else {
-						name = String(address.asStringUriOnly().dropFirst(4))
+						name = LinphoneUtils.stripSipScheme(address.asStringUriOnly())
 					}
 					completion(ContactAvatarModel(friend: nil, name: name, address: address.asStringUriOnly(), withPresence: false))
 				}
@@ -274,7 +274,7 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 				} else if address.username != nil {
 					name = address.username!
 				} else {
-					name = String(address.asStringUriOnly().dropFirst(4))
+					name = LinphoneUtils.stripSipScheme(address.asStringUriOnly())
 				}
 				completion(ContactAvatarModel(friend: nil, name: name, address: address.asStringUriOnly(), withPresence: false))
 			}

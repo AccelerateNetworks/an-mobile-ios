@@ -203,24 +203,6 @@ struct PermissionsFragment: View {
 						.padding(.leading, 10)
 				}
 				.padding(.bottom)
-				
-				HStack {
-					HStack(alignment: .center) {
-						Image("video-camera")
-							.renderingMode(.template)
-							.resizable()
-							.foregroundStyle(Color.grayMain2c500)
-							.frame(width: 20, height: 20, alignment: .leading)
-					}
-					.padding(16)
-					.background(Color.grayMain2c200)
-					.cornerRadius(40)
-					
-					Text("assistant_permissions_access_camera_title")
-						.default_text_style(styleSize: 15)
-						.padding(.leading, 10)
-				}
-				.padding(.bottom)
 			}
 			.frame(maxWidth: SharedMainViewModel.shared.maxWidth)
 			.frame(maxHeight: .infinity)

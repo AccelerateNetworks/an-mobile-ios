@@ -30,6 +30,7 @@ class HelpViewModel: ObservableObject {
 	@Published var sdkVersion: String = ""
 	@Published var firebaseProjectId: String = ""
 	@Published var checkUpdateAvailable: Bool = false
+	@Published var isCheckForUpdateEnabled: Bool = false
 	@Published var uploadLogsAvailable: Bool = false
 	@Published var logsUploadInProgress: Bool = false
 	@Published var versionAvailable: String = ""
@@ -61,6 +62,10 @@ class HelpViewModel: ObservableObject {
 		}
 		
 		CoreContext.shared.doOnCoreQueue { core in
+			let updateEnabled = CorePreferences.isUpdateCheckEnabled(url: AppServices.corePreferences.checkForUpdateServerUrl)
+			DispatchQueue.main.async {
+				self.isCheckForUpdateEnabled = updateEnabled
+			}
 			self.coreDelegate = CoreDelegateStub(
 				onLogCollectionUploadStateChanged: {(
 							core: Core,

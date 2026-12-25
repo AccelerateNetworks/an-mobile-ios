@@ -113,6 +113,54 @@ struct SettingsAdvancedCallFragment: View {
 								
 								Toggle("settings_advanced_media_encryption_mandatory_title", isOn: $settingsViewModel.mediaEncryptionMandatory)
 									.default_text_style_700(styleSize: 15)
+
+								VStack(alignment: .leading, spacing: 8) {
+									HStack {
+										Text("settings_advanced_calls_mic_gain_title")
+											.default_text_style_700(styleSize: 15)
+										Spacer()
+										Text(AudioGainConfig.formatGainDb(Float(settingsViewModel.micGainDb)))
+											.default_text_style(styleSize: 14)
+									}
+									Slider(
+										value: $settingsViewModel.micGainDb,
+										in: Double(AudioGainConfig.minGainDb)...Double(AudioGainConfig.maxGainDb),
+										step: 1
+									)
+									.tint(Color.orangeMain500)
+									.accessibilityLabel(Text("settings_advanced_calls_mic_gain_title"))
+									.onChange(of: settingsViewModel.micGainDb) { _ in
+										settingsViewModel.applyAudioGains()
+									}
+								}
+
+								VStack(alignment: .leading, spacing: 8) {
+									HStack {
+										Text("settings_advanced_calls_speaker_gain_title")
+											.default_text_style_700(styleSize: 15)
+										Spacer()
+										Text(AudioGainConfig.formatGainDb(Float(settingsViewModel.playbackGainDb)))
+											.default_text_style(styleSize: 14)
+									}
+									Slider(
+										value: $settingsViewModel.playbackGainDb,
+										in: Double(AudioGainConfig.minGainDb)...Double(AudioGainConfig.maxGainDb),
+										step: 1
+									)
+									.tint(Color.orangeMain500)
+									.accessibilityLabel(Text("settings_advanced_calls_speaker_gain_title"))
+									.onChange(of: settingsViewModel.playbackGainDb) { _ in
+										settingsViewModel.applyAudioGains()
+									}
+								}
+
+								Button(action: {
+									settingsViewModel.resetAudioGainsToDefaults()
+								}) {
+									Text("settings_advanced_calls_reset_audio_gains")
+										.default_text_style_orange_600(styleSize: 14)
+										.frame(maxWidth: .infinity, alignment: .leading)
+								}
 							}
 							.padding(.vertical, 20)
 							.padding(.horizontal, 20)

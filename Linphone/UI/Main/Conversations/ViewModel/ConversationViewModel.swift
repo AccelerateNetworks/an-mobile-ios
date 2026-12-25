@@ -163,7 +163,7 @@ class ConversationViewModel: ObservableObject {
 				if displayedConversation.isGroup {
 					self.getEventMessage(eventLog: eventLog)
 				}
-				let isReadOnly = chatRoom.isReadOnly || displayedConversation.isDisabledBecauseNotSecured || displayedConversation.supersedingChatPeer != nil
+				let isReadOnly = chatRoom.isReadOnly || displayedConversation.isDisabledBecauseNotSecured
 				DispatchQueue.main.async {
 					displayedConversation.isReadOnly = isReadOnly
 				}
@@ -173,7 +173,7 @@ class ConversationViewModel: ObservableObject {
 				if displayedConversation.isGroup {
 					self.getEventMessage(eventLog: eventLog)
 				}
-				let isReadOnly = chatRoom.isReadOnly  || displayedConversation.isDisabledBecauseNotSecured || displayedConversation.supersedingChatPeer != nil
+				let isReadOnly = chatRoom.isReadOnly || displayedConversation.isDisabledBecauseNotSecured
 				DispatchQueue.main.async {
 					displayedConversation.isReadOnly = isReadOnly
 				}
@@ -689,7 +689,7 @@ class ConversationViewModel: ObservableObject {
 			self.getEphemeralTime()
 			
 			if let displayedConversation = self.sharedMainViewModel.displayedConversation {
-				let isReadOnlyTmp = displayedConversation.chatRoom.isReadOnly || displayedConversation.isDisabledBecauseNotSecured || displayedConversation.supersedingChatPeer != nil
+				let isReadOnlyTmp = displayedConversation.chatRoom.isReadOnly || displayedConversation.isDisabledBecauseNotSecured
 				let peerAddressTmp = displayedConversation.chatRoom.peerAddress?.asStringUriOnly() ?? ""
 				
 				DispatchQueue.main.async {
@@ -2297,33 +2297,6 @@ class ConversationViewModel: ObservableObject {
 		}
 	}
 	
-	func openSupersedingConversation(chatPeer: Address) {
-		guard let current = self.sharedMainViewModel.displayedConversation else { return }
-		CoreContext.shared.doOnCoreQueue { core in
-			// current.chatRoom can be stale if the core restarted (background/foreground) since
-			let chatRoom = core.searchChatRoomByIdentifier(identifier: current.id) ?? current.chatRoom
-			let participants = [chatPeer]
-			// A stored conversation's params don't carry its account; without it the new
-			// conversation would be created under the default account.
-			let params = chatRoom.params?.clone()
-			params?.account = chatRoom.account
-				?? chatRoom.localAddress.flatMap({ LinphoneUtils.getAccountForAddress(address: $0) })
-				?? LinphoneUtils.getDefaultAccount()
-			var target = LinphoneUtils.searchOneToOneChatRoom(core: core, params: params, localAddress: chatRoom.localAddress, participants: participants)
-			if target == nil, let params = params {
-				target = try? core.createChatRoom(params: params, participants: participants)
-			}
-			guard let target = target else {
-				Log.error("\(ConversationViewModel.TAG) Failed to open conversation with [\(chatPeer.asStringUriOnly())]")
-				return
-			}
-			let model = ConversationModel(chatRoom: target)
-			DispatchQueue.main.async {
-				self.changeDisplayedChatRoom(conversationModel: model)
-			}
-		}
-	}
-
 	func resetDisplayedChatRoom() {
 		if let displayedConversation = self.sharedMainViewModel.displayedConversation {
 			CoreContext.shared.doOnCoreQueue { core in

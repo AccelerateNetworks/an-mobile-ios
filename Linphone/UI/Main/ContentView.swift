@@ -192,6 +192,46 @@ struct ContentView: View {
 					.padding(.horizontal, 10)
 					.background(Color.gray)
 				}
+
+				if sharedMainViewModel.doNotDisturb && (!telecomManager.callInProgress || (telecomManager.callInProgress && !telecomManager.callDisplayed)) {
+					HStack(spacing: 8) {
+						Image("bell-slash")
+							.renderingMode(.template)
+							.resizable()
+							.foregroundStyle(.white)
+							.frame(width: 22, height: 22)
+							.accessibilityHidden(true)
+
+						Text("main_do_not_disturb_banner_text")
+							.default_text_style_white(styleSize: 15)
+							.fixedSize(horizontal: false, vertical: true)
+
+						Spacer(minLength: 8)
+
+						Button(
+							action: {
+								withAnimation {
+									sharedMainViewModel.disableDoNotDisturb()
+								}
+							}, label: {
+								Text("main_do_not_disturb_banner_turn_off")
+									.default_text_style_white_700(styleSize: 14)
+									.padding(.horizontal, 12)
+									.padding(.vertical, 6)
+									.background(Color.white.opacity(0.22))
+									.clipShape(Capsule())
+							}
+						)
+						.accessibilityIdentifier("dnd_banner_turn_off")
+						.accessibilityLabel(Text("main_do_not_disturb_banner_turn_off_accessibility"))
+					}
+					.frame(maxWidth: .infinity, minHeight: 40)
+					.padding(.horizontal, 14)
+					.padding(.vertical, 6)
+					.background(Color.orangeWarning600)
+					.accessibilityElement(children: .contain)
+					.accessibilityIdentifier("dnd_banner")
+				}
 				
 				if sharedMainViewModel.waitingMessageCount > 0 && (!telecomManager.callInProgress || (telecomManager.callInProgress && !telecomManager.callDisplayed)) {
 					HStack {
@@ -539,6 +579,7 @@ struct ContentView: View {
 														.frame(width: 25, height: 25, alignment: .leading)
 														.padding(.all, 5)
 												}
+												.accessibilityIdentifier("main_side_menu_button")
 												
                                                 if let index = accountProfileViewModel.defaultAccountModelIndex,
                                                    index < coreContext.accounts.count {

@@ -47,6 +47,14 @@ final class LogRedactionTests: XCTestCase {
 		XCTAssertEqual(redacted, "first pn-prid=FFEEDDCC...:remote second PN-PRID=0a1b2c3d...:voip")
 	}
 
+	func testRedactionLengthBoundaryAndDelimiters() {
+		// Parity with Android PushTokenRedactorTest (8-char untouched vs 9-char redacted, comma/quote delimiters)
+		XCTAssertEqual(Log.redactPushTokens("pn-prid=12345678:remote"), "pn-prid=12345678:remote")
+		XCTAssertEqual(Log.redactPushTokens("pn-prid=123456789:remote"), "pn-prid=12345678...:remote")
+		XCTAssertEqual(Log.redactPushTokens("pn-prid=1234567890,next=1"), "pn-prid=12345678...,next=1")
+		XCTAssertEqual(Log.redactPushTokens("\"pn-prid=1234567890\""), "\"pn-prid=12345678...\"")
+	}
+
 	func testShortValuesAndOtherMessagesAreUnchanged() {
 		XCTAssertEqual(Log.redactPushTokens("pn-prid=abc:remote"), "pn-prid=abc:remote")
 		XCTAssertEqual(Log.redactPushTokens("REGISTER sip:example.com SIP/2.0"), "REGISTER sip:example.com SIP/2.0")

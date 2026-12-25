@@ -552,12 +552,14 @@ struct EditContactFragment: View {
 	
 	func addOrEditFriend() {
 		CoreContext.shared.doOnCoreQueue { core in
-			// Digits typed in a SIP address field are a phone number (android #36)
+			// Digits typed in a SIP address field are a phone number (android #36 / Dec 10 decision 4.1)
+			let nonEmptySipBefore = editContactViewModel.sipAddresses.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
 			let entries = LinphoneUtils.movePhoneNumbersOutOfSipEntries(
 				sipAddresses: editContactViewModel.sipAddresses,
 				phoneNumbers: editContactViewModel.phoneNumbers,
-				ownDomain: LinphoneUtils.getDefaultAccount()?.params?.domain
+				ownDomain: (core.defaultAccount ?? core.accountList.first)?.params?.domain
 			)
+			let movedSipToPhone = entries.sipAddresses.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count < nonEmptySipBefore
 			let newContact = Contact(
 				identifier: editContactViewModel.identifier,
 				firstName: editContactViewModel.firstName,
@@ -583,7 +585,7 @@ struct EditContactFragment: View {
 				let resultPhoto = String(photo.dropFirst(6))
 				ContactsManager.shared.saveFriend(result: resultPhoto, contact: newContact, existingFriend: existingFriend) { _ in
 					self.updateAvatar(for: existingFriend)
-					self.finishUIUpdate(existingFriend: existingFriend)
+					self.finishUIUpdate(existingFriend: existingFriend, movedSipToPhone: movedSipToPhone)
 				}
 				
 			} else {
@@ -606,13 +608,14 @@ struct EditContactFragment: View {
 					prefix: prefix,
 					contact: newContact,
 					existingFriend: existingFriend,
-					linphoneFriend: AppServices.corePreferences.friendListInWhichStoreNewlyCreatedFriends
+					linphoneFriend: AppServices.corePreferences.friendListInWhichStoreNewlyCreatedFriends,
+					movedSipToPhone: movedSipToPhone
 				)
 			}
 		}
 	}
 	
-	private func saveImageThreadSafe(image: UIImage, name: String, prefix: String, contact: Contact, existingFriend: Friend?, linphoneFriend: String) {
+	private func saveImageThreadSafe(image: UIImage, name: String, prefix: String, contact: Contact, existingFriend: Friend?, linphoneFriend: String, movedSipToPhone: Bool) {
 		ContactsManager.shared.saveImage(
 			image: image,
 			name: name,
@@ -628,7 +631,7 @@ struct EditContactFragment: View {
 				MagicSearchSingleton.shared.searchForContacts()
 				ContactsManager.shared.updateSubscriptionsLinphoneList()
 			}
-			self.finishUIUpdate(existingFriend: existingFriend)
+			self.finishUIUpdate(existingFriend: existingFriend, movedSipToPhone: movedSipToPhone)
 		}
 	}
 
@@ -642,9 +645,12 @@ struct EditContactFragment: View {
 		)
 	}
 
-	private func finishUIUpdate(existingFriend: Friend?) {
+	private func finishUIUpdate(existingFriend: Friend?, movedSipToPhone: Bool = false) {
 		let friendIsNil = existingFriend == nil
 		DispatchQueue.main.async {
+			if movedSipToPhone {
+				ToastViewModel.shared.show("Saved as phone number", duration: 3.0)
+			}
 			delayColorDismiss()
 			withAnimation {
 				if friendIsNil {

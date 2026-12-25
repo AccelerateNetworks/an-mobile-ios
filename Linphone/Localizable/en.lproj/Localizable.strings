@@ -327,8 +327,6 @@
 "conversation_file_cant_be_opened_error_toast" = "File can't be opened!";
 "conversation_warning_disabled_because_not_secured_title" = "This conversation is not encrypted!";
 "conversation_warning_disabled_because_not_secured_subtitle" = "Messages aren't end-to-end encrypted, make sure you don't share sensitive information!";
-"conversation_warning_superseded_title" = "This conversation has moved";
-"conversation_warning_superseded_subtitle" = "New messages with this number continue in another conversation. Tap to open it.";
 "debug_logs_copied_to_clipboard_toast" = "Debug logs copied to clipboard";
 "Default" = "Default";
 "default_account_disabled" = "Selected account is currently disabled";
@@ -352,6 +350,9 @@
 "drawer_menu_account_connection_status_progress" = "Connecting…";
 "drawer_menu_account_connection_status_refreshing" = "Refreshing ...";
 "drawer_menu_do_not_disturb" = "Do not disturb";
+"main_do_not_disturb_banner_text" = "Do not disturb is on";
+"main_do_not_disturb_banner_turn_off" = "Turn off";
+"main_do_not_disturb_banner_turn_off_accessibility" = "Turn off Do not disturb";
 "drawer_menu_add_account" = "Add an account";
 "drawer_menu_manage_account" = "Manage the profile";
 "drawer_menu_no_account_configured_yet" = "No account configured yet";
@@ -537,6 +538,9 @@
 "settings_advanced_upload_server_url" = "File sharing server URL";
 "settings_advanced_logs_upload_server_url" = "Logs sharing server URL";
 "settings_advanced_calls" = "Advanced calls settings";
+"settings_advanced_calls_mic_gain_title" = "Microphone gain";
+"settings_advanced_calls_speaker_gain_title" = "Speaker gain";
+"settings_advanced_calls_reset_audio_gains" = "Reset audio gains to defaults";
 "settings_advanced_video_codecs_title" = "Video codecs";
 "settings_calls_adaptive_rate_control_title" = "Adaptive rate control";
 "settings_calls_auto_record_title" = "Automatically start recording calls";
@@ -673,3 +677,7 @@
 "help_troubleshooting_clean_logs_dialog_message" = "Logs that haven't been shared yet will be lost. Support may need them to look into a problem.";
 "help_troubleshooting_clean_logs_dialog_confirm" = "Clear logs";
 "call_outgoing_refused_toast" = "Unable to start the call";
+"assistant_enter_provisioning_url" = "Enter a configuration link";
+"assistant_provisioning_url_hint" = "https://…";
+"assistant_provisioning_url_apply" = "Apply configuration";
+"assistant_provisioning_url_applying" = "Applying configuration…";

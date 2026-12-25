@@ -79,14 +79,92 @@ final class ContactPhoneNumberTests: XCTestCase {
 		XCTAssertEqual(result.phoneNumbers, ["(425) 333-8358"])
 	}
 
-	func testExtensionsMoveOnlyOnTheOwnDomain() {
+	func testValidExtensionsAndNumbersMoveRegardlessOfDomain() {
+		// Dec 10 decision 4.1: digits in SIP field always save as phone numbers; malformed stay untouched.
 		let result = LinphoneUtils.movePhoneNumbersOutOfSipEntries(
-			sipAddresses: ["1001", "sip:1002@EXAMPLE.com", "1003@partner-pbx.example.com"],
+			sipAddresses: [
+				"1001",
+				"sip:1002@EXAMPLE.com",
+				"1003@partner-pbx.example.com",
+				"+12068588757@pbx.example.com.evil.net",
+				"24253338358@example.com"
+			],
 			phoneNumbers: [],
 			ownDomain: "example.com"
 		)
-		XCTAssertEqual(result.sipAddresses, ["1003@partner-pbx.example.com"])
-		XCTAssertEqual(result.phoneNumbers, ["1001", "1002"])
+		XCTAssertEqual(result.sipAddresses, ["24253338358@example.com"])
+		XCTAssertEqual(result.phoneNumbers, ["1001", "1002", "1003", "+12068588757"])
+	}
+
+	private struct SharedVectors: Decodable {
+		struct WireCase: Decodable {
+			let input: String
+			let expected: String
+			let note: String?
+		}
+		struct DisplayCase: Decodable {
+			let input: String
+			let expected: String
+		}
+		struct SipFieldCase: Decodable {
+			let input: String
+			let expected_phone: String?
+		}
+		let wire_canonicalization: [WireCase]
+		let us_display: [DisplayCase]
+		let sip_field_4_1: [SipFieldCase]
+	}
+
+	private func loadSharedVectors() throws -> SharedVectors {
+		let url = try XCTUnwrap(
+			Bundle(for: ContactPhoneNumberTests.self).url(forResource: "numbers", withExtension: "json"),
+			"Missing bundled shared numbers.json test vectors"
+		)
+		let data = try Data(contentsOf: url)
+		return try JSONDecoder().decode(SharedVectors.self, from: data)
+	}
+
+	func testSharedWireCanonicalizationVectors() throws {
+		let vectors = try loadSharedVectors()
+		XCTAssertEqual(vectors.wire_canonicalization.count, 27)
+		for entry in vectors.wire_canonicalization {
+			XCTAssertEqual(WireNumberCanonicalizer.canonicalWire(entry.input), entry.expected, "Input: \(entry.input)")
+		}
+	}
+
+	func testSharedUsDisplayVectorsAndSubtitleDeduplication() throws {
+		let vectors = try loadSharedVectors()
+		XCTAssertEqual(vectors.us_display.count, 8)
+		for entry in vectors.us_display {
+			XCTAssertEqual(PhoneNumberDisplayFormatter.formatForDisplay(entry.input), entry.expected, "Input: \(entry.input)")
+		}
+		XCTAssertEqual(PhoneNumberDisplayFormatter.subtitleUnderName(displayName: "Jane Doe", rawNumber: "sip:12068588757@sip.callpipe.com"), "(206) 858-8757")
+		XCTAssertNil(PhoneNumberDisplayFormatter.subtitleUnderName(displayName: "(206) 858-8757", rawNumber: "12068588757"))
+		XCTAssertNil(PhoneNumberDisplayFormatter.subtitleUnderName(displayName: "2068588757", rawNumber: "+12068588757"))
+		XCTAssertNil(PhoneNumberDisplayFormatter.subtitleUnderName(displayName: "", rawNumber: "12068588757"))
+
+		XCTAssertEqual(PhoneNumberDisplayFormatter.e164ForCallKit("sip:12068588757@sip.callpipe.com"), "+12068588757")
+		XCTAssertEqual(PhoneNumberDisplayFormatter.e164ForCallKit("206-858-8757"), "+12068588757")
+		XCTAssertEqual(PhoneNumberDisplayFormatter.e164ForCallKit("+447911123456"), "+447911123456")
+		XCTAssertNil(PhoneNumberDisplayFormatter.e164ForCallKit("100"))
+		XCTAssertNil(PhoneNumberDisplayFormatter.e164ForCallKit("alice@example.com"))
+	}
+
+	func testSharedSipField41Vectors() throws {
+		let vectors = try loadSharedVectors()
+		XCTAssertEqual(vectors.sip_field_4_1.count, 6)
+		for entry in vectors.sip_field_4_1 {
+			let moved = LinphoneUtils.movePhoneNumbersOutOfSipEntries(
+				sipAddresses: [entry.input],
+				phoneNumbers: [],
+				ownDomain: "pbx.example.com"
+			)
+			XCTAssertEqual(
+				moved.phoneNumbers.first,
+				entry.expected_phone,
+				"Shared sip_field_4_1 vector failed for input: \(entry.input)"
+			)
+		}
 	}
 
 	func testPhoneNumbersMoveFromAnyDomain() {

@@ -198,23 +198,6 @@ class LinphoneUtils: NSObject {
 		let config = CoreContext.shared.mCore?.config ?? AppServices.config
 		return config.getString(section: "app", key: "chat_peer_scheme", defaultString: "sip") == "sips"
 	}
-
-	/// Returns the chat peer that new messages for a basic 1-on-1 conversation go to, when the
-	/// conversation's peer isn't already that chat peer (another scheme, or an older number form
-	/// such as +14253338358); nil otherwise. Must be called on the core queue.
-	public class func getSupersedingChatPeer(chatRoom: ChatRoom) -> Address? {
-		guard chatRoom.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
-			  chatRoom.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue),
-			  let peer = chatRoom.peerAddress,
-			  let account = chatRoom.account ?? chatRoom.localAddress.flatMap({ getAccountForAddress(address: $0) }) ?? getDefaultAccount() else {
-			return nil
-		}
-		let chatPeer = getChatPeerAddress(address: peer, account: account, quiet: true)
-		if chatPeer.username == peer.username && chatPeer.secure == peer.secure {
-			return nil
-		}
-		return chatPeer
-	}
 	
 	/// Turns a NANP vanity number such as "1-800-FLOWERS" into digits with the standard keypad
 	/// letter mapping (#34): an optional +1 or 1, a three-digit area code typed as digits, then
@@ -474,6 +457,19 @@ class LinphoneUtils: NSObject {
 	/// numbers the contact already has (android #36). An entry on a domain other than `ownDomain`
 	/// moves only if its digits are a phone number (isPhoneNumberShape); otherwise, such as
 	/// 1001@partner-pbx.example.com, it stays a SIP address as typed. Other entries and their order are kept.
+	/// Valid phone number or extension shape for Dec 10 decision 4.1:
+	/// '+' followed by 8..15 digits, 1..10 bare digits, or 11 digits starting with '1'.
+	public class func isValidPhoneNumberOrExtension(_ number: String) -> Bool {
+		if number.hasPrefix("+") {
+			let count = number.count - 1
+			return count >= 8 && count <= 15
+		}
+		if number.count >= 1 && number.count <= 10 {
+			return true
+		}
+		return number.count == 11 && number.hasPrefix("1")
+	}
+
 	public class func movePhoneNumbersOutOfSipEntries(sipAddresses: [String], phoneNumbers: [String], ownDomain: String?) -> (sipAddresses: [String], phoneNumbers: [String]) {
 		var keptSipAddresses: [String] = []
 		var allPhoneNumbers = phoneNumbers
@@ -482,9 +478,11 @@ class LinphoneUtils: NSObject {
 				keptSipAddresses.append(entry)
 				continue
 			}
-			if let domain = domainOfSipEntry(entry),
-			   domain.caseInsensitiveCompare(ownDomain ?? "") != .orderedSame,
-			   !isPhoneNumberShape(number) {
+			// Dec 10 decision 4.1: open SIP-to-SIP calling is not supported; any valid phone
+			// number or extension typed before '@' moves to phone numbers regardless of domain,
+			// while malformed digit strings (e.g. 11 digits not starting with 1) stay untouched.
+			if domainOfSipEntry(entry) != nil,
+			   !isValidPhoneNumberOrExtension(number) {
 				keptSipAddresses.append(entry)
 				continue
 			}
@@ -495,11 +493,30 @@ class LinphoneUtils: NSObject {
 		return (keptSipAddresses, allPhoneNumbers)
 	}
 
+	/// Returns true when `uri` starts with a `sip:` or `sips:` scheme (case-insensitive).
+	public class func hasSipScheme(_ uri: String) -> Bool {
+		let lower = uri.lowercased()
+		return lower.hasPrefix("sip:") || lower.hasPrefix("sips:")
+	}
+
+	/// Strips a leading `sip:` or `sips:` scheme (case-insensitive) without assuming a fixed
+	/// 4-character prefix (#73). Non-SIP strings are returned unchanged.
+	public class func stripSipScheme(_ uri: String) -> String {
+		let lower = uri.lowercased()
+		if lower.hasPrefix("sips:") {
+			return String(uri.dropFirst(5))
+		}
+		if lower.hasPrefix("sip:") {
+			return String(uri.dropFirst(4))
+		}
+		return uri
+	}
+
 	public class func getDisplayAddress(address: Address) -> String {
 		let username = address.username ?? ""
 		if AppServices.corePreferences.hideSipAddresses && !username.isEmpty {
-			// AN: never show a full SIP URI when they are hidden, only the number/extension (android #25)
-			return username
+			// AN: never show a full SIP URI when they are hidden, only the formatted number/extension (android #25)
+			return PhoneNumberDisplayFormatter.formatForDisplay(username)
 		}
 		if !AppServices.corePreferences.onlyDisplaySipUriUsername || username.isEmpty {
 			return getAddressAsCleanStringUriOnly(address: address)
@@ -577,5 +594,122 @@ enum DoNotDisturbPolicy {
 	/// Message notifications still arrive while Do not disturb is on, but silently.
 	static func playsMessageSound(doNotDisturb: Bool) -> Bool {
 		return !doNotDisturb
+	}
+}
+
+
+/// Canonicalizes valid US/NANP numbers to Accelerate Networks' wire format (`1NXXNXXXXXX`, no '+'),
+/// matching sms.callpipe.com, fusionpbx-webtexting Canonical::wire, and Android WireNumberCanonicalizer.
+enum WireNumberCanonicalizer {
+	private static let allowedChars = CharacterSet(charactersIn: "0123456789 .-()+")
+
+	static func canonicalWire(_ input: String) -> String {
+		let trimmed = input
+			.replacingOccurrences(of: "\u{00A0}", with: " ")
+			.replacingOccurrences(of: "%20", with: " ")
+			.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !trimmed.isEmpty,
+		      trimmed.unicodeScalars.allSatisfy({ allowedChars.contains($0) }) else {
+			return input
+		}
+		if trimmed.count > 1 && trimmed.dropFirst().contains("+") {
+			return input
+		}
+		let hasPlus = trimmed.hasPrefix("+")
+		let digits = String(trimmed.filter { $0.isASCII && $0.isNumber })
+		guard !digits.isEmpty else { return input }
+
+		if !hasPlus && digits.count == 10 && isValidNanp10(digits) {
+			return "1" + digits
+		}
+		if digits.count == 11 && digits.hasPrefix("1") && isValidNanp10(String(digits.dropFirst())) {
+			return digits
+		}
+		return input
+	}
+
+	private static func isValidNanp10(_ digits: String) -> Bool {
+		guard digits.count == 10 else { return false }
+		let chars = Array(digits)
+		guard let npaFirst = chars[0].wholeNumberValue, npaFirst >= 2,
+		      let nxxFirst = chars[3].wholeNumberValue, nxxFirst >= 2 else {
+			return false
+		}
+		return true
+	}
+}
+
+/// Formats US/NANP numbers for customer display as `(NXX) NXX-XXXX` (no leading '+', no '@domain').
+/// Extensions, short codes, and non-NANP international numbers pass through unchanged.
+enum PhoneNumberDisplayFormatter {
+	static func formatForDisplay(_ raw: String) -> String {
+		var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+		for scheme in ["sips:", "sip:"] {
+			if value.lowercased().hasPrefix(scheme) {
+				value = String(value.dropFirst(scheme.count))
+				break
+			}
+		}
+		let userPart = (value.split(separator: "@", maxSplits: 1).first.map(String.init) ?? value)
+			.trimmingCharacters(in: .whitespacesAndNewlines)
+		let wire = WireNumberCanonicalizer.canonicalWire(userPart)
+		if wire.count == 11 && wire.hasPrefix("1") {
+			let chars = Array(wire)
+			if let npaFirst = chars[1].wholeNumberValue, npaFirst >= 2,
+			   let nxxFirst = chars[4].wholeNumberValue, nxxFirst >= 2 {
+				let npa = String(chars[1...3])
+				let nxx = String(chars[4...6])
+				let line = String(chars[7...10])
+				return "(\(npa)) \(nxx)-\(line)"
+			}
+		}
+		return userPart
+	}
+
+	/// Returns the formatted subtitle to show under a contact's display name, or nil when the
+	/// caller is unknown or the display name already matches the number.
+	static func subtitleUnderName(displayName: String?, rawNumber: String?) -> String? {
+		guard let rawNumber = rawNumber, !rawNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+			return nil
+		}
+		let formatted = formatForDisplay(rawNumber)
+		guard !formatted.isEmpty else { return nil }
+		let name = (displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !name.isEmpty else { return nil }
+		if name.caseInsensitiveCompare(formatted) == .orderedSame { return nil }
+		if WireNumberCanonicalizer.canonicalWire(name) == WireNumberCanonicalizer.canonicalWire(rawNumber) {
+			return nil
+		}
+		return formatted
+	}
+
+	/// Returns an E.164 phone number (`+12068588757`, `+447911123456`) for CallKit `.phoneNumber`
+	/// handles so iOS Recents and Contacts formatting match natively, or nil for extensions / SIP URIs.
+	static func e164ForCallKit(_ raw: String) -> String? {
+		var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+		for scheme in ["sips:", "sip:"] {
+			if value.lowercased().hasPrefix(scheme) {
+				value = String(value.dropFirst(scheme.count))
+				break
+			}
+		}
+		let userPart = (value.split(separator: "@", maxSplits: 1).first.map(String.init) ?? value)
+			.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !userPart.isEmpty else { return nil }
+		let wire = WireNumberCanonicalizer.canonicalWire(userPart)
+		if wire.count == 11 && wire.hasPrefix("1") {
+			let chars = Array(wire)
+			if let npaFirst = chars[1].wholeNumberValue, npaFirst >= 2,
+			   let nxxFirst = chars[4].wholeNumberValue, nxxFirst >= 2 {
+				return "+" + wire
+			}
+		}
+		if userPart.hasPrefix("+") {
+			let digits = String(userPart.dropFirst().filter { $0.isASCII && $0.isNumber })
+			if digits.count >= 7 && digits.count <= 15 && digits == String(userPart.dropFirst()) {
+				return "+" + digits
+			}
+		}
+		return nil
 	}
 }
