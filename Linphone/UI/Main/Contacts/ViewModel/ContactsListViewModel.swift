@@ -253,9 +253,7 @@ class ContactsListViewModel: ObservableObject {
 	func toggleStarredSelectedFriend() {
 		CoreContext.shared.doOnCoreQueue { core in
 			if let contactAvatar = self.selectedFriend, let friend = contactAvatar.friend {
-				friend.edit()
-				friend.starred.toggle()
-				friend.done()
+				ContactsManager.shared.setStarred(friend: friend, starred: !friend.starred)
 				ContactsManager.shared.onFavouriteChanged(friend: friend, core: core)
 				
 				let starredTmp = friend.starred
@@ -264,9 +262,7 @@ class ContactsListViewModel: ObservableObject {
 					contactAvatar.starred = starredTmp
 				}
 			} else if let displayedFriend = SharedMainViewModel.shared.displayedFriend, let friend = displayedFriend.friend {
-				friend.edit()
-				friend.starred.toggle()
-				friend.done()
+				ContactsManager.shared.setStarred(friend: friend, starred: !friend.starred)
 				ContactsManager.shared.onFavouriteChanged(friend: friend, core: core)
 				
 				let starredTmp = friend.starred

@@ -830,6 +830,19 @@ final class ContactsManager: ObservableObject {
 		return Set(raw.split(separator: ",").map { String($0) }.filter { !$0.isEmpty })
 	}
 
+	// The SDK ignores edits on friends of a read-only list (the provisioned directory is one): lift the flag
+	// for the edit only, so the star shows until the next directory sync replaces the friends.
+	func setStarred(friend: Friend, starred: Bool) {
+		if friend.starred == starred { return }
+		let list = friend.friendList
+		let readOnly = list?.isReadOnly ?? false
+		if readOnly { list?.isReadOnly = false }
+		friend.edit()
+		friend.starred = starred
+		friend.done()
+		if readOnly { list?.isReadOnly = true }
+	}
+
 	func onFavouriteChanged(friend: Friend, core: Core) {
 		guard let list = friend.friendList, list.type == .VCard4 else { return }
 		var favourites = directoryFavourites(core: core)
@@ -847,9 +860,7 @@ final class ContactsManager: ObservableObject {
 		if !favourites.isEmpty {
 			for friend in friendList.friends where !friend.starred
 				&& friend.addresses.contains(where: { favourites.contains($0.asStringUriOnly()) }) {
-				friend.edit()
-				friend.starred = true
-				friend.done()
+				setStarred(friend: friend, starred: true)
 			}
 		}
 		// Each watched extension is one SUBSCRIBE dialog per device through Flexisip to the PBX, so cap it:
