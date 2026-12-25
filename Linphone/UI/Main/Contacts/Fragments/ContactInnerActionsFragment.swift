@@ -555,7 +555,9 @@ struct ContactInnerActionsFragment: View {
 					Divider()
 				}
 				.padding(.horizontal)
+			}
 
+			if (!contactAvatarModel.isReadOnly && !AppServices.corePreferences.hideContactEdition) || contactAvatarModel.isDirectory {
 				Button {
 					contactsListViewModel.toggleStarredSelectedFriend()
 				} label: {

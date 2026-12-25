@@ -212,7 +212,10 @@ final class MagicSearchSingleton: ObservableObject {
 		// AN: outside the Linphone domain, restricted mode shows the current account's
 		// own domain (the PBX directory) rather than every SIP contact.
 		let accountDomain = core.defaultAccount?.params?.domain ?? ""
-		if storedFilter == "*" || storedFilter == AppServices.corePreferences.defaultDomain || storedFilter == accountDomain {
+		// "sip.linphone.org" is the upstream linphonerc-default value: on a fresh install it would hide the whole PBX
+		// directory, so it counts as restricted mode too.
+		if storedFilter == "*" || storedFilter == "sip.linphone.org" || storedFilter == AppServices.corePreferences.defaultDomain
+			|| storedFilter == accountDomain {
 			if computeLinphoneDomain(core: core) { return AppServices.corePreferences.defaultDomain }
 			return accountDomain.isEmpty ? "*" : accountDomain
 		}

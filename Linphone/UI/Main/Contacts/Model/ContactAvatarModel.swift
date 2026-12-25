@@ -36,6 +36,8 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 	var nativeUri: String = ""
 	var editable: Bool = true
 	var isReadOnly: Bool = false
+	// Entry of the provisioned PBX directory (read-only VCard4 list): it can still be starred
+	var isDirectory: Bool = false
 	var withPresence: Bool?
 	
 	@Published var starred: Bool = false
@@ -47,6 +49,7 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 	@Published var photo: String = ""
 	@Published var lastPresenceInfo: String = ""
 	@Published var presenceStatus: ConsolidatedPresence = .Offline
+	@Published var pbxRinging: Bool = false
 	@Published var unsafeFriend: Bool = false
 	@Published var trustedFriend: Bool = false
 	
@@ -106,6 +109,7 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 			let nativeUriTmp = friend?.nativeUri ?? ""
 			let editableTmp = friend?.friendList?.type == .CardDAV || nativeUriTmp.isEmpty
 			let isReadOnlyTmp = (friend?.isReadOnly == true) || (friend?.inList() == false)
+			let isDirectoryTmp = friend?.friendList?.type == .VCard4
 			let withPresenceTmp = withPresence
 			let starredTmp = friend?.starred ?? false
 			let vcardTmp = friend?.vcard ?? nil
@@ -130,7 +134,9 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 				
 				presenceStatusTmp = friend.consolidatedPresence
                 
-				if friend.consolidatedPresence == .Online || friend.consolidatedPresence == .Busy {
+				if let pbxState = ContactAvatarModel.pbxCallState(friend: friend) {
+					lastPresenceInfoTmp = pbxState
+				} else if friend.consolidatedPresence == .Online || friend.consolidatedPresence == .Busy {
 					if friend.consolidatedPresence == .Online || friend.presenceModel?.latestActivityTimestamp != -1 {
 						lastPresenceInfoTmp = (friend.consolidatedPresence == .Online) ?
 						"Online" : self.getCallTime(startDate: friend.presenceModel!.latestActivityTimestamp)
@@ -145,6 +151,7 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 				}
 				
 				self.addFriendDelegate()
+				self.refreshPbxStatus()
 			}
 			
 			DispatchQueue.main.async {
@@ -157,6 +164,7 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 				self.nativeUri = nativeUriTmp
 				self.editable = editableTmp
 				self.isReadOnly = isReadOnlyTmp
+				self.isDirectory = isDirectoryTmp
 				self.withPresence = withPresenceTmp
 				self.starred = starredTmp
 				self.vcard = vcardTmp
@@ -171,24 +179,69 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 		}
 	}
 	
-	func addFriendDelegate() {
-		friendDelegate = FriendDelegateStub(onPresenceReceived: { [weak self] (friend: Friend) in
-			let latestActivityTimestamp = friend.presenceModel?.latestActivityTimestamp ?? -1
-			let consolidatedPresenceTmp = friend.consolidatedPresence
-			DispatchQueue.main.async {
-				guard let self = self else { return }
-				self.presenceStatus = consolidatedPresenceTmp
-				if consolidatedPresenceTmp == .Online || consolidatedPresenceTmp == .Busy {
-					if consolidatedPresenceTmp == .Online || latestActivityTimestamp != -1 {
-						self.lastPresenceInfo = consolidatedPresenceTmp == .Online ?
-						"Online" : self.getCallTime(startDate: latestActivityTimestamp)
-					} else {
-						self.lastPresenceInfo = "Away"
-					}
-				} else {
-					self.lastPresenceInfo = ""
-				}
+	/// PBX extension state from FreeSWITCH presence (per-extension SUBSCRIBE through Flexisip): basic=open with
+	/// activity on-the-phone and a note "Ring <number>" while ringing, "Talk <number>" / "Call <number>" on a call.
+	/// Returns "Ringing", "On a call" or nil when the friend is not in a PBX call state. A ringing extension can be
+	/// picked up by dialing **<extension>.
+	static func pbxCallState(friend: Friend) -> String? {
+		guard friend.consolidatedPresence == .Busy, let model = friend.presenceModel else { return nil }
+		let note = model.getNote(lang: nil)?.content.trimmingCharacters(in: .whitespaces) ?? ""
+		if note.lowercased().hasPrefix("ring") {
+			return String(localized: "contact_presence_status_ringing")
+		}
+		if model.activity?.type == .OnThePhone {
+			return String(localized: "contact_presence_status_on_a_call")
+		}
+		return nil
+	}
+
+	/// Recomputes the shown status from FreeSWITCH presence plus the directory status feed (DND, registered).
+	/// Call on the core queue.
+	func refreshPbxStatus() {
+		guard let friend = self.friend else { return }
+		let latestActivityTimestamp = friend.presenceModel?.latestActivityTimestamp ?? -1
+		var presence = friend.consolidatedPresence
+		let pbxState = ContactAvatarModel.pbxCallState(friend: friend)
+		let ringing = pbxState != nil && (friend.presenceModel?.getNote(lang: nil)?.content ?? "").lowercased().hasPrefix("ring")
+		var info: String
+		let ext = ContactAvatarModel.pbxExtension(friend: friend)
+		if pbxState == nil, let ext = ext, ContactsManager.shared.pbxDnd.contains(ext) {
+			presence = .DoNotDisturb
+		} else if pbxState == nil, presence == .Offline, let ext = ext, ContactsManager.shared.pbxRegistered?.contains(ext) == true {
+			presence = .Online // registered on another SIP profile than the one the subscription reached
+		}
+		if let pbxState = pbxState {
+			info = pbxState
+		} else if presence == .DoNotDisturb {
+			info = String(localized: "contact_presence_status_do_not_disturb")
+		} else if presence == .Online {
+			info = "Online"
+		} else if presence == .Busy {
+			info = latestActivityTimestamp != -1 ? "" : "Away"
+		} else {
+			info = ""
+		}
+		let presenceTmp = presence
+		DispatchQueue.main.async {
+			self.presenceStatus = presenceTmp
+			if presenceTmp == .Busy && pbxState == nil && latestActivityTimestamp != -1 {
+				self.lastPresenceInfo = self.getCallTime(startDate: latestActivityTimestamp)
+			} else {
+				self.lastPresenceInfo = info
 			}
+			self.pbxRinging = ringing
+		}
+	}
+
+	/// The extension number when this friend has a SIP address on the default account's domain
+	static func pbxExtension(friend: Friend) -> String? {
+		guard let core = friend.core, let domain = (core.defaultAccount ?? core.accountList.first)?.params?.domain else { return nil }
+		return friend.addresses.first(where: { $0.domain == domain })?.username
+	}
+
+	func addFriendDelegate() {
+		friendDelegate = FriendDelegateStub(onPresenceReceived: { [weak self] (_: Friend) in
+			self?.refreshPbxStatus()
 		})
 		
 		if friend != nil && friendDelegate != nil {

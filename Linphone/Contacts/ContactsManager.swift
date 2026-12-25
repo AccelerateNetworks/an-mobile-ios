@@ -823,13 +823,61 @@ final class ContactsManager: ObservableObject {
 		}
 	}
 	
+	// Favourites on directory entries are kept by SIP URI in [app] directory_favourites, because every directory
+	// sync clears the list and imports new Friend objects (the starred flag would be lost).
+	private func directoryFavourites(core: Core) -> Set<String> {
+		let raw = core.config?.getString(section: "app", key: "directory_favourites", defaultString: "") ?? ""
+		return Set(raw.split(separator: ",").map { String($0) }.filter { !$0.isEmpty })
+	}
+
+	// The SDK ignores edits on friends of a read-only list (the provisioned directory is one): lift the flag
+	// for the edit only, so the star shows until the next directory sync replaces the friends.
+	func setStarred(friend: Friend, starred: Bool) {
+		if friend.starred == starred { return }
+		let list = friend.friendList
+		let readOnly = list?.isReadOnly ?? false
+		if readOnly { list?.isReadOnly = false }
+		friend.edit()
+		friend.starred = starred
+		friend.done()
+		if readOnly { list?.isReadOnly = true }
+	}
+
+	func onFavouriteChanged(friend: Friend, core: Core) {
+		guard let list = friend.friendList, list.type == .VCard4 else { return }
+		var favourites = directoryFavourites(core: core)
+		for address in friend.addresses {
+			let uri = address.asStringUriOnly()
+			if friend.starred { favourites.insert(uri) } else { favourites.remove(uri) }
+		}
+		core.config?.setString(section: "app", key: "directory_favourites", value: favourites.sorted().joined(separator: ","))
+		enableDirectoryPresenceSubscriptions(friendList: list, core: core)
+	}
+
 	func enableDirectoryPresenceSubscriptions(friendList: FriendList, core: Core) {
 		guard let homeDomain = (core.defaultAccount ?? core.accountList.first)?.params?.domain else { return }
+		let favourites = directoryFavourites(core: core)
+		if !favourites.isEmpty {
+			for friend in friendList.friends where !friend.starred
+				&& friend.addresses.contains(where: { favourites.contains($0.asStringUriOnly()) }) {
+				setStarred(friend: friend, starred: true)
+			}
+		}
+		// Each watched extension is one SUBSCRIBE dialog per device through Flexisip to the PBX, so cap it:
+		// favourites first, then alphabetical. The core is stopped in the background, which ends every
+		// subscription until the next foreground.
+		let maxWatched = 100
 		var changed = false
-		friendList.friends.forEach { friend in
-			if !friend.subscribesEnabled && friend.addresses.contains(where: { $0.domain == homeDomain }) {
+		var watched = 0
+		friendList.friends.sorted(by: {
+			if $0.starred != $1.starred { return $0.starred }
+			return ($0.name ?? "").lowercased() < ($1.name ?? "").lowercased()
+		}).forEach { friend in
+			let wanted = friend.addresses.contains(where: { $0.domain == homeDomain }) && watched < maxWatched
+			if wanted { watched += 1 }
+			if friend.subscribesEnabled != wanted {
 				friend.edit()
-				try? friend.setSubscribesenabled(newValue: true)
+				try? friend.setSubscribesenabled(newValue: wanted)
 				friend.done()
 				changed = true
 			}
@@ -837,8 +885,40 @@ final class ContactsManager: ObservableObject {
 		if changed {
 			friendList.subscriptionsEnabled = true
 			friendList.updateSubscriptions()
-			Log.info("\(ContactsManager.TAG) Enabled presence subscriptions for directory extensions on [\(homeDomain)]")
+			Log.info("\(ContactsManager.TAG) Directory presence on [\(homeDomain)]: \(watched) extension(s)")
 		}
+		refreshPbxStatus(core: core)
+	}
+
+	// Directory status feed (<contacts-vcard-list URL>&view=status): FusionPBX DND and registered extensions.
+	// FreeSWITCH presence only sees registrations on the SIP profile the subscription reached, so it calls desk
+	// phones on other profiles "Unregistered"; the feed's registered list corrects that.
+	private(set) var pbxDnd: Set<String> = []
+	private(set) var pbxRegistered: Set<String>?
+
+	func refreshPbxStatus(core: Core) {
+		guard let directory = core.friendsLists.first(where: { $0.type == .VCard4 && !($0.uri ?? "").isEmpty }),
+			  let base = directory.uri, base.hasPrefix("https://"),
+			  let url = URL(string: base + (base.contains("?") ? "&" : "?") + "view=status") else { return }
+		var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+		request.httpMethod = "GET"
+		URLSession.shared.dataTask(with: request) { data, response, error in
+			// never log the URL: it carries the device token
+			guard error == nil, let http = response as? HTTPURLResponse, http.statusCode == 200, let data = data,
+				  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+				Log.warn("\(ContactsManager.TAG) Directory status fetch failed")
+				return
+			}
+			let dnd = Set((json["dnd"] as? [Any] ?? []).map { "\($0)" })
+			let registered = (json["registered"] as? [Any]).map { Set($0.map { "\($0)" }) }
+			CoreContext.shared.doOnCoreQueue { _ in
+				self.pbxDnd = dnd
+				self.pbxRegistered = registered
+				Log.info("\(ContactsManager.TAG) Directory status: \(dnd.count) DND, \(registered?.count ?? -1) registered")
+				let models = self.avatarListModel
+				for model in models { model.refreshPbxStatus() }
+			}
+		}.resume()
 	}
 
 	func updateSubscriptionsLinphoneList() {

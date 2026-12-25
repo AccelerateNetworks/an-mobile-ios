@@ -105,12 +105,16 @@ struct Avatar: View {
 					Spacer()
 					VStack {
 						Spacer()
-						if !hidePresence && (contactAvatarModel.presenceStatus == .Online || contactAvatarModel.presenceStatus == .Busy) {
+						if !hidePresence && (contactAvatarModel.presenceStatus == .Online || contactAvatarModel.presenceStatus == .Busy
+											 || contactAvatarModel.presenceStatus == .DoNotDisturb) {
 							Image(contactAvatarModel.presenceStatus == .Online ? "presence-online" : "presence-busy")
 								.resizable()
 								.frame(width: avatarSize/4, height: avatarSize/4)
 								.padding(.trailing, avatarSize == 50 || avatarSize == 35 ? 1 : 3)
 								.padding(.bottom, avatarSize == 50 || avatarSize == 35 ? 1 : 3)
+								.accessibilityLabel(Text(contactAvatarModel.presenceStatus == .Online ? "contact_presence_status_online"
+														 : contactAvatarModel.presenceStatus == .DoNotDisturb ? "contact_presence_status_do_not_disturb"
+														 : "contact_presence_status_away"))
 						}
 					}
 				}
