@@ -290,13 +290,24 @@ final class VoicemailListViewModel: NSObject, ObservableObject, AVAudioPlayerDel
 
 	func subtitle(_ message: VoicemailMessage) -> String {
 		let date = Date(timeIntervalSince1970: TimeInterval(message.created))
-		let formatter = RelativeDateTimeFormatter()
-		formatter.unitsStyle = .short
 		let when = Date().timeIntervalSince(date) < 7 * 24 * 3600
-			? formatter.localizedString(for: date, relativeTo: Date())
-			: DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .short)
+			? VoicemailListViewModel.relativeFormatter.localizedString(for: date, relativeTo: Date())
+			: VoicemailListViewModel.dateFormatter.string(from: date)
 		return when + " · " + VoicemailListViewModel.duration(message.duration)
 	}
+
+	// built once: a formatter per row and per redraw (the progress bar redraws the list 5 times a second) is slow
+	private static let relativeFormatter: RelativeDateTimeFormatter = {
+		let formatter = RelativeDateTimeFormatter()
+		formatter.unitsStyle = .short
+		return formatter
+	}()
+	private static let dateFormatter: DateFormatter = {
+		let formatter = DateFormatter()
+		formatter.dateStyle = .medium
+		formatter.timeStyle = .short
+		return formatter
+	}()
 
 	static func duration(_ seconds: Int) -> String {
 		String(format: "%d:%02d", seconds / 60, seconds % 60)
@@ -323,14 +334,35 @@ final class VoicemailListViewModel: NSObject, ObservableObject, AVAudioPlayerDel
 		stopPlayback()
 		loadingAudioId = message.id
 		VoicemailService.shared.audio(id: message.id) { result in
-			DispatchQueue.main.async {
-				self.loadingAudioId = nil
-				switch result {
-				case .success(let url):
+			switch result {
+			case .success(let url):
+				// Activating the audio session and opening the file can block for a moment (another app's audio,
+				// a Bluetooth route): never on the main thread, the list must keep scrolling
+				VoicemailListViewModel.audioQueue.async {
+					let player: AVAudioPlayer?
 					do {
 						try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
 						try AVAudioSession.sharedInstance().setActive(true)
-						let player = try AVAudioPlayer(contentsOf: url)
+						player = try AVAudioPlayer(contentsOf: url)
+						player?.prepareToPlay()
+					} catch {
+						player = nil
+					}
+					DispatchQueue.main.async {
+						// another message was tapped, or the list closed, meanwhile
+						guard self.loadingAudioId == message.id else {
+							if self.player == nil && self.loadingAudioId == nil && !TelecomManager.shared.callInProgress {
+								VoicemailListViewModel.audioQueue.async {
+									try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+								}
+							}
+							return
+						}
+						self.loadingAudioId = nil
+						guard let player else {
+							self.errorText = String(localized: "voicemail_error_audio")
+							return
+						}
 						player.delegate = self
 						player.play()
 						self.player = player
@@ -340,15 +372,20 @@ final class VoicemailListViewModel: NSObject, ObservableObject, AVAudioPlayerDel
 						if !message.read {
 							self.setRead(message, read: true)
 						}
-					} catch {
-						self.errorText = String(localized: "voicemail_error_audio")
 					}
-				case .failure(let error):
+				}
+			case .failure(let error):
+				DispatchQueue.main.async {
+					guard self.loadingAudioId == message.id else { return }
+					self.loadingAudioId = nil
 					self.errorText = VoicemailListViewModel.text(for: error)
 				}
 			}
 		}
 	}
+
+	/// Audio session changes and player setup, in order, off the main thread
+	private static let audioQueue = DispatchQueue(label: "com.acceleratenetworks.voicemail.audio", qos: .userInitiated)
 
 	var isPlaying: Bool { player?.isPlaying ?? false }
 
@@ -370,6 +407,7 @@ final class VoicemailListViewModel: NSObject, ObservableObject, AVAudioPlayerDel
 		player?.stop()
 		player = nil
 		playingId = nil
+		loadingAudioId = nil
 		progress = 0
 	}
 
@@ -431,7 +469,9 @@ final class VoicemailListViewModel: NSObject, ObservableObject, AVAudioPlayerDel
 		stopPlayback()
 		// Never deactivate the session under a call, it would cut the call audio
 		if !TelecomManager.shared.callInProgress {
-			try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+			VoicemailListViewModel.audioQueue.async {
+				try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+			}
 		}
 		VoicemailService.clearCache()
 	}
