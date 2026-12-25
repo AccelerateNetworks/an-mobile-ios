@@ -345,7 +345,18 @@ final class HistorySync {
 	private static func remoteCallAddress(core: Core, account: Account, number: String?) -> Address? {
 		let trimmed = (number ?? "").trimmingCharacters(in: .whitespaces)
 		guard !trimmed.isEmpty else { return nil }
-		return LinphoneUtils.interpretUrl(core: core, url: trimmed, account: account)
+		if let address = LinphoneUtils.interpretUrl(core: core, url: trimmed, account: account) {
+			return address
+		}
+		// Core.interpretUrl needs a default account; an extension still belongs on this account's domain
+		guard !trimmed.contains("@"), !trimmed.contains(":"),
+			  let address = account.params?.identityAddress?.clone(),
+			  (try? address.setUsername(newValue: trimmed)) != nil,
+			  (try? address.setDisplayname(newValue: nil)) != nil else {
+			return nil
+		}
+		address.clean()
+		return address
 	}
 
 	/// Basic (SIP MESSAGE) 1-1 room parameters for this account: a sync never creates a server-side room.
@@ -418,6 +429,7 @@ final class HistorySync {
 					recordingFlags[item.id] = HistoryRecordingStore.Flags(recording: item.hasRecording == true, transcript: item.hasTranscript == true)
 				}
 				guard let remote = HistorySync.remoteCallAddress(core: core, account: account, number: item.remoteNumber) else {
+					Log.warn("\(HistorySync.TAG) Call [\(item.id)] has no usable remote number, skipped")
 					result.failed += 1
 					continue
 				}
@@ -453,6 +465,7 @@ final class HistorySync {
 				}
 				let number = item.remoteE164?.isEmpty == false ? item.remoteE164 : item.remoteNumber
 				guard let room = HistorySync.room(core: core, account: account, number: number, cache: &rooms) else {
+					Log.warn("\(HistorySync.TAG) Text [\(item.id)] has no usable conversation, skipped")
 					result.failed += 1
 					continue
 				}
