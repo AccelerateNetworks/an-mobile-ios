@@ -48,6 +48,16 @@ struct HistoryApiConfig: Equatable {
 		return HistoryApiConfig(url: url, token: token)
 	}
 
+	/// Debug builds: plain http to the local mock server (media URLs it hands out).
+	static func isDebugHttp(_ url: String) -> Bool {
+#if DEBUG
+		let lower = url.lowercased()
+		return lower.hasPrefix("http://127.0.0.1:") || lower.hasPrefix("http://localhost:")
+#else
+		return false
+#endif
+	}
+
 	private static func isAllowedUrl(_ url: String) -> Bool {
 		let lower = url.lowercased()
 		if lower.hasPrefix("https://") { return true }
@@ -115,6 +125,19 @@ struct HistoryFlagsAnswer: Decodable {
 	let items: [HistoryFlagsItem]
 }
 
+struct HistoryTextMedia: Decodable {
+	let contentType: String?
+	let name: String?
+	let size: Int?
+	/// signed for this device, valid a day; action=media_url gives a fresh one
+	let url: String?
+
+	enum CodingKeys: String, CodingKey {
+		case name, size, url
+		case contentType = "content_type"
+	}
+}
+
 struct HistoryTextItem: Decodable {
 	let id: String
 	let direction: String
@@ -123,12 +146,21 @@ struct HistoryTextItem: Decodable {
 	let groupId: String?
 	let time: Int
 	let text: String?
+	let media: HistoryTextMedia?
+	let members: [String]?
+	let groupName: String?
+	/// conference address (with conf-id) of the bridged group room live group messages use; nil = none
+	let groupRoom: String?
+	let groupRoomAliases: [String]?
 
 	enum CodingKeys: String, CodingKey {
-		case id, direction, time, text
+		case id, direction, time, text, media, members
 		case remoteNumber = "remote_number"
 		case remoteE164 = "remote_e164"
 		case groupId = "group_id"
+		case groupName = "group_name"
+		case groupRoom = "group_room"
+		case groupRoomAliases = "group_room_aliases"
 	}
 }
 
@@ -494,6 +526,36 @@ final class HistorySync {
 		return room
 	}
 
+	/// The group chat room of a bridged webtexting group: the one this device already has (main conf-id or one the
+	/// bridge maps to the same group), else stored by the SDK without contacting the conference server.
+	private static func groupRoom(core: Core, account: Account, domain: String, item: HistoryTextItem,
+								  cache: inout [String: ChatRoom]) -> ChatRoom? {
+		guard let roomAddress = item.groupRoom, !roomAddress.isEmpty else { return nil }
+		if let cached = cache[roomAddress] { return cached }
+		func confId(_ s: String) -> String? {
+			guard let r = s.range(of: ";conf-id=") else { return nil }
+			return String(s[r.upperBound...].prefix(while: { $0 != ";" && $0 != ">" }))
+		}
+		var ids = Set<String>()
+		([roomAddress] + (item.groupRoomAliases ?? [])).compactMap { confId($0) }.forEach { ids.insert($0) }
+		if let found = core.chatRooms.first(where: { r in
+			r.account === account && (r.peerAddress.flatMap { confId($0.asStringUriOnly()) }.map { ids.contains($0) } ?? false)
+		}) {
+			cache[roomAddress] = found
+			return found
+		}
+		guard let address = core.interpretUrl(url: roomAddress, applyInternationalPrefix: false) else { return nil }
+		let participants: [Address] = (item.members ?? []).compactMap { m in
+			let n = m.filter { $0.isNumber }
+			return n.isEmpty ? nil : core.interpretUrl(url: "sip:\(n)@\(domain)", applyInternationalPrefix: false)
+		}
+		let name = item.groupName?.trimmingCharacters(in: .whitespaces) ?? ""
+		let subject = name.isEmpty ? String(participants.map { $0.username ?? "" }.joined(separator: ", ").prefix(120)) : name
+		let room = core.importGroupChatRoom(account: account, conferenceAddress: address, subject: subject, participants: participants)
+		if let room { cache[roomAddress] = room }
+		return room
+	}
+
 	/// One core-queue task and one SDK import batch for everything fetched; cursors are saved after the import.
 	private func importAll(core: Core, config: HistoryApiConfig,
 						   calls: (items: [HistoryCallItem], cursor: String),
@@ -556,28 +618,50 @@ final class HistorySync {
 			}
 
 			var rooms: [String: ChatRoom] = [:]
+			var groupRooms: [String: ChatRoom] = [:]
+			let domain = local.domain ?? ""
 			for item in texts.items.sorted(by: { $0.time < $1.time }) {
-				if let group = item.groupId, !group.isEmpty {
-					result.textsSkippedGroup += 1
-					continue
-				}
-				guard let text = item.text, !text.isEmpty else {
+				let incoming = item.direction == "in"
+				let mediaUrl = item.media?.url ?? ""
+				let isMedia = mediaUrl.hasPrefix("https://") || HistoryApiConfig.isDebugHttp(mediaUrl)
+				let text = item.text ?? ""
+				if text.isEmpty && !isMedia {
 					result.textsSkippedMedia += 1
 					continue
 				}
-				let number = item.remoteE164?.isEmpty == false ? item.remoteE164 : item.remoteNumber
-				guard let room = HistorySync.room(core: core, account: account, number: number, cache: &rooms) else {
+				let room: ChatRoom?
+				var sender: Address?
+				if let group = item.groupId, !group.isEmpty {
+					// only into the bridged group room live group messages use; none (no conference server) = skip
+					guard item.groupRoom?.isEmpty == false, account.params?.conferenceFactoryAddress != nil else {
+						result.textsSkippedGroup += 1
+						continue
+					}
+					room = HistorySync.groupRoom(core: core, account: account, domain: domain, item: item, cache: &groupRooms)
+					if incoming, let from = item.remoteNumber?.filter({ $0.isNumber }), !from.isEmpty {
+						sender = core.interpretUrl(url: "sip:\(from)@\(domain)", applyInternationalPrefix: false)
+					}
+				} else {
+					let number = item.remoteE164?.isEmpty == false ? item.remoteE164 : item.remoteNumber
+					room = HistorySync.room(core: core, account: account, number: number, cache: &rooms)
+				}
+				guard let room else {
 					Log.warn("\(HistorySync.TAG) Text [\(item.id)] has no usable conversation, skipped")
 					result.failed += 1
 					continue
 				}
-				let imported = room.importMessage(
-					text: text,
-					incoming: item.direction == "in",
-					time: time_t(item.time),
-					messageId: item.id,
-					matchWindow: HistorySync.textMatchWindow
-				)
+				let imported: ChatMessage?
+				if isMedia {
+					// a file transfer content with the signed URL: downloaded only when tapped
+					let name = item.media?.name?.isEmpty == false ? item.media!.name! : "picture"
+					imported = room.importFileMessage(sender: sender, fileUrl: mediaUrl, fileName: name,
+													  contentType: item.media?.contentType, fileSize: item.media?.size ?? 0,
+													  incoming: incoming, time: time_t(item.time), messageId: item.id,
+													  matchWindow: HistorySync.textMatchWindow)
+				} else {
+					imported = room.importMessageFrom(sender: sender, text: text, incoming: incoming, time: time_t(item.time),
+													  messageId: item.id, matchWindow: HistorySync.textMatchWindow)
+				}
 				if imported != nil {
 					result.textsImported += 1
 					touchedRooms.insert(LinphoneUtils.getChatRoomId(room: room))
@@ -688,6 +772,30 @@ final class HistorySync {
 
 	struct Transcript: Decodable {
 		let text: String?
+	}
+
+	struct MediaUrl: Decodable {
+		let url: String?
+	}
+
+	/// A fresh signed download URL for the picture of text [id] (the one stored at import lasts a day).
+	/// completion runs on a URLSession queue.
+	func mediaUrl(id: String, _ completion: @escaping (String?) -> Void) {
+		config { config in
+			guard let config, let req = config.request([URLQueryItem(name: "action", value: "media_url"), URLQueryItem(name: "id", value: id)]) else {
+				completion(nil)
+				return
+			}
+			self.session.dataTask(with: req) { data, response, error in
+				guard HistorySync.check(response, error) == nil, let data,
+					  let url = (try? JSONDecoder().decode(MediaUrl.self, from: data))?.url,
+					  url.hasPrefix("https://") || HistoryApiConfig.isDebugHttp(url) else {
+					completion(nil)
+					return
+				}
+				completion(url)
+			}.resume()
+		}
 	}
 
 	/// completion runs on a URLSession queue.

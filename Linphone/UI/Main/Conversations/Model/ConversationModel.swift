@@ -441,9 +441,24 @@ class ConversationModel: ObservableObject, Identifiable {
 	
 	func downloadContent(chatMessage: ChatMessage, content: Content) {
 		coreContext.doOnCoreQueue { _ in
-			if !chatMessage.downloadContent(content: content) {
-				Log.error("\(ConversationModel.TAG) An error occured when downloading content of chat message. MessageID=\(chatMessage.messageId)")
+			let messageId = chatMessage.messageId
+			guard messageId.hasPrefix("pbx:") else {
+				self.startDownload(chatMessage: chatMessage, content: content)
+				return
 			}
+			// picture imported from the PBX: its stored URL lasts a day, ask for a fresh one first
+			HistorySync.shared.mediaUrl(id: String(messageId.dropFirst(4))) { fresh in
+				self.coreContext.doOnCoreQueue { _ in
+					if let fresh { chatMessage.importedFileUrl = fresh }
+					self.startDownload(chatMessage: chatMessage, content: content)
+				}
+			}
+		}
+	}
+
+	private func startDownload(chatMessage: ChatMessage, content: Content) {
+		if !chatMessage.downloadContent(content: content) {
+			Log.error("\(ConversationModel.TAG) An error occured when downloading content of chat message. MessageID=\(chatMessage.messageId)")
 		}
 	}
 	
