@@ -101,319 +101,30 @@ struct DialerBottomSheet: View {
 					Spacer()
 				}
 				
-				HStack {
-					Button {
-						if currentCall != nil {
-							let digit = ("1".cString(using: String.Encoding.utf8)?[0])!
-							self.sendDtmf(dtmf: digit)
-							dialerField += "1"
-						} else {
-							startCallViewModel.searchField += "1"
-						}
-					} label: {
-						Text("1")
-							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-							.default_text_style(styleSize: 32)
-							.multilineTextAlignment(.center)
-							.frame(width: 100, height: 60)
-							.background(currentCall != nil ? Color.gray500 : .white)
-							.cornerRadius(40)
-							.shadow(color: .black.opacity(0.2), radius: 4)
-					}
-					
-					Spacer()
-					
-					Button {
-						if currentCall != nil {
-							let digit = ("2".cString(using: String.Encoding.utf8)?[0])!
-							self.sendDtmf(dtmf: digit)
-							dialerField += "2"
-						} else {
-							startCallViewModel.searchField += "2"
-						}
-					} label: {
-						Text("2")
-							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-							.default_text_style(styleSize: 32)
-							.multilineTextAlignment(.center)
-							.offset(y: -6)
-							.frame(width: 100, height: 60)
-							.overlay(alignment: .bottom) {
-								// T9 letters so vanity numbers can be dialed (#34)
-								Text(verbatim: "ABC")
-									.default_text_style(styleSize: 11)
-									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-									.padding(.bottom, 6)
-									.accessibilityHidden(true)
-							}
-							.background(currentCall != nil ? Color.gray500 : .white)
-							.cornerRadius(40)
-							.shadow(color: .black.opacity(0.2), radius: 4)
-					}
-					
-					Spacer()
-					
-					Button {
-						if currentCall != nil {
-							let digit = ("3".cString(using: String.Encoding.utf8)?[0])!
-							self.sendDtmf(dtmf: digit)
-							dialerField += "3"
-						} else {
-							startCallViewModel.searchField += "3"
-						}
-					} label: {
-						Text("3")
-							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-							.default_text_style(styleSize: 32)
-							.multilineTextAlignment(.center)
-							.offset(y: -6)
-							.frame(width: 100, height: 60)
-							.overlay(alignment: .bottom) {
-								// T9 letters so vanity numbers can be dialed (#34)
-								Text(verbatim: "DEF")
-									.default_text_style(styleSize: 11)
-									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-									.padding(.bottom, 6)
-									.accessibilityHidden(true)
-							}
-							.background(currentCall != nil ? Color.gray500 : .white)
-							.cornerRadius(40)
-							.shadow(color: .black.opacity(0.2), radius: 4)
-					}
-				}
-				.padding(.horizontal, 60)
-				.frame(maxWidth: SharedMainViewModel.shared.maxWidth)
+				keypadRow(("1", ""), ("2", "ABC"), ("3", "DEF"))
+					.padding(.horizontal, 60)
+					.frame(maxWidth: SharedMainViewModel.shared.maxWidth)
+				
+				keypadRow(("4", "GHI"), ("5", "JKL"), ("6", "MNO"))
+					.padding(.horizontal, 60)
+					.padding(.top, 10)
+					.frame(maxWidth: SharedMainViewModel.shared.maxWidth)
+				
+				keypadRow(("7", "PQRS"), ("8", "TUV"), ("9", "WXYZ"))
+					.padding(.horizontal, 60)
+					.padding(.top, 10)
+					.frame(maxWidth: SharedMainViewModel.shared.maxWidth)
 				
 				HStack {
-					Button {
-						if currentCall != nil {
-							let digit = ("4".cString(using: String.Encoding.utf8)?[0])!
-							self.sendDtmf(dtmf: digit)
-							dialerField += "4"
-						} else {
-							startCallViewModel.searchField += "4"
-						}
-					} label: {
-						Text("4")
-							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-							.default_text_style(styleSize: 32)
-							.multilineTextAlignment(.center)
-							.offset(y: -6)
-							.frame(width: 100, height: 60)
-							.overlay(alignment: .bottom) {
-								// T9 letters so vanity numbers can be dialed (#34)
-								Text(verbatim: "GHI")
-									.default_text_style(styleSize: 11)
-									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-									.padding(.bottom, 6)
-									.accessibilityHidden(true)
-							}
-							.background(currentCall != nil ? Color.gray500 : .white)
-							.cornerRadius(40)
-							.shadow(color: .black.opacity(0.2), radius: 4)
-					}
-					
-					Spacer()
-					
-					Button {
-						if currentCall != nil {
-							let digit = ("5".cString(using: String.Encoding.utf8)?[0])!
-							self.sendDtmf(dtmf: digit)
-							dialerField += "5"
-						} else {
-							startCallViewModel.searchField += "5"
-						}
-					} label: {
-						Text("5")
-							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-							.default_text_style(styleSize: 32)
-							.multilineTextAlignment(.center)
-							.offset(y: -6)
-							.frame(width: 100, height: 60)
-							.overlay(alignment: .bottom) {
-								// T9 letters so vanity numbers can be dialed (#34)
-								Text(verbatim: "JKL")
-									.default_text_style(styleSize: 11)
-									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-									.padding(.bottom, 6)
-									.accessibilityHidden(true)
-							}
-							.background(currentCall != nil ? Color.gray500 : .white)
-							.cornerRadius(40)
-							.shadow(color: .black.opacity(0.2), radius: 4)
-					}
-					
-					Spacer()
-					
-					Button {
-						if currentCall != nil {
-							let digit = ("6".cString(using: String.Encoding.utf8)?[0])!
-							self.sendDtmf(dtmf: digit)
-							dialerField += "6"
-						} else {
-							startCallViewModel.searchField += "6"
-						}
-					} label: {
-						Text("6")
-							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-							.default_text_style(styleSize: 32)
-							.multilineTextAlignment(.center)
-							.offset(y: -6)
-							.frame(width: 100, height: 60)
-							.overlay(alignment: .bottom) {
-								// T9 letters so vanity numbers can be dialed (#34)
-								Text(verbatim: "MNO")
-									.default_text_style(styleSize: 11)
-									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-									.padding(.bottom, 6)
-									.accessibilityHidden(true)
-							}
-							.background(currentCall != nil ? Color.gray500 : .white)
-							.cornerRadius(40)
-							.shadow(color: .black.opacity(0.2), radius: 4)
-					}
-				}
-				.padding(.horizontal, 60)
-				.padding(.top, 10)
-				.frame(maxWidth: SharedMainViewModel.shared.maxWidth)
-				
-				HStack {
-					Button {
-						if currentCall != nil {
-							let digit = ("7".cString(using: String.Encoding.utf8)?[0])!
-							self.sendDtmf(dtmf: digit)
-							dialerField += "7"
-						} else {
-							startCallViewModel.searchField += "7"
-						}
-					} label: {
-						Text("7")
-							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-							.default_text_style(styleSize: 32)
-							.multilineTextAlignment(.center)
-							.offset(y: -6)
-							.frame(width: 100, height: 60)
-							.overlay(alignment: .bottom) {
-								// T9 letters so vanity numbers can be dialed (#34)
-								Text(verbatim: "PQRS")
-									.default_text_style(styleSize: 11)
-									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-									.padding(.bottom, 6)
-									.accessibilityHidden(true)
-							}
-							.background(currentCall != nil ? Color.gray500 : .white)
-							.cornerRadius(40)
-							.shadow(color: .black.opacity(0.2), radius: 4)
-					}
-					
-					Spacer()
-					
-					Button {
-						if currentCall != nil {
-							let digit = ("8".cString(using: String.Encoding.utf8)?[0])!
-							self.sendDtmf(dtmf: digit)
-							dialerField += "8"
-						} else {
-							startCallViewModel.searchField += "8"
-						}
-					} label: {
-						Text("8")
-							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-							.default_text_style(styleSize: 32)
-							.multilineTextAlignment(.center)
-							.offset(y: -6)
-							.frame(width: 100, height: 60)
-							.overlay(alignment: .bottom) {
-								// T9 letters so vanity numbers can be dialed (#34)
-								Text(verbatim: "TUV")
-									.default_text_style(styleSize: 11)
-									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-									.padding(.bottom, 6)
-									.accessibilityHidden(true)
-							}
-							.background(currentCall != nil ? Color.gray500 : .white)
-							.cornerRadius(40)
-							.shadow(color: .black.opacity(0.2), radius: 4)
-					}
-					
-					Spacer()
-					
-					Button {
-						if currentCall != nil {
-							let digit = ("9".cString(using: String.Encoding.utf8)?[0])!
-							self.sendDtmf(dtmf: digit)
-							dialerField += "9"
-						} else {
-							startCallViewModel.searchField += "9"
-						}
-					} label: {
-						Text("9")
-							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-							.default_text_style(styleSize: 32)
-							.multilineTextAlignment(.center)
-							.offset(y: -6)
-							.frame(width: 100, height: 60)
-							.overlay(alignment: .bottom) {
-								// T9 letters so vanity numbers can be dialed (#34)
-								Text(verbatim: "WXYZ")
-									.default_text_style(styleSize: 11)
-									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-									.padding(.bottom, 6)
-									.accessibilityHidden(true)
-							}
-							.background(currentCall != nil ? Color.gray500 : .white)
-							.cornerRadius(40)
-							.shadow(color: .black.opacity(0.2), radius: 4)
-					}
-				}
-				.padding(.horizontal, 60)
-				.padding(.top, 10)
-				.frame(maxWidth: SharedMainViewModel.shared.maxWidth)
-				
-				HStack {
-					Button {
-						if currentCall != nil {
-							let digit = ("*".cString(using: String.Encoding.utf8)?[0])!
-							self.sendDtmf(dtmf: digit)
-							dialerField += "*"
-						} else {
-							startCallViewModel.searchField += "*"
-						}
-					} label: {
-						Text("*")
-							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-							.default_text_style(styleSize: 32)
-							.multilineTextAlignment(.center)
-							.frame(width: 100, height: 60)
-							.background(currentCall != nil ? Color.gray500 : .white)
-							.cornerRadius(40)
-							.shadow(color: .black.opacity(0.2), radius: 4)
-					}
+					digitButton("*")
 					
 					Spacer()
 					
 					if currentCall == nil {
 						Button {
 						} label: {
-							ZStack {
-								Text("0")
-									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-									.default_text_style(styleSize: 32)
-									.multilineTextAlignment(.center)
-									.frame(width: 100, height: 75)
-									.padding(.top, -15)
-									.background(currentCall != nil ? Color.gray500 : .white)
-									.cornerRadius(40)
-									.shadow(color: .black.opacity(0.2), radius: 4)
-								Text("+")
-									.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-									.default_text_style(styleSize: 20)
-									.multilineTextAlignment(.center)
-									.frame(width: 100, height: 85)
-									.padding(.bottom, -25)
-									.background(.clear)
-									.cornerRadius(40)
-							}
+							// Touch and hold 0 for +, so the + sits where the letters go
+							DialerKeyLabel(digit: "0", letters: "+", inCall: false)
 						}
 						.simultaneousGesture(
 							LongPressGesture()
@@ -428,42 +139,12 @@ struct DialerBottomSheet: View {
 								}
 						)
 					} else {
-						Button {
-							let digit = ("0".cString(using: String.Encoding.utf8)?[0])!
-							self.sendDtmf(dtmf: digit)
-							dialerField += "0"
-						} label: {
-							Text("0")
-								.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-								.default_text_style(styleSize: 32)
-								.multilineTextAlignment(.center)
-								.frame(width: 100, height: 60)
-								.background(currentCall != nil ? Color.gray500 : .white)
-								.cornerRadius(40)
-								.shadow(color: .black.opacity(0.2), radius: 4)
-						}
+						digitButton("0")
 					}
 					
 					Spacer()
 					
-					Button {
-						if currentCall != nil {
-							let digit = ("#".cString(using: String.Encoding.utf8)?[0])!
-							self.sendDtmf(dtmf: digit)
-							dialerField += "#"
-						} else {
-							startCallViewModel.searchField += "#"
-						}
-					} label: {
-						Text("#")
-							.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c600)
-							.default_text_style(styleSize: 32)
-							.multilineTextAlignment(.center)
-							.frame(width: 100, height: 60)
-							.background(currentCall != nil ? Color.gray500 : .white)
-							.cornerRadius(40)
-							.shadow(color: .black.opacity(0.2), radius: 4)
-					}
+					digitButton("#")
 				}
 				.padding(.horizontal, 60)
 				.padding(.top, 10)
@@ -561,6 +242,45 @@ struct DialerBottomSheet: View {
 		}
 	}
 	
+	/// Half the screen as before, or taller when a bigger text size makes the keys grow
+	/// (and on short phones), so all five rows and the call button stay inside the sheet.
+	@available(iOS 16.0, *)
+	static var sheetDetent: PresentationDetent { .custom(DialerSheetDetent.self) }
+	
+	@available(iOS 16.0, *)
+	private struct DialerSheetDetent: CustomPresentationDetent {
+		static func height(in context: Context) -> CGFloat? {
+			let keyHeight = DialerKeyLabel.keyHeight(textScale: UIFontMetrics(forTextStyle: .body).scaledValue(for: 1))
+			// grabber + 5 rows and their gaps + call button row + bottom margin
+			let content = 35 + 5 * keyHeight + 40 + 80 + 20
+			return min(context.maxDetentValue, max(context.maxDetentValue / 2, content))
+		}
+	}
+	
+	private func keypadRow(_ first: (String, String), _ second: (String, String), _ third: (String, String)) -> some View {
+		HStack {
+			digitButton(first.0, letters: first.1)
+			Spacer()
+			digitButton(second.0, letters: second.1)
+			Spacer()
+			digitButton(third.0, letters: third.1)
+		}
+	}
+	
+	private func digitButton(_ digit: String, letters: String = "") -> some View {
+		Button {
+			if currentCall != nil {
+				let dtmf = (digit.cString(using: String.Encoding.utf8)?[0])!
+				self.sendDtmf(dtmf: dtmf)
+				dialerField += digit
+			} else {
+				startCallViewModel.searchField += digit
+			}
+		} label: {
+			DialerKeyLabel(digit: digit, letters: letters, inCall: currentCall != nil)
+		}
+	}
+	
 	func sendDtmf(dtmf: CChar) {
 		CoreContext.shared.doOnCoreQueue { core in
 			guard let call = self.currentCall, call.state == .StreamsRunning else {
@@ -579,3 +299,55 @@ struct DialerBottomSheet: View {
 }
 
 // swiftlint:enable type_body_length
+
+/// One keypad key: the digit with its phone letters (or the + on 0) underneath, sized for
+/// older eyes. Grows with the text size setting, capped so all rows still fit the sheet on an
+/// iPhone SE. Keys without letters keep the empty line so every row shares one baseline.
+struct DialerKeyLabel: View {
+	let digit: String
+	var letters: String = ""
+	let inCall: Bool
+	
+	@ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+	
+	private var digitSize: CGFloat { Self.digitSize(textScale: textScale) }
+	private var lettersSize: CGFloat { Self.lettersSize(textScale: textScale) }
+	
+	static let defaultKeyHeight: CGFloat = 60
+	
+	/// Short phones (iPhone SE) get half the growth so the keypad still fits under the number
+	private static var growth: CGFloat { UIScreen.main.bounds.height < 700 ? 0.5 : 1 }
+	
+	static func digitSize(textScale: CGFloat) -> CGFloat { 32 * (1 + (min(max(textScale, 1), 1.3) - 1) * growth) }
+	static func lettersSize(textScale: CGFloat) -> CGFloat { 14 * (1 + (min(max(textScale, 1), 1.5) - 1) * growth) }
+	
+	static func keyHeight(textScale: CGFloat) -> CGFloat {
+		max(defaultKeyHeight, digitSize(textScale: textScale) * 1.1 + lettersSize(textScale: textScale) * 1.2 + 8)
+	}
+	
+	var body: some View {
+		VStack(spacing: 0) {
+			Text(verbatim: digit)
+				.font(.custom("NotoSans-Regular", fixedSize: digitSize))
+				.fixedSize(horizontal: false, vertical: true)
+				.frame(height: digitSize * 1.1)
+			Text(verbatim: letters.isEmpty ? " " : letters)
+				.font(.custom(letters == "+" ? "NotoSans-Medium" : "NotoSans-SemiBold", fixedSize: letters == "+" ? lettersSize * 1.15 : lettersSize))
+				.tracking(letters == "+" ? 0 : lettersSize * 0.1)
+				.fixedSize(horizontal: false, vertical: true)
+				.frame(height: lettersSize * 1.2)
+				.accessibilityHidden(true)
+		}
+		.lineLimit(1)
+		.minimumScaleFactor(0.8)
+		.foregroundStyle(inCall ? Color.white : Color.grayMain2c600)
+		.padding(.vertical, 4)
+		.frame(width: 100)
+		.frame(minHeight: Self.defaultKeyHeight)
+		.background(inCall ? Color.gray500 : .white)
+		.cornerRadius(40)
+		.shadow(color: .black.opacity(0.2), radius: 4)
+		.accessibilityElement(children: .ignore)
+		.accessibilityLabel(Text(verbatim: digit))
+	}
+}

@@ -64,8 +64,8 @@ struct StartCallFragment: View {
 							isShowTransferPopup: $isShowTransferPopup,
 							currentCall: nil
 						)
-						.presentationDetents([.medium])
-						.presentationBackgroundInteraction(.enabled(upThrough: .medium))
+						.presentationDetents([DialerBottomSheet.sheetDetent])
+						.presentationBackgroundInteraction(.enabled(upThrough: DialerBottomSheet.sheetDetent))
 					}
 			} else {
 				startCall
