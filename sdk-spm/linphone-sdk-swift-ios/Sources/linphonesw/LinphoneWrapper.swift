@@ -15470,6 +15470,24 @@ public class ChatMessage : LinphoneObject
 	}
 		
 	
+	public var importedFileUrl: String = ""
+	{
+	
+		willSet
+		{
+			linphone_chat_message_set_imported_file_url(cPtr, newValue)
+		}
+	}
+	
+	public var importedFileDownloaded: String = ""
+	{
+	
+		willSet
+		{
+			linphone_chat_message_set_imported_file_downloaded(cPtr, newValue)
+		}
+	}
+	
 	/// Returns wehther the message has been sent or received. 
 	/// - Returns: true if message has been sent, false if it has been received. 
 	public var isOutgoing: Bool
@@ -17911,6 +17929,130 @@ public class ChatRoom : LinphoneObject
 	public func hasCapability(mask:Int) -> Bool
 	{
 		return linphone_chat_room_has_capability(cPtr, CInt(mask)) != 0
+	}
+	
+	
+	
+	/// Imports a picture or other file message (for example an MMS fetched from the
+	/// PBX) like ``importMessage(text:incoming:time:messageId:matchWindow:)``: stored
+	/// read/delivered, no callback, notification or IMDN. 
+	/// The file is NOT downloaded: the message holds a file transfer content with
+	/// file_url, fetched only by ``ChatMessage/downloadContent(content:)``. Nothing is
+	/// stored and nil is returned when the room already has it: same message_id, or a
+	/// live file message in the same direction with the same file name and size within
+	/// match_window seconds. 
+	/// The file is NOT downloaded: the message holds a file transfer content with
+	/// file_url, fetched only by ``ChatMessage/downloadContent(content:)``. Nothing is
+	/// stored and nil is returned when the room already has it: same message_id, or a
+	/// live file message in the same direction with the same file name and size within
+	/// match_window seconds. 
+	/// The file is NOT downloaded: the message holds a file transfer content with
+	/// file_url, fetched only by ``ChatMessage/downloadContent(content:)``. Nothing is
+	/// stored and nil is returned when the room already has it: same message_id, or a
+	/// live file message in the same direction with the same file name and size within
+	/// match_window seconds. 
+	/// The file is NOT downloaded: the message holds a file transfer content with
+	/// file_url, fetched only by ``ChatMessage/downloadContent(content:)``. Nothing is
+	/// stored and nil is returned when the room already has it: same message_id, or a
+	/// live file message in the same direction with the same file name and size within
+	/// match_window seconds. 
+	/// - Parameter sender: ``Address`` of the participant who wrote an incoming
+	/// message, nil for the room's peer    
+	/// - Parameter fileUrl: http(s) URL the file is downloaded from    
+	/// - Parameter fileName: the file name    
+	/// - Parameter contentType: MIME type of the file, for example image/jpeg    
+	/// - Parameter fileSize: size of the file in bytes, 0 when unknown 
+	/// - Parameter incoming: true when the message was received, false when it was
+	/// sent from this account 
+	/// - Parameter time: timestamp of the message 
+	/// - Parameter messageId: unique id of the message, for example the PBX message id
+	///    
+	/// - Parameter matchWindow: seconds around time for the file match, or -1 to match
+	/// on message_id only 
+	/// - Returns: the imported ``ChatMessage``, or nil when it was a duplicate or
+	/// invalid       
+	public func importFileMessage(sender:Address?, fileUrl:String, fileName:String, contentType:String?, fileSize:Int, incoming:Bool, time:time_t, messageId:String?, matchWindow:Int) -> ChatMessage?
+	{
+		let cPointer = linphone_chat_room_import_file_message(cPtr, sender?.cPtr, fileUrl, fileName, contentType, CInt(fileSize), incoming==true ? 1:0, time, messageId, CInt(matchWindow))
+		if (cPointer == nil) {
+			return nil
+		}
+		let result = ChatMessage.getSwiftObject(cObject: cPointer!)
+		belle_sip_object_unref(UnsafeMutableRawPointer(cPointer))
+		return result
+	}
+	
+	/// Same as ``importMessage(text:incoming:time:messageId:matchWindow:)``, with the
+	/// sender of an incoming message in a group chat room. 
+	/// - Parameter sender: ``Address`` of the participant who wrote an incoming
+	/// message, nil for the room's peer    
+	/// - Parameter text: the UTF-8 text of the message    
+	/// - Parameter incoming: true when the message was received, false when it was
+	/// sent from this account 
+	/// - Parameter time: timestamp of the message 
+	/// - Parameter messageId: unique id of the message, for example the PBX message id
+	///    
+	/// - Parameter matchWindow: seconds around time for the text match, or -1 to match
+	/// on message_id only 
+	/// - Returns: the imported ``ChatMessage``, or nil when it was a duplicate or
+	/// invalid       
+	public func importMessageFrom(sender:Address?, text:String, incoming:Bool, time:time_t, messageId:String?, matchWindow:Int) -> ChatMessage?
+	{
+		let cPointer = linphone_chat_room_import_message_from(cPtr, sender?.cPtr, text, incoming==true ? 1:0, time, messageId, CInt(matchWindow))
+		if (cPointer == nil) {
+			return nil
+		}
+		let result = ChatMessage.getSwiftObject(cObject: cPointer!)
+		belle_sip_object_unref(UnsafeMutableRawPointer(cPointer))
+		return result
+	}
+	
+	/// Imports a text message that was sent or received on another device or before
+	/// this device was set up (for example a message fetched from the PBX) into this
+	/// chat room's history. 
+	/// The message is stored as already read (incoming) or delivered (outgoing): no
+	/// callback, notification, unread count change, delivery or display notification
+	/// (IMDN) is triggered now or later. The history lists it at its own time, even
+	/// when newer messages are already stored. Nothing is stored and nil is returned
+	/// when the room already has it: same message_id, or a message in the same
+	/// direction with the same text within match_window seconds of time. 
+	/// The message is stored as already read (incoming) or delivered (outgoing): no
+	/// callback, notification, unread count change, delivery or display notification
+	/// (IMDN) is triggered now or later. The history lists it at its own time, even
+	/// when newer messages are already stored. Nothing is stored and nil is returned
+	/// when the room already has it: same message_id, or a message in the same
+	/// direction with the same text within match_window seconds of time. 
+	/// The message is stored as already read (incoming) or delivered (outgoing): no
+	/// callback, notification, unread count change, delivery or display notification
+	/// (IMDN) is triggered now or later. The history lists it at its own time, even
+	/// when newer messages are already stored. Nothing is stored and nil is returned
+	/// when the room already has it: same message_id, or a message in the same
+	/// direction with the same text within match_window seconds of time. 
+	/// The message is stored as already read (incoming) or delivered (outgoing): no
+	/// callback, notification, unread count change, delivery or display notification
+	/// (IMDN) is triggered now or later. The history lists it at its own time, even
+	/// when newer messages are already stored. Nothing is stored and nil is returned
+	/// when the room already has it: same message_id, or a message in the same
+	/// direction with the same text within match_window seconds of time. 
+	/// - Parameter text: the UTF-8 text of the message    
+	/// - Parameter incoming: true when the message was received, false when it was
+	/// sent from this account 
+	/// - Parameter time: timestamp of the message 
+	/// - Parameter messageId: unique id of the message, for example the PBX message id
+	///    
+	/// - Parameter matchWindow: seconds around time for the text match, or -1 to match
+	/// on message_id only 
+	/// - Returns: the imported ``ChatMessage``, or nil when it was a duplicate or
+	/// invalid       
+	public func importMessage(text:String, incoming:Bool, time:time_t, messageId:String?, matchWindow:Int) -> ChatMessage?
+	{
+		let cPointer = linphone_chat_room_import_message(cPtr, text, incoming==true ? 1:0, time, messageId, CInt(matchWindow))
+		if (cPointer == nil) {
+			return nil
+		}
+		let result = ChatMessage.getSwiftObject(cObject: cPointer!)
+		belle_sip_object_unref(UnsafeMutableRawPointer(cPointer))
+		return result
 	}
 	
 	
@@ -30053,6 +30195,88 @@ public class Core : LinphoneObject
 	public func hasCrappyOpengl() -> Bool
 	{
 		return linphone_core_has_crappy_opengl(cPtr) != 0
+	}
+	
+	
+	
+	/// Finds the group chat room of a conference address (conference focus with its
+	/// conf-id), or stores it without any network traffic when this device does not
+	/// know it yet, so history can be imported into it. 
+	/// The room is stored like one loaded from the database: it is brought up to date
+	/// with the conference server by the usual conference event subscription later;
+	/// nothing is sent now. 
+	/// - Parameter account: the ``Account`` the room belongs to, nil for the default
+	/// account    
+	/// - Parameter conferenceAddress: the conference address with its conf-id
+	/// parameter    
+	/// - Parameter subject: the room subject    
+	/// - Parameter participants:   the other participants    
+	/// - Returns: the ``ChatRoom``, or nil when the address has no conf-id or group
+	/// chat is unavailable    
+	public func importGroupChatRoom(account:Account?, conferenceAddress:Address, subject:String?, participants:[Address]?) -> ChatRoom?
+	{
+		let cPointer = linphone_core_import_group_chat_room(cPtr, account?.cPtr, conferenceAddress.cPtr, subject, ObjectArrayToBctbxList(list: participants))
+		if (cPointer == nil) {
+			return nil
+		}
+		let result = ChatRoom.getSwiftObject(cObject: cPointer!)
+		return result
+	}
+	
+	/// Imports a call that happened on another device or before this device was set up
+	/// (for example a call history entry fetched from the PBX) into the call history,
+	/// without any callback, notification or missed call count change. 
+	/// Unlike
+	/// ``createCallLog(from:to:dir:duration:startTime:connectedTime:status:videoEnabled:quality:)``, the call id is stored, so any number of calls can be imported. Nothing is stored and nil is returned when the history already has this call: same call id, same reference key, or a call in the same direction with the same remote number that started within match_window seconds. 
+	/// Unlike
+	/// ``createCallLog(from:to:dir:duration:startTime:connectedTime:status:videoEnabled:quality:)``, the call id is stored, so any number of calls can be imported. Nothing is stored and nil is returned when the history already has this call: same call id, same reference key, or a call in the same direction with the same remote number that started within match_window seconds. 
+	/// - Parameter from: ``Address`` of the caller    
+	/// - Parameter to: ``Address`` of the callee    
+	/// - Parameter dir: ``Call.Dir`` of the call 
+	/// - Parameter duration: call length in seconds 
+	/// - Parameter startTime: timestamp of the call start 
+	/// - Parameter connectedTime: timestamp of the call answer, or 0 when it was not
+	/// answered 
+	/// - Parameter status: ``Call.Status`` of the call 
+	/// - Parameter callId: unique id for this call, for example "pbx:" followed by the
+	/// PBX record id    
+	/// - Parameter refKey: optional reference key stored with the call (for example
+	/// the PBX record id)    
+	/// - Parameter matchWindow: seconds around start_time for the remote number match,
+	/// or -1 to match on ids only 
+	/// - Returns: the imported ``CallLog``, or nil when it was a duplicate or invalid 
+	///      
+	public func importCallLog(from:Address, to:Address, dir:Call.Dir, duration:Int, startTime:time_t, connectedTime:time_t, status:Call.Status, callId:String, refKey:String?, matchWindow:Int) -> CallLog?
+	{
+		let cPointer = linphone_core_import_call_log(cPtr, from.cPtr, to.cPtr, LinphoneCallDir(rawValue: CUnsignedInt(dir.rawValue)), CInt(duration), startTime, connectedTime, LinphoneCallStatus(rawValue: CUnsignedInt(status.rawValue)), callId, refKey, CInt(matchWindow))
+		if (cPointer == nil) {
+			return nil
+		}
+		let result = CallLog.getSwiftObject(cObject: cPointer!)
+		belle_sip_object_unref(UnsafeMutableRawPointer(cPointer))
+		return result
+	}
+	
+	
+	
+	/// Starts a history import batch: the following
+	/// ``importCallLog(from:to:dir:duration:startTime:connectedTime:status:callId:refKey:matchWindow:)`` and ``ChatRoom/importMessage(text:incoming:time:messageId:matchWindow:)`` calls share one database transaction, which is much faster than one commit per item. 
+	/// Call ``endHistoryImport()`` in the same task, before returning to the main
+	/// loop. 
+	/// - Returns: true when the batch was started, false otherwise (imports then
+	/// commit one by one) 
+	public func beginHistoryImport() -> Bool
+	{
+		return linphone_core_begin_history_import(cPtr) != 0
+	}
+	
+	
+	
+	/// Ends a history import batch started with ``beginHistoryImport()`` and commits
+	/// it. 
+	public func endHistoryImport() 
+	{
+		linphone_core_end_history_import(cPtr)
 	}
 	
 	
