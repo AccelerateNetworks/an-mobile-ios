@@ -103,6 +103,9 @@ class CoreContext: ObservableObject {
 	var coreVersion: String = Core.getVersion
 	@Published var loggedIn: Bool = false
 	@Published var loggingInProgress: Bool = false
+	// registration bookkeeping for the presence refresh after a lost connection (core queue only)
+	private var lastRegistrationStates: [String: RegistrationState] = [:]
+	private var hadRegistration: Set<String> = []
 	@Published var coreHasStartedOnce: Bool = false
 	@Published var coreIsStarted: Bool = false // published for the view layer; doOnCoreQueue no longer gates on this
 	@Published var codeScannerIsOpen: Bool = false
@@ -615,12 +618,28 @@ class CoreContext: ObservableObject {
 				Log.info("New registration state is \(state) for user id " +
 						 "\( String(describing: account.params?.identityAddress?.asString())) = \(message)\n")
 				
+				let accountKey = account.params?.identityAddress?.asStringUriOnly() ?? ""
+				let previousState = self.lastRegistrationStates[accountKey]
+				self.lastRegistrationStates[accountKey] = state
+
 				switch state {
 				case .Ok:
 					DispatchQueue.main.async {
 						NotificationCenter.default.post(name: NSNotification.Name("CoreStarted"), object: nil)
 					}
 					ContactsManager.shared.fetchContacts()
+
+					// Registered again after the connection was lost (proxy restart, network change): the server may still
+					// send presence on the old subscriptions, which the SDK refuses, so busy lamps would stay stale.
+					// Start the presence subscriptions over.
+					if self.hadRegistration.contains(accountKey) && (previousState == .Failed || previousState == .Progress) {
+						for friendList in core.friendsLists where friendList.subscriptionsEnabled {
+							Log.info("[CoreContext] Registered again after a lost connection, refreshing friend list \(friendList.displayName ?? "") subscriptions")
+							friendList.subscriptionsEnabled = false
+							friendList.subscriptionsEnabled = true
+						}
+					}
+					self.hadRegistration.insert(accountKey)
 					
 					if let defaultAccountParams = self.mCore.defaultAccount?.params, defaultAccountParams.publishEnabled == false {
 						let params = defaultAccountParams
