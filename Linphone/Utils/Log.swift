@@ -127,11 +127,20 @@ class Log: LoggingServiceDelegate {
 			NSLog(log)
 		}
 #if USE_CRASHLYTICS
-		if FirebaseApp.app() != nil {
-			Crashlytics.crashlytics().log(log)
+		// Crashlytics writes each line to its log file before returning (about 1 ms). Most lines come from
+		// liblinphone on the core queue, so writing them there held the core back (half of a big history import).
+		// One serial queue keeps the order.
+		Log.crashlyticsQueue.async {
+			if FirebaseApp.app() != nil {
+				Crashlytics.crashlytics().log(log)
+			}
 		}
 #endif
 	}
+
+#if USE_CRASHLYTICS
+	private static let crashlyticsQueue = DispatchQueue(label: "org.linphone.log.crashlytics", qos: .utility)
+#endif
 		
 	func onLogMessageWritten(logService: LoggingService, domain: String, level: LogLevel, message: String) {
 		output(message, level.rawValue, domain)
