@@ -171,21 +171,13 @@ class HistoryListViewModel: ObservableObject {
 		let myNSDate = Date(timeIntervalSince1970: timeInterval)
 		
 		if Calendar.current.isDateInToday(myNSDate) {
-			let formatter = DateFormatter()
-			formatter.dateFormat = Locale.current.identifier == "fr_FR" ? "HH:mm" : "h:mm a"
-			return "Today | " + formatter.string(from: myNSDate)
+			return "Today | " + CachedDateFormatter.string(from: myNSDate, format: Locale.current.identifier == "fr_FR" ? "HH:mm" : "h:mm a")
 		} else if Calendar.current.isDateInYesterday(myNSDate) {
-			let formatter = DateFormatter()
-			formatter.dateFormat = Locale.current.identifier == "fr_FR" ? "HH:mm" : "h:mm a"
-			return "Yesterday | " + formatter.string(from: myNSDate)
+			return "Yesterday | " + CachedDateFormatter.string(from: myNSDate, format: Locale.current.identifier == "fr_FR" ? "HH:mm" : "h:mm a")
 		} else if Calendar.current.isDate(myNSDate, equalTo: .now, toGranularity: .year) {
-			let formatter = DateFormatter()
-			formatter.dateFormat = Locale.current.identifier == "fr_FR" ? "dd/MM | HH:mm" : "MM/dd | h:mm a"
-			return formatter.string(from: myNSDate)
+			return CachedDateFormatter.string(from: myNSDate, format: Locale.current.identifier == "fr_FR" ? "dd/MM | HH:mm" : "MM/dd | h:mm a")
 		} else {
-			let formatter = DateFormatter()
-			formatter.dateFormat = Locale.current.identifier == "fr_FR" ? "dd/MM/yy | HH:mm" : "MM/dd/yy | h:mm a"
-			return formatter.string(from: myNSDate)
+			return CachedDateFormatter.string(from: myNSDate, format: Locale.current.identifier == "fr_FR" ? "dd/MM/yy | HH:mm" : "MM/dd/yy | h:mm a")
 		}
 	}
 	
@@ -441,5 +433,26 @@ class HistoryListViewModel: ObservableObject {
 			}
 		})
 		chatRoom.addDelegate(delegate: historyChatRoomDelegate!)
+	}
+}
+
+/// Date formatters by format string, built once: list rows format a date on every redraw and building a DateFormatter
+/// costs far more than formatting with it. Safe from any thread.
+enum CachedDateFormatter {
+	private static let lock = NSLock()
+	private static var formatters: [String: DateFormatter] = [:]
+
+	static func string(from date: Date, format: String) -> String {
+		lock.lock()
+		defer { lock.unlock() }
+		if let formatter = formatters[format] {
+			return formatter.string(from: date)
+		}
+		let formatter = DateFormatter()
+		formatter.locale = .autoupdatingCurrent
+		formatter.timeZone = .autoupdatingCurrent
+		formatter.dateFormat = format
+		formatters[format] = formatter
+		return formatter.string(from: date)
 	}
 }
