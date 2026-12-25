@@ -447,6 +447,7 @@ class CoreContext: ObservableObject {
 					self.runMigration()
 					// Also the daily catch-up: background refresh tasks are not guaranteed to run
 					AutoLogUploader.shared.onCoreStarted(core: core)
+					VoicemailService.shared.updateConfigured(core: core)
 					
 					DispatchQueue.main.async {
 						self.coreHasStartedOnce = true
@@ -557,6 +558,7 @@ class CoreContext: ObservableObject {
 					case .Successful:
 						// The served payload sets misc/config-uri itself, nothing to restore
 						self.clearProvisioningRollback(core: core)
+						VoicemailService.shared.updateConfigured(core: core)
 						DispatchQueue.main.async {
 							ToastViewModel.shared.show("Success_uri_handler_config_success")
 						}
@@ -673,6 +675,10 @@ class CoreContext: ObservableObject {
 					self.accounts = accountModels
 				}
 			}, onMessageWaitingIndicationChanged: { (core: Core, event: Event, mwi: MessageWaitingIndication) in
+				// The voicemail list (if open) reloads from the PBX on every MWI change
+				DispatchQueue.main.async {
+					NotificationCenter.default.post(name: .anVoicemailMwiChanged, object: nil)
+				}
                 if (mwi.hasMessageWaiting()) {
                     let summaries = mwi.summaries
                     Log.info(

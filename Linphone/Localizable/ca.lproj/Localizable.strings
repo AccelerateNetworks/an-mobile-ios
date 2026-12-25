@@ -29,3 +29,21 @@
 "settings_tunnel_multipath_off_label" = "Off";
 "settings_tunnel_multipath_standby_label" = "Standby";
 "settings_tunnel_multipath_duplicate_label" = "Duplicate";
+
+/* Accelerate Networks voicemail list */
+"voicemail_title" = "Voicemail";
+"voicemail_list_empty" = "No voicemail";
+"voicemail_no_transcription" = "No transcription";
+"voicemail_unknown_caller" = "Unknown caller";
+"voicemail_unread" = "Unread";
+"voicemail_play" = "Play voicemail";
+"voicemail_pause" = "Pause voicemail";
+"voicemail_mark_read" = "Mark as read";
+"voicemail_mark_unread" = "Mark as unread";
+"voicemail_call_back" = "Call back";
+"voicemail_delete_title" = "Delete this voicemail?";
+"voicemail_error_unauthorized" = "Voicemail is not available on this device. Sign in again to refresh it.";
+"voicemail_error_rate_limited" = "Too many requests, try again in a minute.";
+"voicemail_error_not_configured" = "Voicemail is not set up for this account.";
+"voicemail_error_network" = "Could not reach the voicemail server.";
+"voicemail_error_audio" = "This voicemail could not be played.";

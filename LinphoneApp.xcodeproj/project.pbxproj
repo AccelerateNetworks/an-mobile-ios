@@ -90,6 +90,8 @@
 		D719ABC92ABC6FD700B41C10 /* CoreContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = D719ABC82ABC6FD700B41C10 /* CoreContext.swift */; };
 		A1B2C3D42F00000100000002 /* ConversationAliasMerger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000100000001 /* ConversationAliasMerger.swift */; };
 		A1B2C3D42F00000200000002 /* AutoLogUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000200000001 /* AutoLogUploader.swift */; };
+		A1B2C3D42F00000300000002 /* VoicemailService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000300000001 /* VoicemailService.swift */; };
+		A1B2C3D42F00000300000004 /* VoicemailListFragment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000300000003 /* VoicemailListFragment.swift */; };
 		A1B2C3D42F00000100000004 /* merge_alias_chat_rooms.sql in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000100000003 /* merge_alias_chat_rooms.sql */; };
 		D719ABCC2ABC769C00B41C10 /* AssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D719ABCB2ABC769C00B41C10 /* AssistantView.swift */; };
 		D719ABCF2ABC779A00B41C10 /* AccountLoginViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D719ABCE2ABC779A00B41C10 /* AccountLoginViewModel.swift */; };
@@ -379,6 +381,8 @@
 		D719ABC82ABC6FD700B41C10 /* CoreContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreContext.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000100000001 /* ConversationAliasMerger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationAliasMerger.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000200000001 /* AutoLogUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoLogUploader.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00000300000001 /* VoicemailService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicemailService.swift; sourceTree = "<group>"; };
+		A1B2C3D42F00000300000003 /* VoicemailListFragment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicemailListFragment.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000100000003 /* merge_alias_chat_rooms.sql */ = {isa = PBXFileReference; lastKnownFileType = text; path = merge_alias_chat_rooms.sql; sourceTree = "<group>"; };
 		D719ABCB2ABC769C00B41C10 /* AssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantView.swift; sourceTree = "<group>"; };
 		D719ABCE2ABC779A00B41C10 /* AccountLoginViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountLoginViewModel.swift; sourceTree = "<group>"; };
@@ -877,6 +881,8 @@
 				66C491FA2B24D32600CEA16D /* CoreExtension.swift */,
 				A1B2C3D42F00000100000001 /* ConversationAliasMerger.swift */,
 				A1B2C3D42F00000200000001 /* AutoLogUploader.swift */,
+				A1B2C3D42F00000300000001 /* VoicemailService.swift */,
+				A1B2C3D42F00000300000003 /* VoicemailListFragment.swift */,
 				A1B2C3D42F00000100000003 /* merge_alias_chat_rooms.sql */,
 			);
 			path = Core;
@@ -1690,6 +1696,8 @@
 				D719ABC92ABC6FD700B41C10 /* CoreContext.swift in Sources */,
 				A1B2C3D42F00000100000002 /* ConversationAliasMerger.swift in Sources */,
 				A1B2C3D42F00000200000002 /* AutoLogUploader.swift in Sources */,
+				A1B2C3D42F00000300000002 /* VoicemailService.swift in Sources */,
+				A1B2C3D42F00000300000004 /* VoicemailListFragment.swift in Sources */,
 				D70A26F22B7F5D95006CC8FC /* ConversationFragment.swift in Sources */,
 				D719EF892EDF4AFA00509AAB /* AppGitInfo.swift in Sources */,
 				D7D1F5282EDD939E0034EEB0 /* RecordingMediaPlayerViewModel.swift in Sources */,

@@ -34,6 +34,7 @@ struct SideMenu: View {
 	@Binding var isShowSettingsFragment: Bool
 	@Binding var isShowRecordingsListFragment: Bool
 	@Binding var isShowHelpFragment: Bool
+	@Binding var isShowVoicemailListFragment: Bool
 	@State private var showHelp = false
 	
 	var body: some View {
@@ -145,6 +146,19 @@ struct SideMenu: View {
 						.accessibilityIdentifier("side_menu_settings_entry")
 						
 						
+						if SharedMainViewModel.shared.voicemailApiConfigured {
+							SideMenuEntry(
+								iconName: "voicemail",
+								title: "voicemail_title"
+							).onTapGesture {
+								self.menuClose()
+								withAnimation {
+									isShowVoicemailListFragment = true
+								}
+							}
+							.accessibilityIdentifier("side_menu_voicemail_entry")
+						}
+						
 						if !AppServices.corePreferences.disableCallRecordings {
 							SideMenuEntry(
 								iconName: "record-fill",
@@ -206,7 +220,8 @@ struct SideMenu: View {
 			isShowAccountProfileFragment: .constant(false),
 			isShowSettingsFragment: .constant(false),
 			isShowRecordingsListFragment: .constant(false),
-			isShowHelpFragment: .constant(false)
+			isShowHelpFragment: .constant(false),
+			isShowVoicemailListFragment: .constant(false)
 		)
 		.ignoresSafeArea(.all)
 		.zIndex(2)

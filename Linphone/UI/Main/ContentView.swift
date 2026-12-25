@@ -74,6 +74,7 @@ struct ContentView: View {
 	@State var isShowSettingsFragment = false
 	@State var isShowRecordingsListFragment = false
 	@State var isShowHelpFragment = false
+	@State var isShowVoicemailListFragment = false
 	
 	@State var fullscreenVideo = false
 	
@@ -280,7 +281,11 @@ struct ContentView: View {
 					.padding(.horizontal, 10)
 					.background(Color.gray)
 					.onTapGesture {
-						if let index = accountProfileViewModel.defaultAccountModelIndex,
+						if sharedMainViewModel.voicemailApiConfigured {
+							withAnimation {
+								isShowVoicemailListFragment = true
+							}
+						} else if let index = accountProfileViewModel.defaultAccountModelIndex,
 						   index < coreContext.accounts.count {
                             sharedMainViewModel.waitingMessageCount = 0
 							coreContext.accounts[index].callVoicemailUri()
@@ -1324,7 +1329,8 @@ struct ContentView: View {
 						isShowAccountProfileFragment: $isShowAccountProfileFragment,
 						isShowSettingsFragment: $isShowSettingsFragment,
 						isShowRecordingsListFragment: $isShowRecordingsListFragment,
-						isShowHelpFragment: $isShowHelpFragment
+						isShowHelpFragment: $isShowHelpFragment,
+						isShowVoicemailListFragment: $isShowVoicemailListFragment
 					)
 					.environmentObject(accountProfileViewModel)
 					.ignoresSafeArea(.all)
@@ -1758,6 +1764,14 @@ struct ContentView: View {
 					if isShowHelpFragment {
 						HelpFragment(
 							isShowHelpFragment: $isShowHelpFragment
+						)
+						.zIndex(3)
+						.transition(.move(edge: .trailing))
+					}
+					
+					if isShowVoicemailListFragment {
+						VoicemailListFragment(
+							isShowVoicemailListFragment: $isShowVoicemailListFragment
 						)
 						.zIndex(3)
 						.transition(.move(edge: .trailing))
