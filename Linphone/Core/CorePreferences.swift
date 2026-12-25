@@ -172,6 +172,68 @@ class CorePreferences: ObservableObject {
 		return true
 	}
 
+	/// Returns true when a SIP RLS URI targets Belledonne's `sip.linphone.org` presence server (#8).
+	/// Handles user@host, userless (`sips:sip.linphone.org`), and `<...>` / display-name forms.
+	static func isLegacyBelledonneRlsUri(_ raw: String) -> Bool {
+		var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+		if let lt = s.firstIndex(of: "<"), let gt = s.lastIndex(of: ">"), lt < gt {
+			s = String(s[s.index(after: lt)..<gt]).trimmingCharacters(in: .whitespacesAndNewlines)
+		}
+		guard s.hasPrefix("sip:") || s.hasPrefix("sips:") else {
+			return false
+		}
+		let withoutScheme = s.hasPrefix("sips:") ? String(s.dropFirst(5)) : String(s.dropFirst(4))
+		let beforeParams = withoutScheme.split(separator: ";", maxSplits: 1).first.map(String.init) ?? withoutScheme
+		let hostPort: String
+		if let atIdx = beforeParams.lastIndex(of: "@") {
+			hostPort = String(beforeParams[beforeParams.index(after: atIdx)...])
+		} else {
+			hostPort = beforeParams
+		}
+		let host = hostPort.split(separator: ":", maxSplits: 1).first.map(String.init) ?? hostPort
+		return host == "sip.linphone.org"
+	}
+
+	/// Returns true when `[account_creator] url` points at Belledonne's `subscribe.linphone.org` (#8).
+	static func isLegacyBelledonneAccountCreatorUrl(_ raw: String) -> Bool {
+		let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !trimmed.isEmpty, let components = URLComponents(string: trimmed) else {
+			return false
+		}
+		guard let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+			return false
+		}
+		return components.host?.lowercased() == "subscribe.linphone.org"
+	}
+
+	/// Returns true when `[ui] contacts_filter` is still the stock `sip.linphone.org` default (#8).
+	static func isLegacyBelledonneContactsFilter(_ raw: String) -> Bool {
+		raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "sip.linphone.org"
+	}
+
+	/// Clears stock Belledonne phone-home defaults (`[sip] rls_uri`, `[account_creator] url`,
+	/// `[ui] contacts_filter`) without touching custom provisioned or MDM values (#8).
+	@discardableResult
+	static func clearLegacyBelledonneServerDefaults(config: Config) -> Bool {
+		var changed = false
+		let rlsUri = config.getString(section: "sip", key: "rls_uri", defaultString: "")
+		if isLegacyBelledonneRlsUri(rlsUri) {
+			config.setString(section: "sip", key: "rls_uri", value: "")
+			changed = true
+		}
+		let accountCreatorUrl = config.getString(section: "account_creator", key: "url", defaultString: "")
+		if isLegacyBelledonneAccountCreatorUrl(accountCreatorUrl) {
+			config.setString(section: "account_creator", key: "url", value: "")
+			changed = true
+		}
+		let contactsFilter = config.getString(section: "ui", key: "contacts_filter", defaultString: "")
+		if isLegacyBelledonneContactsFilter(contactsFilter) {
+			config.setString(section: "ui", key: "contacts_filter", value: "")
+			changed = true
+		}
+		return changed
+	}
+
 	/// Matches Android (`HelpViewModel.kt`): the "Check for update" button is shown only when a
 	/// non-empty update check server URL is configured.
 	static func isUpdateCheckEnabled(url: String) -> Bool {

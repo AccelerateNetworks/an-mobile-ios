@@ -232,4 +232,55 @@ final class SipSchemeAndConfigResetTests: XCTestCase {
 			)
 		)
 	}
+
+	func testClearLegacyBelledonneServerDefaultsClearsUpstreamAndPreservesCustom() {
+		// Exact Belledonne defaults are detected (#8)
+		XCTAssertTrue(CorePreferences.isLegacyBelledonneRlsUri("sips:rls@sip.linphone.org"))
+		XCTAssertTrue(CorePreferences.isLegacyBelledonneRlsUri("  SIP:rls@SIP.LINPHONE.ORG:5060;transport=tls "))
+		XCTAssertTrue(CorePreferences.isLegacyBelledonneRlsUri("sips:sip.linphone.org"))
+		XCTAssertTrue(CorePreferences.isLegacyBelledonneRlsUri("\"RLS\" <sips:rls@sip.linphone.org;transport=tls>"))
+		XCTAssertFalse(CorePreferences.isLegacyBelledonneRlsUri("sips:sip.linphone.org@acceleratenetworks.sip.callpipe.com"))
+		XCTAssertFalse(CorePreferences.isLegacyBelledonneRlsUri("sips:rls@acceleratenetworks.sip.callpipe.com"))
+		XCTAssertFalse(CorePreferences.isLegacyBelledonneRlsUri("sips:rls@sip.linphone.org.example.com"))
+		XCTAssertFalse(CorePreferences.isLegacyBelledonneRlsUri(""))
+
+		XCTAssertTrue(CorePreferences.isLegacyBelledonneAccountCreatorUrl("https://subscribe.linphone.org/api/"))
+		XCTAssertTrue(CorePreferences.isLegacyBelledonneAccountCreatorUrl("http://SUBSCRIBE.LINPHONE.ORG"))
+		XCTAssertFalse(CorePreferences.isLegacyBelledonneAccountCreatorUrl("https://provisioning.callpipe.com/api/"))
+		XCTAssertFalse(CorePreferences.isLegacyBelledonneAccountCreatorUrl("https://subscribe.linphone.org.example.com/api/"))
+
+		XCTAssertTrue(CorePreferences.isLegacyBelledonneContactsFilter("sip.linphone.org"))
+		XCTAssertTrue(CorePreferences.isLegacyBelledonneContactsFilter("  SIP.LINPHONE.ORG "))
+		XCTAssertFalse(CorePreferences.isLegacyBelledonneContactsFilter("acceleratenetworks.sip.callpipe.com"))
+		XCTAssertFalse(CorePreferences.isLegacyBelledonneContactsFilter(""))
+
+		// Config mutation clears only legacy Belledonne values and leaves custom values intact
+		let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+		try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: dir) }
+		let cfgPath = dir.appendingPathComponent("belledonne.rc").path
+
+		guard let config = try? Factory.Instance.createConfig(path: cfgPath) else {
+			XCTFail("Failed to create temp config")
+			return
+		}
+		config.setString(section: "sip", key: "rls_uri", value: "sips:rls@sip.linphone.org")
+		config.setString(section: "account_creator", key: "url", value: "https://subscribe.linphone.org/api/")
+		config.setString(section: "ui", key: "contacts_filter", value: "sip.linphone.org")
+
+		XCTAssertTrue(CorePreferences.clearLegacyBelledonneServerDefaults(config: config))
+		// Empty string removes the key in lpconfig, so assert hasEntry == 0 (#8 Fable MF-1)
+		XCTAssertEqual(config.hasEntry(section: "sip", key: "rls_uri"), 0)
+		XCTAssertEqual(config.hasEntry(section: "account_creator", key: "url"), 0)
+		XCTAssertEqual(config.hasEntry(section: "ui", key: "contacts_filter"), 0)
+		XCTAssertFalse(CorePreferences.clearLegacyBelledonneServerDefaults(config: config))
+
+		config.setString(section: "sip", key: "rls_uri", value: "sips:rls@an.callpipe.com")
+		config.setString(section: "account_creator", key: "url", value: "https://an.callpipe.com/api/")
+		config.setString(section: "ui", key: "contacts_filter", value: "an.callpipe.com")
+		XCTAssertFalse(CorePreferences.clearLegacyBelledonneServerDefaults(config: config))
+		XCTAssertEqual(config.getString(section: "sip", key: "rls_uri", defaultString: ""), "sips:rls@an.callpipe.com")
+		XCTAssertEqual(config.getString(section: "account_creator", key: "url", defaultString: ""), "https://an.callpipe.com/api/")
+		XCTAssertEqual(config.getString(section: "ui", key: "contacts_filter", defaultString: ""), "an.callpipe.com")
+	}
 }

@@ -1084,8 +1084,19 @@ class CoreContext: ObservableObject {
 			if AudioGainConfig.seedDefaultMicGainIfUnset(core: core) {
 				Log.info("[CoreContext] Seeded default mic_gain_db=[\(AudioGainConfig.defaultMicGainDb)] dB")
 			}
-			if let config = core.config, CorePreferences.migrateLegacyUpdateCheckServerUrl(config: config) {
-				Log.info("[CoreContext] Replaced legacy update check server URL with Accelerate Networks server")
+			if let config = core.config {
+				if CorePreferences.migrateLegacyUpdateCheckServerUrl(config: config) {
+					Log.info("[CoreContext] Replaced legacy update check server URL with Accelerate Networks server")
+				}
+				if CorePreferences.clearLegacyBelledonneServerDefaults(config: config) {
+					Log.info("[CoreContext] Cleared legacy Belledonne server defaults (rls_uri / account_creator / contacts_filter)")
+				}
+			}
+			for friendList in core.friendsLists {
+				if let rlsDomain = friendList.rlsAddress?.domain?.lowercased(), rlsDomain == "sip.linphone.org" {
+					Log.info("[CoreContext] Removing legacy Belledonne RLS URI from friend list [\(friendList.displayName ?? "")]")
+					friendList.rlsAddress = nil
+				}
 			}
 		}
 	}
@@ -1095,7 +1106,7 @@ class CoreContext: ObservableObject {
 		self.mCore.config!.setBool(section: "sip", key: "deliver_imdn", value: false)
 		self.mCore.config!.setString(section: "misc", key: "log_collection_upload_server_url", value: "https://files.linphone.org:443/http-file-transfer-server/hft.php")
 		self.mCore.config!.setString(section: "misc", key: "file_transfer_server_url", value: "https://files.linphone.org:443/http-file-transfer-server/hft.php")
-		self.mCore.config!.setString(section: "misc", key: "version_check_url_root", value: "https://download.linphone.org/releases")
+		self.mCore.config!.setString(section: "misc", key: "version_check_url_root", value: CorePreferences.anUpdateCheckServerUrl)
 		
 		self.mCore.imdnToEverybodyThreshold = 1
 		self.imdnToEverybodyThreshold = self.mCore.imdnToEverybodyThreshold == 1
