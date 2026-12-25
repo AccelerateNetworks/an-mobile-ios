@@ -299,6 +299,10 @@ struct HistoryRow: View {
 					Spacer()
 				}
 				
+				if !historyModel.isConf && !historyModel.refKey.isEmpty {
+					HistoryRecordingButton(refKey: historyModel.refKey, title: historyModel.addressName)
+				}
+				
 				if !historyModel.isConf {
 					Image("phone")
 						.renderingMode(.template)

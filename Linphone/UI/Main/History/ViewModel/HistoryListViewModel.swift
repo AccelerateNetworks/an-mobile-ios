@@ -39,10 +39,34 @@ class HistoryListViewModel: ObservableObject {
 	@Published var displayedConversation: ConversationModel?
 	
 	private var historyChatRoomDelegate: ChatRoomDelegate?
+	private var historyImportObserver: NSObjectProtocol?
 	
 	init() {
 		computeCallLogsList()
         SharedMainViewModel.shared.updateMissedCallsCount()
+		// Imported calls fire no core callback (HistorySync)
+		historyImportObserver = NotificationCenter.default.addObserver(forName: .anHistoryImported, object: nil, queue: .main) { [weak self] _ in
+			self?.reloadCallLogs()
+		}
+	}
+	
+	deinit {
+		if let historyImportObserver { NotificationCenter.default.removeObserver(historyImportObserver) }
+	}
+	
+	/// Rebuilds the list from the core without adding another core delegate.
+	func reloadCallLogs() {
+		coreContext.doOnCoreQueue { core in
+			let account = core.defaultAccount
+			let logs = (core.accountList.count > 1)
+				? (account?.callLogs ?? core.callLogs)
+				: core.callLogs
+			let models = logs.map { HistoryModel(callLog: $0) }
+			DispatchQueue.main.async {
+				self.callLogsTmp = models
+				self.applyCallLogsFilters()
+			}
+		}
 	}
 	
 	func computeCallLogsList() {

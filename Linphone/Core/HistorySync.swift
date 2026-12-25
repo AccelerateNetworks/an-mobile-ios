@@ -1,0 +1,601 @@
+/*
+ * Accelerate Networks: call and text history backfill from the PBX history API (app/an_history/api.php).
+ *
+ * Provisioning sets [app] history_api_url (this device's own API URL) and [app] history_api_token (a per-device
+ * token, only ever sent in the Authorization header). Empty = feature off. The first sync fetches
+ * [app] history_sync_days (default 30) days, later syncs only what the server added since the stored cursor.
+ * All pages are fetched first, then one core-queue task imports everything with the SDK's silent import
+ * (liblinphone patch 0005): no callback, notification, missed call or unread count change. Because nothing
+ * fires, the lists and badges are refreshed here (anHistoryImported).
+ * Logs carry counts only: never the token, numbers or message text.
+ */
+
+import Foundation
+import SwiftUI
+import linphonesw
+
+extension Notification.Name {
+	/// Posted on the main queue after an import batch. userInfo["rooms"]: [String] identifiers of the
+	/// conversations that received messages.
+	static let anHistoryImported = Notification.Name("anHistoryImported")
+}
+
+struct HistoryApiConfig: Equatable {
+	let url: String
+	let token: String
+
+	static let urlKey = "history_api_url"
+	static let tokenKey = "history_api_token"
+	static let daysKey = "history_sync_days"
+	static let callsCursorKey = "history_calls_cursor"
+	static let textsCursorKey = "history_texts_cursor"
+	static let cursorUrlKey = "history_cursor_url"
+
+	/// Must run on the core queue.
+	static func from(core: Core) -> HistoryApiConfig? {
+		let url = core.config?.getString(section: "app", key: urlKey, defaultString: "") ?? ""
+		let token = core.config?.getString(section: "app", key: tokenKey, defaultString: "") ?? ""
+		return from(url: url, token: token)
+	}
+
+	static func from(url: String, token: String) -> HistoryApiConfig? {
+		let url = url.trimmingCharacters(in: .whitespaces)
+		let token = token.trimmingCharacters(in: .whitespaces)
+		guard isAllowedUrl(url), URL(string: url) != nil,
+			  token.count == 64, token.allSatisfy({ $0.isHexDigit }) else {
+			return nil
+		}
+		return HistoryApiConfig(url: url, token: token)
+	}
+
+	private static func isAllowedUrl(_ url: String) -> Bool {
+		let lower = url.lowercased()
+		if lower.hasPrefix("https://") { return true }
+#if DEBUG
+		// Local mock server, debug builds only
+		if lower.hasPrefix("http://127.0.0.1:") || lower.hasPrefix("http://localhost:") { return true }
+#endif
+		return false
+	}
+
+	/// The API URL plus extra query items; the token is never added here.
+	func url(_ items: [URLQueryItem]) -> URL? {
+		guard var comps = URLComponents(string: url) else { return nil }
+		comps.queryItems = (comps.queryItems ?? []) + items
+		return comps.url
+	}
+
+	func request(_ items: [URLQueryItem]) -> URLRequest? {
+		guard let url = url(items) else { return nil }
+		var req = URLRequest(url: url)
+		req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+		return req
+	}
+}
+
+struct HistoryCallItem: Decodable {
+	let id: String
+	let direction: String
+	let status: String
+	let remoteNumber: String?
+	let start: Int
+	let answer: Int?
+	let duration: Int?
+	let hasRecording: Bool?
+	let hasTranscript: Bool?
+
+	enum CodingKeys: String, CodingKey {
+		case id, direction, status, start, answer, duration
+		case remoteNumber = "remote_number"
+		case hasRecording = "has_recording"
+		case hasTranscript = "has_transcript"
+	}
+}
+
+struct HistoryTextItem: Decodable {
+	let id: String
+	let direction: String
+	let remoteNumber: String?
+	let remoteE164: String?
+	let groupId: String?
+	let time: Int
+	let text: String?
+
+	enum CodingKeys: String, CodingKey {
+		case id, direction, time, text
+		case remoteNumber = "remote_number"
+		case remoteE164 = "remote_e164"
+		case groupId = "group_id"
+	}
+}
+
+struct HistoryPage<Item: Decodable>: Decodable {
+	let items: [Item]
+	let nextCursor: String?
+	let more: Bool?
+
+	enum CodingKeys: String, CodingKey {
+		case items, more
+		case nextCursor = "next_cursor"
+	}
+}
+
+enum HistorySyncError: Error {
+	case unauthorized
+	case http(Int)
+	case network
+	case decode
+}
+
+struct HistorySyncResult {
+	var callsFetched = 0
+	var callsImported = 0
+	var callsDuplicate = 0
+	var textsFetched = 0
+	var textsImported = 0
+	var textsDuplicate = 0
+	var textsSkippedGroup = 0
+	var textsSkippedMedia = 0
+	var failed = 0
+
+	var summary: String {
+		"calls \(callsImported)/\(callsFetched) imported (\(callsDuplicate) dup), texts \(textsImported)/\(textsFetched) imported (\(textsDuplicate) dup, \(textsSkippedGroup) group, \(textsSkippedMedia) media skipped), \(failed) failed"
+	}
+}
+
+/// PBX ids of calls with a recording or transcript (CallLog.refKey = PBX id), kept between launches.
+final class HistoryRecordingStore: ObservableObject {
+	static let shared = HistoryRecordingStore()
+
+	struct Flags: Codable, Equatable {
+		let recording: Bool
+		let transcript: Bool
+	}
+
+	@Published private(set) var flags: [String: Flags] = [:]
+
+	private static var fileUrl: URL {
+		let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+		return dir.appendingPathComponent("an-history-recordings.json")
+	}
+
+	private init() {
+		if let data = try? Data(contentsOf: HistoryRecordingStore.fileUrl),
+		   let decoded = try? JSONDecoder().decode([String: Flags].self, from: data) {
+			flags = decoded
+		}
+	}
+
+	func flags(for refKey: String?) -> Flags? {
+		guard let refKey, !refKey.isEmpty else { return nil }
+		return flags[refKey]
+	}
+
+	/// Main queue only.
+	func merge(_ new: [String: Flags]) {
+		guard !new.isEmpty else { return }
+		flags.merge(new) { _, latest in latest }
+		let snapshot = flags
+		DispatchQueue.global(qos: .utility).async {
+			let url = HistoryRecordingStore.fileUrl
+			try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+			if let data = try? JSONEncoder().encode(snapshot) {
+				try? data.write(to: url, options: .atomic)
+			}
+		}
+	}
+}
+
+final class HistorySync {
+	static let shared = HistorySync()
+	static let TAG = "[HistorySync]"
+
+	static let pageLimit = 200
+	static let maxPages = 200
+	static let callMatchWindow = 60
+	static let textMatchWindow = 300
+
+	private let lock = NSLock()
+	private var running = false
+
+	private let session: URLSession = {
+		let conf = URLSessionConfiguration.ephemeral
+		conf.timeoutIntervalForRequest = 20
+		conf.timeoutIntervalForResource = 120
+		conf.requestCachePolicy = .reloadIgnoringLocalCacheData
+		conf.httpCookieStorage = nil
+		return URLSession(configuration: conf)
+	}()
+
+	/// Must run on the core queue.
+	static func isConfigured(core: Core) -> Bool {
+		HistoryApiConfig.from(core: core) != nil
+	}
+
+	/// The core is On: every foreground start, and after provisioning. Must run on the core queue.
+	func onCoreStarted(core: Core) {
+		guard HistorySync.isConfigured(core: core) else { return }
+		DispatchQueue.main.async {
+			// The core also starts in the background for a VoIP push; sync when the app is in use
+			guard UIApplication.shared.applicationState != .background else { return }
+			self.sync(reason: "core-on")
+		}
+	}
+
+	/// Starts a sync unless one is running. completion runs on the main queue; nil = nothing done.
+	func sync(reason: String, completion: ((Result<HistorySyncResult, HistorySyncError>?) -> Void)? = nil) {
+		lock.lock()
+		if running {
+			lock.unlock()
+			Log.info("\(HistorySync.TAG) Sync already running, ignoring trigger [\(reason)]")
+			DispatchQueue.main.async { completion?(nil) }
+			return
+		}
+		running = true
+		lock.unlock()
+
+		let finish: (Result<HistorySyncResult, HistorySyncError>?) -> Void = { result in
+			self.lock.lock()
+			self.running = false
+			self.lock.unlock()
+			DispatchQueue.main.async { completion?(result) }
+		}
+
+		CoreContext.shared.doOnCoreQueue { core in
+			guard let config = HistoryApiConfig.from(core: core) else {
+				finish(nil)
+				return
+			}
+			let appConfig = core.config
+			// Cursors belong to the URL (domain, extension, device) they were issued for
+			let sameUrl = (appConfig?.getString(section: "app", key: HistoryApiConfig.cursorUrlKey, defaultString: "") ?? "") == config.url
+			let callsCursor = sameUrl ? (appConfig?.getString(section: "app", key: HistoryApiConfig.callsCursorKey, defaultString: "") ?? "") : ""
+			let textsCursor = sameUrl ? (appConfig?.getString(section: "app", key: HistoryApiConfig.textsCursorKey, defaultString: "") ?? "") : ""
+			let days = appConfig?.getInt(section: "app", key: HistoryApiConfig.daysKey, defaultValue: 30) ?? 30
+
+			Log.info("\(HistorySync.TAG) Sync [\(reason)]: calls \(callsCursor.isEmpty ? "first sync, \(days) days" : "since cursor"), texts \(textsCursor.isEmpty ? "first sync, \(days) days" : "since cursor")")
+
+			self.fetchAll(config: config, action: "calls", type: HistoryCallItem.self, cursor: callsCursor, days: days) { callsResult in
+				switch callsResult {
+				case .failure(let error):
+					HistorySync.logFailure(error)
+					finish(.failure(error))
+				case .success(let calls):
+					self.fetchAll(config: config, action: "texts", type: HistoryTextItem.self, cursor: textsCursor, days: days) { textsResult in
+						switch textsResult {
+						case .failure(let error):
+							HistorySync.logFailure(error)
+							finish(.failure(error))
+						case .success(let texts):
+							CoreContext.shared.doOnCoreQueue { core in
+								finish(self.importAll(core: core, config: config, calls: calls, texts: texts))
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	private static func logFailure(_ error: HistorySyncError) {
+		if case .unauthorized = error {
+			// Token or device revoked: stop, keep everything already imported, cursors untouched
+			Log.warn("\(HistorySync.TAG) History API refused this device (401), nothing imported")
+		} else {
+			Log.warn("\(HistorySync.TAG) Sync failed (\(error)), nothing imported, will retry on the next trigger")
+		}
+	}
+
+	/// Fetches every page until more=false. completion runs on a URLSession queue.
+	private func fetchAll<Item: Decodable>(config: HistoryApiConfig, action: String, type: Item.Type, cursor: String, days: Int,
+										   completion: @escaping (Result<(items: [Item], cursor: String), HistorySyncError>) -> Void) {
+		var all: [Item] = []
+		func page(_ since: String, _ count: Int) {
+			var query = [URLQueryItem(name: "action", value: action), URLQueryItem(name: "limit", value: String(HistorySync.pageLimit))]
+			if cursor.isEmpty {
+				query.append(URLQueryItem(name: "days", value: String(days)))
+			}
+			if !since.isEmpty {
+				query.append(URLQueryItem(name: "since", value: since))
+			}
+			guard let req = config.request(query) else {
+				completion(.failure(.network))
+				return
+			}
+			session.dataTask(with: req) { data, response, error in
+				guard error == nil, let http = response as? HTTPURLResponse else {
+					completion(.failure(.network))
+					return
+				}
+				if http.statusCode == 401 {
+					completion(.failure(.unauthorized))
+					return
+				}
+				guard http.statusCode == 200 else {
+					completion(.failure(.http(http.statusCode)))
+					return
+				}
+				guard let data, let decoded = try? JSONDecoder().decode(HistoryPage<Item>.self, from: data) else {
+					completion(.failure(.decode))
+					return
+				}
+				all.append(contentsOf: decoded.items)
+				let next = decoded.nextCursor ?? since
+				if decoded.more == true && !decoded.items.isEmpty && next != since && count + 1 < HistorySync.maxPages {
+					page(next, count + 1)
+				} else {
+					completion(.success((all, next)))
+				}
+			}.resume()
+		}
+		page(cursor, 0)
+	}
+
+	static func callStatus(_ status: String, incoming: Bool) -> Call.Status {
+		switch status {
+		case "answered": return .Success
+		case "answered_elsewhere": return .AcceptedElsewhere
+		case "declined": return incoming ? .Declined : .Aborted
+		default: return incoming ? .Missed : .Aborted
+		}
+	}
+
+	/// The remote party in the form this app gives live calls: a valid number becomes E.164 on the account's
+	/// identity (LinphoneUtils.interpretUrl, as for a dialed number), anything else (extensions) stays as is.
+	private static func remoteCallAddress(core: Core, account: Account, number: String?) -> Address? {
+		let trimmed = (number ?? "").trimmingCharacters(in: .whitespaces)
+		guard !trimmed.isEmpty else { return nil }
+		return LinphoneUtils.interpretUrl(core: core, url: trimmed, account: account)
+	}
+
+	/// Basic (SIP MESSAGE) 1-1 room parameters for this account: a sync never creates a server-side room.
+	private static func basicRoomParams(core: Core, account: Account) -> ConferenceParams? {
+		guard let params = try? core.createConferenceParams(conference: nil) else { return nil }
+		params.chatEnabled = true
+		params.groupEnabled = false
+		params.subject = NSLocalizedString("conversation_one_to_one_hidden_subject", comment: "")
+		params.account = account
+		guard let chatParams = params.chatParams else { return nil }
+		chatParams.ephemeralLifetime = 0
+		chatParams.backend = ChatRoom.Backend.Basic
+		params.securityLevel = Conference.SecurityLevel.None
+		return params
+	}
+
+	/// The 1-1 room for a number, found or created the way the app opens a conversation for a number
+	/// (getChatPeerAddress + searchOneToOneChatRoom), Basic backend only. Must run on the core queue.
+	private static func room(core: Core, account: Account, number: String?, cache: inout [String: ChatRoom]) -> ChatRoom? {
+		guard let remote = remoteCallAddress(core: core, account: account, number: number) else { return nil }
+		let peer = LinphoneUtils.getChatPeerAddress(address: remote, account: account, quiet: true)
+		let key = peer.asStringUriOnly()
+		if let cached = cache[key] { return cached }
+		guard let params = basicRoomParams(core: core, account: account) else { return nil }
+		let local = account.params?.identityAddress
+		var room = LinphoneUtils.searchOneToOneChatRoom(core: core, params: params, localAddress: local, participants: [peer])
+		if let found = room, !found.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue) {
+			room = nil
+		}
+		if room == nil {
+			room = try? core.createChatRoom(params: params, participants: [peer])
+		}
+		if let room { cache[key] = room }
+		return room
+	}
+
+	/// One core-queue task and one SDK import batch for everything fetched; cursors are saved after the import.
+	private func importAll(core: Core, config: HistoryApiConfig,
+						   calls: (items: [HistoryCallItem], cursor: String),
+						   texts: (items: [HistoryTextItem], cursor: String)) -> Result<HistorySyncResult, HistorySyncError>? {
+		guard core.globalState == .On else {
+			Log.warn("\(HistorySync.TAG) Core stopped before the import, nothing imported, will retry")
+			return nil
+		}
+		guard HistoryApiConfig.from(core: core) == config else {
+			Log.warn("\(HistorySync.TAG) Provisioning changed during the sync, dropping this batch")
+			return nil
+		}
+		guard let account = core.defaultAccount ?? core.accountList.first,
+			  let local = account.params?.identityAddress?.clone() else {
+			Log.warn("\(HistorySync.TAG) No account, nothing imported")
+			return nil
+		}
+		local.clean()
+
+		var result = HistorySyncResult()
+		result.callsFetched = calls.items.count
+		result.textsFetched = texts.items.count
+		var recordingFlags: [String: HistoryRecordingStore.Flags] = [:]
+		var touchedRooms = Set<String>()
+
+		let batched = core.beginHistoryImport()
+		do {
+			defer {
+				if batched { core.endHistoryImport() }
+			}
+
+			for item in calls.items.sorted(by: { $0.start < $1.start }) {
+				if item.hasRecording == true || item.hasTranscript == true {
+					recordingFlags[item.id] = HistoryRecordingStore.Flags(recording: item.hasRecording == true, transcript: item.hasTranscript == true)
+				}
+				guard let remote = HistorySync.remoteCallAddress(core: core, account: account, number: item.remoteNumber) else {
+					result.failed += 1
+					continue
+				}
+				let incoming = item.direction == "in"
+				let imported = core.importCallLog(
+					from: incoming ? remote : local,
+					to: incoming ? local : remote,
+					dir: incoming ? .Incoming : .Outgoing,
+					duration: max(0, item.duration ?? 0),
+					startTime: time_t(item.start),
+					connectedTime: time_t(item.answer ?? 0),
+					status: HistorySync.callStatus(item.status, incoming: incoming),
+					callId: "pbx:" + item.id,
+					refKey: item.id,
+					matchWindow: HistorySync.callMatchWindow
+				)
+				if imported != nil {
+					result.callsImported += 1
+				} else {
+					result.callsDuplicate += 1
+				}
+			}
+
+			var rooms: [String: ChatRoom] = [:]
+			for item in texts.items.sorted(by: { $0.time < $1.time }) {
+				if let group = item.groupId, !group.isEmpty {
+					result.textsSkippedGroup += 1
+					continue
+				}
+				guard let text = item.text, !text.isEmpty else {
+					result.textsSkippedMedia += 1
+					continue
+				}
+				let number = item.remoteE164?.isEmpty == false ? item.remoteE164 : item.remoteNumber
+				guard let room = HistorySync.room(core: core, account: account, number: number, cache: &rooms) else {
+					result.failed += 1
+					continue
+				}
+				let imported = room.importMessage(
+					text: text,
+					incoming: item.direction == "in",
+					time: time_t(item.time),
+					messageId: item.id,
+					matchWindow: HistorySync.textMatchWindow
+				)
+				if imported != nil {
+					result.textsImported += 1
+					touchedRooms.insert(LinphoneUtils.getChatRoomId(room: room))
+				} else {
+					result.textsDuplicate += 1
+				}
+			}
+		}
+
+		if let appConfig = core.config {
+			appConfig.setString(section: "app", key: HistoryApiConfig.cursorUrlKey, value: config.url)
+			appConfig.setString(section: "app", key: HistoryApiConfig.callsCursorKey, value: calls.cursor)
+			appConfig.setString(section: "app", key: HistoryApiConfig.textsCursorKey, value: texts.cursor)
+			try? appConfig.sync()
+		}
+
+		Log.info("\(HistorySync.TAG) Imported (batched \(batched)): \(result.summary)")
+
+		let touched = Array(touchedRooms)
+		DispatchQueue.main.async {
+			HistoryRecordingStore.shared.merge(recordingFlags)
+			NotificationCenter.default.post(name: .anHistoryImported, object: nil, userInfo: ["rooms": touched])
+			SharedMainViewModel.shared.updateMissedCallsCount()
+			SharedMainViewModel.shared.updateUnreadMessagesCount()
+		}
+		return .success(result)
+	}
+
+	// MARK: Recordings and transcripts
+
+	static var recordingCacheDir: URL {
+		FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("history-recordings", isDirectory: true)
+	}
+
+	enum MediaError: Error {
+		case notConfigured
+		case unauthorized
+		case forbidden
+		case notFound
+		case unsupportedFormat
+		case network
+	}
+
+	private func config(_ completion: @escaping (HistoryApiConfig?) -> Void) {
+		CoreContext.shared.doOnCoreQueue { core in
+			completion(HistoryApiConfig.from(core: core))
+		}
+	}
+
+	private static func check(_ response: URLResponse?, _ error: Error?) -> MediaError? {
+		guard error == nil, let http = response as? HTTPURLResponse else { return .network }
+		switch http.statusCode {
+		case 200, 206: return nil
+		case 401: return .unauthorized
+		case 403: return .forbidden
+		case 404: return .notFound
+		default: return .network
+		}
+	}
+
+	/// Downloads one recording into the caches directory. AVAudioPlayer plays wav, mp3 and mp4/m4a; the PBX
+	/// often stores ogg (Opus/Vorbis), which iOS cannot play: that is reported as unsupportedFormat.
+	/// completion runs on a URLSession queue.
+	func recording(id: String, _ completion: @escaping (Result<URL, MediaError>) -> Void) {
+		config { config in
+			guard let config, let req = config.request([URLQueryItem(name: "action", value: "recording"), URLQueryItem(name: "id", value: id)]) else {
+				completion(.failure(.notConfigured))
+				return
+			}
+			self.session.downloadTask(with: req) { tmp, response, error in
+				if let err = HistorySync.check(response, error) {
+					completion(.failure(err))
+					return
+				}
+				guard let tmp else {
+					completion(.failure(.network))
+					return
+				}
+				let mime = ((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+				let ext: String
+				if mime.contains("wav") {
+					ext = "wav"
+				} else if mime.contains("mpeg") || mime.contains("mp3") {
+					ext = "mp3"
+				} else if mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") {
+					ext = "m4a"
+				} else {
+					try? FileManager.default.removeItem(at: tmp)
+					completion(.failure(.unsupportedFormat))
+					return
+				}
+				let dir = HistorySync.recordingCacheDir
+				let safeId = id.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+				let dest = dir.appendingPathComponent(safeId + "." + ext)
+				do {
+					try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+					try? FileManager.default.removeItem(at: dest)
+					try FileManager.default.moveItem(at: tmp, to: dest)
+					completion(.success(dest))
+				} catch {
+					completion(.failure(.network))
+				}
+			}.resume()
+		}
+	}
+
+	struct Transcript: Decodable {
+		let text: String?
+	}
+
+	/// completion runs on a URLSession queue.
+	func transcript(id: String, _ completion: @escaping (Result<String, MediaError>) -> Void) {
+		config { config in
+			guard let config, let req = config.request([URLQueryItem(name: "action", value: "transcript"), URLQueryItem(name: "id", value: id)]) else {
+				completion(.failure(.notConfigured))
+				return
+			}
+			self.session.dataTask(with: req) { data, response, error in
+				if let err = HistorySync.check(response, error) {
+					completion(.failure(err))
+					return
+				}
+				guard let data, let decoded = try? JSONDecoder().decode(Transcript.self, from: data),
+					  let text = decoded.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+					completion(.failure(.notFound))
+					return
+				}
+				completion(.success(text))
+			}.resume()
+		}
+	}
+
+	static func clearRecordingCache() {
+		try? FileManager.default.removeItem(at: recordingCacheDir)
+	}
+}

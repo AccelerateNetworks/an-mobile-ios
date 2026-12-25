@@ -129,11 +129,23 @@ class ConversationViewModel: ObservableObject {
 		var isMe: Bool = false
 	}
 	
+	private var historyImportObserver: NSObjectProtocol?
+	
 	init() {
 		if let chatroom = self.sharedMainViewModel.displayedConversation?.chatRoom {
 			self.addConversationDelegate(chatRoom: chatroom)
 			self.getMessages()
 		}
+		// Imported messages fire no chat room callback (HistorySync): reload the open conversation if it got some
+		historyImportObserver = NotificationCenter.default.addObserver(forName: .anHistoryImported, object: nil, queue: .main) { [weak self] note in
+			guard let self, let rooms = note.userInfo?["rooms"] as? [String],
+				  let displayed = self.sharedMainViewModel.displayedConversation, rooms.contains(displayed.id) else { return }
+			self.getMessages()
+		}
+	}
+	
+	deinit {
+		if let historyImportObserver { NotificationCenter.default.removeObserver(historyImportObserver) }
 	}
 	
 	func addConversationDelegate(chatRoom: ChatRoom) {

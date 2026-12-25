@@ -426,6 +426,10 @@ struct HistoryContactFragment: View {
 												.frame(maxWidth: .infinity, alignment: .leading)
 										}
 										
+										if !callLogsFilter[index].refKey.isEmpty {
+											HistoryRecordingButton(refKey: callLogsFilter[index].refKey, title: callLogsFilter[index].addressName, size: 20)
+										}
+										
 										VStack {
 											Spacer()
 											Text(callLogsFilter[index].duration.convertDurationToString())

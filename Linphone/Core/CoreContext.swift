@@ -448,6 +448,8 @@ class CoreContext: ObservableObject {
 					// Also the daily catch-up: background refresh tasks are not guaranteed to run
 					AutoLogUploader.shared.onCoreStarted(core: core)
 					VoicemailService.shared.updateConfigured(core: core)
+					// Every foreground start (and the start after provisioning): fill history gaps from the PBX
+					HistorySync.shared.onCoreStarted(core: core)
 					
 					DispatchQueue.main.async {
 						self.coreHasStartedOnce = true
