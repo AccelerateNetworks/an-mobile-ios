@@ -154,4 +154,13 @@ final class ProvisioningUrlTests: XCTestCase {
 			)
 		)
 	}
+
+	func testSameProvisioningUriIgnoresCosmeticDifferences() {
+		XCTAssertTrue(CoreContext.sameProvisioningUri(nil, ""))
+		XCTAssertTrue(CoreContext.sameProvisioningUri("https://A.example.com/p?x=1", "https://a.example.com/p?x=1"))
+		XCTAssertTrue(CoreContext.sameProvisioningUri("https://a.example.com", "https://a.example.com/"))
+		XCTAssertTrue(CoreContext.sameProvisioningUri(" https://a.example.com/p ", "https://a.example.com/p"))
+		XCTAssertFalse(CoreContext.sameProvisioningUri("https://a.example.com/p?x=1", "https://a.example.com/p?x=2"))
+		XCTAssertFalse(CoreContext.sameProvisioningUri("https://a.example.com/p", nil))
+	}
 }

@@ -389,6 +389,7 @@ class CoreContext: ObservableObject {
 			self.mCoreDelegate = CoreDelegateStub(onGlobalStateChanged: { (core: Core, state: GlobalState, _: String) in
 				if state == GlobalState.Startup {
 					CoreContext.forgetSharedInstanceId(core: core)
+					CoreContext.renewInstanceIdAfterRestore(core: core, vendorId: UIDevice.current.identifierForVendor?.uuidString)
 				}
 				if state == GlobalState.On {
 					if let dbPath = ConversationAliasMerger.defaultDatabasePath(appGroupId: SharedMainViewModel.appGroupName) {
@@ -544,7 +545,10 @@ class CoreContext: ObservableObject {
 						let previous = rollbackUri.isEmpty ? nil : rollbackUri
 						Log.warn("[CoreContext] Remote provisioning from [\(failedUri ?? "")] failed with [\(message)], restoring [\(previous ?? "nil")]")
 						try? core.setProvisioninguri(newValue: previous)
-						if core.provisioningUri != previous {
+						// Compare as URIs, not raw strings: the Core may store the previous one normalized, and a
+						// cosmetic difference must never remove the accounts. Only act when the failed URI stayed.
+						let kept = core.provisioningUri
+						if !CoreContext.sameProvisioningUri(kept, previous) && CoreContext.sameProvisioningUri(kept, failedUri) {
 							// liblinphone refused the previous URI (unparseable), so the failed one is still in
 							// misc/config-uri and would be retried on every launch with no rollback left
 							// (android #45). Disable provisioning and remove the accounts it configured so the
@@ -585,7 +589,7 @@ class CoreContext: ObservableObject {
 						ToastViewModel.shared.show("Failed_send_logs")
 					}
 				}
-				if info.starts(with: "http") || info.starts(with: "https") {
+				if state == .Delivered, let link = URL(string: info), link.scheme?.lowercased() == "https", link.host != nil {
 					DispatchQueue.main.async {
 						UIPasteboard.general.setValue(info, forPasteboardType: UTType.plainText.identifier)
 						ToastViewModel.shared.show("Success_send_logs")
@@ -810,6 +814,21 @@ class CoreContext: ObservableObject {
 	// Config instance after an MDM reset.
 	private static let provisioningRollbackPendingKey = "provisioning_rollback_pending"
 	private static let provisioningRollbackUriKey = "provisioning_rollback_uri"
+
+	/// True when two provisioning URIs name the same thing (nil and empty are the same; scheme and host ignore case).
+	static func sameProvisioningUri(_ a: String?, _ b: String?) -> Bool {
+		let x = (a ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+		let y = (b ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+		if x == y { return true }
+		if x.isEmpty || y.isEmpty { return false }
+		guard let u = URLComponents(string: x), let v = URLComponents(string: y) else { return false }
+		func path(_ c: URLComponents) -> String { c.percentEncodedPath.isEmpty ? "/" : c.percentEncodedPath }
+		return u.scheme?.lowercased() == v.scheme?.lowercased()
+			&& u.host?.lowercased() == v.host?.lowercased()
+			&& u.port == v.port
+			&& path(u) == path(v)
+			&& (u.percentEncodedQuery ?? "") == (v.percentEncodedQuery ?? "")
+	}
 
 	private func isProvisioningRollbackPending(core: Core) -> Bool {
 		return core.config?.getBool(section: "app", key: CoreContext.provisioningRollbackPendingKey, defaultValue: false) ?? false
@@ -1295,6 +1314,25 @@ extension CoreContext {
 		}
 		Log.warn("[CoreContext] [misc] uuid is the one our provisioning gave every device, using this install's own [\(own)]")
 		config.setString(section: "misc", key: "uuid", value: own)
+		_ = try? config.sync()
+	}
+
+	// The config sits in the app group, which device backups include, so restoring a backup onto a new
+	// iPhone would bring the old phone's [misc] uuid along and both would register as the same device.
+	// identifierForVendor is not carried over by a restore: remember it next to the id, and when it
+	// changed, give this install a new id. The first launch after this update only records it.
+	static func renewInstanceIdAfterRestore(core: Core, vendorId: String?) {
+		guard let config = core.config, let vendorId = vendorId, !vendorId.isEmpty else { return }
+		let key = "instance_uuid_vendor"
+		let recorded = config.getString(section: "app", key: key, defaultString: "")
+		if recorded == vendorId { return }
+		if !recorded.isEmpty && !config.getString(section: "misc", key: "uuid", defaultString: "").isEmpty {
+			let fresh = UUID().uuidString.lowercased()
+			Log.warn("[CoreContext] This install was restored onto another device, using a new instance id [\(fresh)]")
+			config.setString(section: "app", key: "instance_uuid", value: fresh)
+			config.setString(section: "misc", key: "uuid", value: fresh)
+		}
+		config.setString(section: "app", key: key, value: vendorId)
 		_ = try? config.sync()
 	}
 }

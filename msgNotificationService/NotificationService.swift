@@ -77,6 +77,8 @@ struct MsgData: Codable {
 class NotificationService: UNNotificationServiceExtension {
     
     var contentHandler: ((UNNotificationContent) -> Void)?
+    // The message path, the stop timer and serviceExtensionTimeWillExpire can race: the handler must run once
+    private let handlerLock = NSLock()
     var bestAttemptContent: UNMutableNotificationContent?
     
     var lc: Core?
@@ -86,6 +88,20 @@ class NotificationService: UNNotificationServiceExtension {
 
     deinit {
         releaseMergeDbLock()
+    }
+
+    /// Takes the content handler; only the first caller gets it.
+    private func takeContentHandler() -> ((UNNotificationContent) -> Void)? {
+        handlerLock.lock()
+        defer { handlerLock.unlock() }
+        let handler = contentHandler
+        contentHandler = nil
+        return handler
+    }
+
+    /// Delivers the notification content unless it was already delivered.
+    private func deliver(_ content: UNNotificationContent) {
+        takeContentHandler()?(content)
     }
 
     private func acquireMergeDbLock() {
@@ -98,9 +114,17 @@ class NotificationService: UNNotificationServiceExtension {
         let lockPath = dir.appendingPathComponent("linphone.db.an-merge.lock").path
         let fd = open(lockPath, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else { return }
-        if flock(fd, LOCK_SH) == 0 {
+        // Never block the extension's short time budget on the app's merge: try for up to 2 s, then go on without it
+        var locked = false
+        for _ in 0..<40 {
+            if flock(fd, LOCK_SH | LOCK_NB) == 0 { locked = true; break }
+            if errno != EWOULDBLOCK && errno != EINTR { break }
+            usleep(50_000)
+        }
+        if locked {
             mergeDbLockFd = fd
         } else {
+            Log.warn("[msgNotificationService] merge lock busy, continuing without it")
             close(fd)
         }
     }
@@ -140,13 +164,13 @@ class NotificationService: UNNotificationServiceExtension {
             if let aps = request.content.userInfo["aps"] as? [String: Any], let alert = aps["alert"] as? [String: Any], let locKey = alert["loc-key"] as? String, locKey == "MWI_NOTIFY_STR" {
                 bestAttemptContent.title = String(localized: "Voicemail")
                 bestAttemptContent.body = String(localized: "New message")
-                contentHandler(bestAttemptContent)
+                deliver(bestAttemptContent)
                 return
             }
             
 			if !createCore() {
 				bestAttemptContent.title = String(localized: "notification_chat_message_received_title")
-				contentHandler(bestAttemptContent)
+				deliver(bestAttemptContent)
 				return
 			}
             if !lc!.config!.getBool(section: "app", key: "disable_chat_feature", defaultValue: false) {
@@ -165,7 +189,7 @@ class NotificationService: UNNotificationServiceExtension {
                     let chatRoom = lc?.getNewChatRoomFromConfAddr(chatRoomAddr: chatRoomInviteAddr)
                     Log.info("chat room invite received from: \(chatRoom?.subject ?? "unknown")")
                     stopCore()
-                    contentHandler(UNNotificationContent())
+                    deliver(UNNotificationContent())
                     return
 
                 } else if let callId = bestAttemptContent.userInfo["call-id"] as? String {
@@ -180,7 +204,7 @@ class NotificationService: UNNotificationServiceExtension {
                             , chatroom.muted {
                             Log.info("message comes from a muted chatroom, ignore it")
                             stopCore()
-                            contentHandler(UNNotificationContent())
+                            deliver(UNNotificationContent())
                             return
                         }
                         let msgData = parseMessage(message: message)
@@ -224,17 +248,17 @@ class NotificationService: UNNotificationServiceExtension {
                     } else {
                         Log.info("Message not found for callid ["+callId+"]")
                         stopCore()
-                        contentHandler(UNNotificationContent())
+                        deliver(UNNotificationContent())
                         return
                     }
                 } else {
                     stopCore()
-                    contentHandler(UNNotificationContent())
+                    deliver(UNNotificationContent())
                     return
                 }
             } else {
                 stopCore()
-                contentHandler(UNNotificationContent())
+                deliver(UNNotificationContent())
                 return
             }
         }
@@ -244,12 +268,12 @@ class NotificationService: UNNotificationServiceExtension {
         // Called just before the extension will be terminated by the system.
         // Use this as an opportunity to deliver your "best attempt" at modified content, otherwise the original push payload will be used.
         Log.warn("serviceExtensionTimeWillExpire")
-        if let contentHandler = contentHandler, let bestAttemptContent =  bestAttemptContent {
+        if contentHandler != nil, let bestAttemptContent =  bestAttemptContent {
             NSLog("[msgNotificationService] serviceExtensionTimeWillExpire")
             bestAttemptContent.categoryIdentifier = "app_active"
             if let chatRoomInviteAddr = bestAttemptContent.userInfo["chat-room-addr"] as? String, !chatRoomInviteAddr.isEmpty {
                 stopCore()
-                contentHandler(UNNotificationContent())
+                deliver(UNNotificationContent())
                 return
             } else if let callId = bestAttemptContent.userInfo["call-id"] as? String {
                 // Do not disturb (#22): read before stopCore(), while the shared config is still loaded.
@@ -260,11 +284,11 @@ class NotificationService: UNNotificationServiceExtension {
                 bestAttemptContent.title = String(localized: "notification_chat_message_received_title")
                 bestAttemptContent.body = NSLocalizedString("IM_MSG", comment: "")
                 
-                contentHandler(bestAttemptContent)
+                deliver(bestAttemptContent)
                 return
             } else {
                 stopCore()
-                contentHandler(UNNotificationContent())
+                deliver(UNNotificationContent())
                 return
             }
         }
@@ -389,8 +413,7 @@ class NotificationService: UNNotificationServiceExtension {
 
     // Single exit point of the message path: stops the core, then displays. Only the first call counts.
     func display(_ content: UNNotificationContent, coreIsOff: Bool = false) {
-        guard let contentHandler = contentHandler else { return }
-        self.contentHandler = nil
+        guard let contentHandler = takeContentHandler() else { return }
         iterateTimer?.cancel()
         iterateTimer = nil
         if !coreIsOff {

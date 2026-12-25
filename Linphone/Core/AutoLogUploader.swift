@@ -40,9 +40,15 @@ enum AutoLogUploadPolicy {
 		return provisioned && !userDisabled && isOwnServer(serverUrl)
 	}
 
+	/// Logs only go over https, and never to the upstream server.
 	static func isOwnServer(_ serverUrl: String?) -> Bool {
-		guard let host = host(serverUrl) else { return false }
+		guard let host = host(serverUrl), isHttps(serverUrl) else { return false }
 		return !isUpstreamHost(host)
+	}
+
+	private static func isHttps(_ serverUrl: String?) -> Bool {
+		let trimmed = (serverUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+		return URL(string: trimmed)?.scheme?.lowercased() == "https"
 	}
 
 	/// True for the upstream public file server that stock Linphone configs send logs to.

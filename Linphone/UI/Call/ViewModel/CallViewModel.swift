@@ -139,8 +139,10 @@ class CallViewModel: ObservableObject {
 		let callDelegate = self.callDelegate
 		let conferenceDelegate = self.conferenceDelegate
 		let waitingForConferenceDelegate = self.waitingForConferenceDelegate
+		// Never capture self in a closure that outlives deinit: the runtime aborts
+		let coreContext = self.coreContext
 		DispatchQueue.main.async {
-			self.coreContext.doOnCoreQueue { _ in
+			coreContext.doOnCoreQueue { _ in
 				if let callDelegate = callDelegate, let call = currentCall {
 					call.removeDelegate(delegate: callDelegate)
 				}

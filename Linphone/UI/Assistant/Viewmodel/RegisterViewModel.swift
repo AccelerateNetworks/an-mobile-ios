@@ -57,8 +57,10 @@ class RegisterViewModel: ObservableObject {
 	deinit {
 		let requestDelegate = self.requestDelegate
 		let accountManagerServicesRequest = self.accountManagerServicesRequest
+		// Never capture self in a closure that outlives deinit: the runtime aborts
+		let coreContext = self.coreContext
 		DispatchQueue.main.async {
-			self.coreContext.doOnCoreQueue { _ in
+			coreContext.doOnCoreQueue { _ in
 				if let requestDelegate = requestDelegate, let request = accountManagerServicesRequest {
 					request.removeDelegate(delegate: requestDelegate)
 				}

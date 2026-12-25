@@ -522,10 +522,12 @@ class ConversationViewModel: ObservableObject {
 						}
 					}
 				}, onFileTransferProgressIndication: { (message: ChatMessage, content: Content, offset: Int, total: Int) in
-					let filePathSep = content.filePath!.components(separatedBy: "/Library/Images/")
+					// The size can be unknown (0) at the start of a transfer, and the path not set yet
+					guard total > 0, let filePath = content.filePath else { return }
+					let filePathSep = filePath.components(separatedBy: "/Library/Images/")
 					guard filePathSep.count > 1 else { return }
 					let path = URL(string: self.getNewFilePath(name: filePathSep[1]))
-					let progress = (offset * 100) / total
+					let progress = min(100, (offset * 100) / total)
 					DispatchQueue.main.async {
 						guard let indexMessage = self.conversationMessagesSection[0].rows.firstIndex(where: {$0.eventModel.eventLogId == message.messageId}) else { return }
 						if let attachmentIndex = self.conversationMessagesSection[0].rows[indexMessage].message.attachments.firstIndex(where: {$0.full == path || ($0.name == content.name && $0.transferProgressIndication < 100)}) {

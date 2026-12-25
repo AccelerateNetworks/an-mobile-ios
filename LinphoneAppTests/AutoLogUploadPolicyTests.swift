@@ -46,6 +46,12 @@ final class AutoLogUploadPolicyTests: XCTestCase {
 		}
 	}
 
+	func testOwnServerMustUseHttps() {
+		XCTAssertTrue(AutoLogUploadPolicy.isOwnServer(own))
+		XCTAssertFalse(AutoLogUploadPolicy.isOwnServer(own.replacingOccurrences(of: "https://", with: "http://")))
+		XCTAssertTrue(AutoLogUploadPolicy.isUpstreamServer("http://files.linphone.org/http-file-transfer-server/hft.php"))
+	}
+
 	func testLargeLogsWaitForWifi() {
 		XCTAssertTrue(AutoLogUploadPolicy.mayUploadNow(unmetered: true, logBytes: 50 * 1024 * 1024))
 		XCTAssertTrue(AutoLogUploadPolicy.mayUploadNow(unmetered: false, logBytes: 0))
