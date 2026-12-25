@@ -250,8 +250,11 @@ class StartConversationViewModel: ObservableObject {
 		self.chatRoomDelegate = ChatRoomDelegateStub(onStateChanged: { (chatRoom: ChatRoom, state: ChatRoom.State) in
 			let state = chatRoom.state
 			let chatRoomId = LinphoneUtils.getChatRoomId(room: chatRoom)
-			if state == ChatRoom.State.CreationFailed {
-				Log.error("\(StartConversationViewModel.TAG) Conversation \(chatRoomId) creation has failed!")
+			// The server can refuse the new room and the SDK then goes from CreationPending straight to
+			// Deleted without CreationFailed: stop waiting on any end state, never leave the spinner up
+			if state == ChatRoom.State.CreationFailed || state == ChatRoom.State.Terminated
+				|| state == ChatRoom.State.TerminationFailed || state == ChatRoom.State.Deleted {
+				Log.error("\(StartConversationViewModel.TAG) Conversation \(chatRoomId) creation has failed (state \(state))!")
 				if let chatRoomDelegate = self.chatRoomDelegate {
 					chatRoom.removeDelegate(delegate: chatRoomDelegate)
 				}
@@ -293,6 +296,22 @@ class StartConversationViewModel: ObservableObject {
 			}
 		})
 		chatRoom.addDelegate(delegate: self.chatRoomDelegate!)
+		// Give up after 30 s if the server never answers, so the overlay cannot hang forever
+		let waitingDelegate = self.chatRoomDelegate
+		DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+			CoreContext.shared.doOnCoreQueue { _ in
+				guard let waitingDelegate = waitingDelegate, (self.chatRoomDelegate as AnyObject?) === (waitingDelegate as AnyObject),
+					  chatRoom.state != ChatRoom.State.Created else { return }
+				Log.error("\(StartConversationViewModel.TAG) Conversation still not created after 30 s (state \(chatRoom.state)), giving up")
+				chatRoom.removeDelegate(delegate: waitingDelegate)
+				self.chatRoomDelegate = nil
+				DispatchQueue.main.async {
+					self.operationOneToOneInProgress = false
+					self.operationGroupInProgress = false
+					ToastViewModel.shared.show("Failed_to_create_conversation_error")
+				}
+			}
+		}
 	}
 	
 	public static func isEndToEndEncryptionMandatory() -> Bool {
