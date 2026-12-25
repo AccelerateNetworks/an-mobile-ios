@@ -240,6 +240,8 @@
 		D7F5F6412C359F3B007FCF2F /* SipAddressesPopup.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7F5F6402C359F3B007FCF2F /* SipAddressesPopup.swift */; };
 		D7FB55112AD447FD00A5AB15 /* RegisterFragment.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7FB55102AD447FD00A5AB15 /* RegisterFragment.swift */; };
 		D7FC8E4A2EBA12F90080C09D /* Launch Screen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = D7FC8E492EBA12F90080C09D /* Launch Screen.storyboard */; };
+		A1B2C3D42FA0000100000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FA0000100000001 /* PrivacyInfo.xcprivacy */; };
+		A1B2C3D42FA0000100000004 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FA0000100000003 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -554,6 +556,8 @@
 		D7F5F6402C359F3B007FCF2F /* SipAddressesPopup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SipAddressesPopup.swift; sourceTree = "<group>"; };
 		D7FB55102AD447FD00A5AB15 /* RegisterFragment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegisterFragment.swift; sourceTree = "<group>"; };
 		D7FC8E492EBA12F90080C09D /* Launch Screen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = "Launch Screen.storyboard"; sourceTree = "<group>"; };
+		A1B2C3D42FA0000100000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		A1B2C3D42FA0000100000003 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -641,6 +645,7 @@
 			children = (
 				667E5D802B8E444D00EBCFC4 /* GoogleService-Info.plist */,
 				6691CA7D2B839C2D00B2A7B8 /* NotificationService.swift */,
+				A1B2C3D42FA0000100000003 /* PrivacyInfo.xcprivacy */,
 				660AAF842B8392E0004C0FA6 /* msgNotificationService.entitlements */,
 			);
 			path = msgNotificationService;
@@ -813,6 +818,7 @@
 			isa = PBXGroup;
 			children = (
 				D7FC8E492EBA12F90080C09D /* Launch Screen.storyboard */,
+				A1B2C3D42FA0000100000001 /* PrivacyInfo.xcprivacy */,
 				D7A03FC52ACC458A0081A588 /* SplashScreen.swift */,
 				D719ABB62ABC67BF00B41C10 /* LinphoneApp.swift */,
 				D777DBB12AE12C4000565A99 /* Contacts */,
@@ -1529,6 +1535,7 @@
 				667E5D7F2B8E430C00EBCFC4 /* linphonerc-factory in Resources */,
 				D7E394C52DAC6561005FA0DD /* Localizable.strings in Resources */,
 				667E5D812B8E444E00EBCFC4 /* GoogleService-Info.plist in Resources */,
+				A1B2C3D42FA0000100000004 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1552,6 +1559,7 @@
 			files = (
 				A1B2C3D42F00000100000004 /* merge_alias_chat_rooms.sql in Resources */,
 				D7D24D142AC1B4E800C6F35B /* NotoSans-Regular.ttf in Resources */,
+				A1B2C3D42FA0000100000002 /* PrivacyInfo.xcprivacy in Resources */,
 				D7BC10D72F4EF25400F09BDA /* incoming_chat.wav in Resources */,
 				D7D24D182AC1B4E800C6F35B /* NotoSans-ExtraBold.ttf in Resources */,
 				D7D24D152AC1B4E800C6F35B /* NotoSans-Light.ttf in Resources */,

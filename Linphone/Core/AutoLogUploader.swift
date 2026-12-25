@@ -206,6 +206,11 @@ final class AutoLogUploader {
 			finish(core: core, success: true)
 			return
 		}
+		// Packing the logs holds the log lock for a moment: never while a call is being set up
+		guard core.calls.isEmpty else {
+			finish(core: core, success: true)
+			return
+		}
 		Log.info("[AutoLogUploader] Uploading \(bytes) bytes of logs (\(reason))")
 		isUploading = true
 		waitingForWifi = false
