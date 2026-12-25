@@ -216,6 +216,8 @@
 "contact_message_action" = "Message";
 "contact_new_title" = "New contact";
 "contact_video_call_action" = "Video call";
+"contact_presence_status_on_a_call" = "On a call";
+"contact_presence_status_ringing" = "Ringing";
 "contacts_list_all_contacts_title" = "All contacts";
 "contacts_list_empty" = "No contact for the moment…";
 "contacts_list_favourites_title" = "Favourites";

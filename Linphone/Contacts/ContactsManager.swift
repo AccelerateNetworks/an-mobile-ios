@@ -825,11 +825,17 @@ final class ContactsManager: ObservableObject {
 	
 	func enableDirectoryPresenceSubscriptions(friendList: FriendList, core: Core) {
 		guard let homeDomain = (core.defaultAccount ?? core.accountList.first)?.params?.domain else { return }
+		// Each watched extension is one SUBSCRIBE dialog per device through Flexisip to the PBX, so cap it.
+		// The core is stopped in the background, which ends every subscription until the next foreground.
+		let maxWatched = 100
 		var changed = false
-		friendList.friends.forEach { friend in
-			if !friend.subscribesEnabled && friend.addresses.contains(where: { $0.domain == homeDomain }) {
+		var watched = 0
+		friendList.friends.sorted(by: { ($0.name ?? "").lowercased() < ($1.name ?? "").lowercased() }).forEach { friend in
+			let wanted = friend.addresses.contains(where: { $0.domain == homeDomain }) && watched < maxWatched
+			if wanted { watched += 1 }
+			if friend.subscribesEnabled != wanted {
 				friend.edit()
-				try? friend.setSubscribesenabled(newValue: true)
+				try? friend.setSubscribesenabled(newValue: wanted)
 				friend.done()
 				changed = true
 			}

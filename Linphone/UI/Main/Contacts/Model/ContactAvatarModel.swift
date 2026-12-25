@@ -130,7 +130,9 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 				
 				presenceStatusTmp = friend.consolidatedPresence
                 
-				if friend.consolidatedPresence == .Online || friend.consolidatedPresence == .Busy {
+				if let pbxState = ContactAvatarModel.pbxCallState(friend: friend) {
+					lastPresenceInfoTmp = pbxState
+				} else if friend.consolidatedPresence == .Online || friend.consolidatedPresence == .Busy {
 					if friend.consolidatedPresence == .Online || friend.presenceModel?.latestActivityTimestamp != -1 {
 						lastPresenceInfoTmp = (friend.consolidatedPresence == .Online) ?
 						"Online" : self.getCallTime(startDate: friend.presenceModel!.latestActivityTimestamp)
@@ -171,14 +173,33 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 		}
 	}
 	
+	/// PBX extension state from FreeSWITCH presence (per-extension SUBSCRIBE through Flexisip): basic=open with
+	/// activity on-the-phone and a note "Ring <number>" while ringing, "Talk <number>" / "Call <number>" on a call.
+	/// Returns "Ringing", "On a call" or nil when the friend is not in a PBX call state. A ringing extension can be
+	/// picked up by dialing **<extension>.
+	static func pbxCallState(friend: Friend) -> String? {
+		guard friend.consolidatedPresence == .Busy, let model = friend.presenceModel else { return nil }
+		let note = model.getNote(lang: nil)?.content.trimmingCharacters(in: .whitespaces) ?? ""
+		if note.lowercased().hasPrefix("ring") {
+			return String(localized: "contact_presence_status_ringing")
+		}
+		if model.activity?.type == .OnThePhone {
+			return String(localized: "contact_presence_status_on_a_call")
+		}
+		return nil
+	}
+
 	func addFriendDelegate() {
 		friendDelegate = FriendDelegateStub(onPresenceReceived: { [weak self] (friend: Friend) in
 			let latestActivityTimestamp = friend.presenceModel?.latestActivityTimestamp ?? -1
 			let consolidatedPresenceTmp = friend.consolidatedPresence
+			let pbxStateTmp = ContactAvatarModel.pbxCallState(friend: friend)
 			DispatchQueue.main.async {
 				guard let self = self else { return }
 				self.presenceStatus = consolidatedPresenceTmp
-				if consolidatedPresenceTmp == .Online || consolidatedPresenceTmp == .Busy {
+				if let pbxState = pbxStateTmp {
+					self.lastPresenceInfo = pbxState
+				} else if consolidatedPresenceTmp == .Online || consolidatedPresenceTmp == .Busy {
 					if consolidatedPresenceTmp == .Online || latestActivityTimestamp != -1 {
 						self.lastPresenceInfo = consolidatedPresenceTmp == .Online ?
 						"Online" : self.getCallTime(startDate: latestActivityTimestamp)
