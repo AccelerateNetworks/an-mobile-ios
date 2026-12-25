@@ -218,6 +218,8 @@ struct VoicemailListFragment: View {
 				viewModel.togglePlay(message)
 			}
 		}
+		// contain: an identifier on the row must not replace the play button's own
+		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("voicemail_row_" + message.id)
 	}
 }
