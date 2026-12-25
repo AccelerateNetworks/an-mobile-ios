@@ -30,6 +30,8 @@ struct DebugFragment: View {
 	@State private var showShareSheet: Bool = false
 	@State private var selectedURLAttachment: URL?
 	@State private var showClearLogsConfirmation: Bool = false
+	@State private var historySyncRunning: Bool = false
+	@State private var historySyncMessage: String?
 	
 	var body: some View {
 		ZStack {
@@ -114,6 +116,47 @@ struct DebugFragment: View {
 								.cornerRadius(60)
 								
 								Spacer()
+							}
+							
+							// Imports PBX call and text history now (normally on every foreground start)
+							Button(
+								action: {
+									historySyncRunning = true
+									HistorySync.shared.sync(reason: "debug") { result in
+										historySyncRunning = false
+										switch result {
+										case .success(let summary):
+											historySyncMessage = summary.summary
+										case .failure(let error):
+											historySyncMessage = "\(error)"
+										case nil:
+											historySyncMessage = String(localized: "help_troubleshooting_sync_history_not_done")
+										}
+									}
+								}, label: {
+									HStack {
+										Text("help_troubleshooting_sync_history")
+											.default_text_style_orange_500(styleSize: 14)
+											.lineLimit(1)
+										if historySyncRunning {
+											ProgressView()
+										}
+									}
+								}
+							)
+							.disabled(historySyncRunning)
+							.padding(.horizontal, 15)
+							.padding(.vertical, 10)
+							.background(Color.orangeMain100)
+							.cornerRadius(60)
+							.accessibilityIdentifier("debug_sync_history")
+							.alert("help_troubleshooting_sync_history", isPresented: Binding(
+								get: { historySyncMessage != nil },
+								set: { if !$0 { historySyncMessage = nil } }
+							)) {
+								Button("dialog_close", role: .cancel) {}
+							} message: {
+								Text(historySyncMessage ?? "")
 							}
 							
 							Button {

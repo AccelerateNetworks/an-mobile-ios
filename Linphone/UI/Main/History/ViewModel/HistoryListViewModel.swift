@@ -33,16 +33,44 @@ class HistoryListViewModel: ObservableObject {
 	
 	@Published var callLogsFilter = ""
 	@Published var missedCallsOnly = false
+	/// "My calls" (default when the PBX history sync is on): hides imported ring group and queue calls this
+	/// extension was not on. Missed applies it too.
+	@Published var myCallsOnly = true
+	@Published var showMyCallsFilter = false
 	
 	@Published var selectedCall: HistoryModel?
 	
 	@Published var displayedConversation: ConversationModel?
 	
 	private var historyChatRoomDelegate: ChatRoomDelegate?
+	private var historyImportObserver: NSObjectProtocol?
 	
 	init() {
 		computeCallLogsList()
         SharedMainViewModel.shared.updateMissedCallsCount()
+		// Imported calls fire no core callback (HistorySync)
+		historyImportObserver = NotificationCenter.default.addObserver(forName: .anHistoryImported, object: nil, queue: .main) { [weak self] _ in
+			self?.reloadCallLogs()
+		}
+	}
+	
+	deinit {
+		if let historyImportObserver { NotificationCenter.default.removeObserver(historyImportObserver) }
+	}
+	
+	/// Rebuilds the list from the core without adding another core delegate.
+	func reloadCallLogs() {
+		coreContext.doOnCoreQueue { core in
+			let account = core.defaultAccount
+			let logs = (core.accountList.count > 1)
+				? (account?.callLogs ?? core.callLogs)
+				: core.callLogs
+			let models = logs.map { HistoryModel(callLog: $0) }
+			DispatchQueue.main.async {
+				self.callLogsTmp = models
+				self.applyCallLogsFilters()
+			}
+		}
 	}
 	
 	func computeCallLogsList() {
@@ -172,16 +200,33 @@ class HistoryListViewModel: ObservableObject {
 	}
 	
 	func setMissedCallsOnly(_ missedOnly: Bool) {
-		guard missedCallsOnly != missedOnly else { return }
+		setCallsFilter(missedOnly: missedOnly, mineOnly: missedOnly ? true : myCallsOnly)
+	}
+	
+	func setCallsFilter(missedOnly: Bool, mineOnly: Bool) {
+		guard missedCallsOnly != missedOnly || myCallsOnly != mineOnly else { return }
 		missedCallsOnly = missedOnly
+		myCallsOnly = mineOnly
 		applyCallLogsFilters()
+	}
+	
+	func refreshMyCallsFilterVisibility() {
+		coreContext.doOnCoreQueue { core in
+			let on = HistorySync.isConfigured(core: core)
+			DispatchQueue.main.async {
+				self.showMyCallsFilter = on
+			}
+		}
 	}
 	
 	func applyCallLogsFilters() {
 		let filter = callLogsFilter.lowercased()
 		let missedOnly = missedCallsOnly
+		let mineOnly = myCallsOnly
+		let store = HistoryRecordingStore.shared
 		callLogs = callLogsTmp.filter { callLog in
-			(!missedOnly || callLog.isMissed) && (filter.isEmpty || callLog.addressName.lowercased().contains(filter))
+			(!missedOnly || callLog.isMissed) && (filter.isEmpty || callLog.addressName.lowercased().contains(filter)) &&
+				!(mineOnly && store.isNotMine(callId: callLog.callLogId, refKey: callLog.refKey))
 		}
 	}
 	

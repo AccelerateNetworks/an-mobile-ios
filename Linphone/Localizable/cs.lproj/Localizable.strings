@@ -637,6 +637,7 @@
 "assistant_forgotten_password_title" = "Zapomenuté heslo";
 "assistant_forgotten_password_subtitle" = "Zvolte způsob obnovy svého účtu.";
 "history_list_filter_all" = "Všechny hovory";
+"history_list_filter_mine" = "My calls";
 "history_list_filter_missed" = "Zmeškané";
 "settings_tunnel_title" = "Tunnel";
 "settings_tunnel_main_host_label" = "Host";
@@ -667,3 +668,12 @@
 "voicemail_error_not_configured" = "Voicemail is not set up for this account.";
 "voicemail_error_network" = "Could not reach the voicemail server.";
 "voicemail_error_audio" = "This voicemail could not be played.";
+
+/* Accelerate Networks call history from the PBX */
+"history_recording_play" = "Play recording";
+"history_recording_transcript" = "Transcript";
+"history_recording_unsupported_format" = "This recording's format is not supported on iPhone yet.";
+"history_recording_not_allowed" = "This recording is not available on this device.";
+"history_recording_not_found" = "This recording is no longer available.";
+"help_troubleshooting_sync_history" = "Sync history";
+"help_troubleshooting_sync_history_not_done" = "History sync is not set up, or a sync is already running.";

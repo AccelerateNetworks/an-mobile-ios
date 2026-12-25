@@ -41,10 +41,19 @@ class ConversationsListViewModel: ObservableObject {
 	var selectedConversation: ConversationModel?
 	
 	private var chatRoomDelegate: ChatRoomDelegate?
+	private var historyImportObserver: NSObjectProtocol?
 	
 	init() {
 		computeChatRoomsList()
 		addConversationDelegate()
+		// Imported messages fire no core callback (HistorySync)
+		historyImportObserver = NotificationCenter.default.addObserver(forName: .anHistoryImported, object: nil, queue: .main) { [weak self] _ in
+			self?.computeChatRoomsList()
+		}
+	}
+	
+	deinit {
+		if let historyImportObserver { NotificationCenter.default.removeObserver(historyImportObserver) }
 	}
 	
 	func computeChatRoomsList() {

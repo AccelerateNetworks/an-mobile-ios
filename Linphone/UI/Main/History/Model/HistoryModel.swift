@@ -33,6 +33,8 @@ class HistoryModel: ObservableObject, Identifiable {
 	let isMissed: Bool
 	
 	@Published var callLogId: String
+	/// PBX call id for calls imported from the PBX history (HistorySync), else empty
+	@Published var refKey: String = ""
 	@Published var subject: String
 	@Published var isConf: Bool
 	@Published var addressLinphone: Address
@@ -85,6 +87,7 @@ class HistoryModel: ObservableObject, Identifiable {
 		coreContext.doOnCoreQueue { _ in
 			let callLogTmp = callLog
 			let idTmp = callLog.callId ?? ""
+			let refKeyTmp = callLog.refKey ?? ""
 			let confInfoTmp = callLog.conferenceInfo
 			let subjectTmp = confInfoTmp != nil && confInfoTmp!.subject != nil ? confInfoTmp!.subject! : ""
 			let isConfTmp = confInfoTmp != nil
@@ -122,6 +125,7 @@ class HistoryModel: ObservableObject, Identifiable {
 			DispatchQueue.main.async {
 				self.callLog = callLogTmp
 				self.callLogId = idTmp
+				self.refKey = refKeyTmp
 				self.subject = subjectTmp
 				self.isConf = isConfTmp
 				
