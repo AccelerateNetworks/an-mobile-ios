@@ -441,31 +441,53 @@ final class HistorySync {
 		}.resume()
 	}
 
-	/// Imported pictures follow the auto-download setting like received ones, small images only (at most 5 MB and
-	/// the setting's own limit), newest first, 50 per sync; everything else stays tap to load. Core queue.
-	private static func autoDownload(core: Core, pictures: [ChatMessage]) {
+	/// Imported pictures (image types only) follow the auto-download setting like received ones, small images only
+	/// (at most 5 MB and the setting's own limit), newest first, 50 per sync; everything else stays tap to load.
+	/// The app fetches them with the URL the sync just got and hands the file to the SDK (importedFileDownloaded):
+	/// no SDK transfer, so no message state change. Core queue.
+	private func autoDownload(core: Core, pictures: [(message: ChatMessage, url: String)]) {
 		let limit = core.maxSizeForAutoDownloadIncomingFiles
 		guard limit >= 0, !pictures.isEmpty else { return }
 		let cap = 5 * 1024 * 1024
 		let max = limit == 0 ? cap : min(limit, cap)
 		let dir = FileUtil.sharedContainerUrl().appendingPathComponent("Library").appendingPathComponent("Images")
 		try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-		var started = 0
-		for message in pictures.sorted(by: { $0.time > $1.time }) {
-			if started >= 50 { break }
-			guard let content = message.contents.first(where: { $0.isFileTransfer }), let name = content.name, !name.isEmpty,
-				  content.fileSize > 0, content.fileSize <= max, content.type == "image",
-				  (content.filePath ?? "").isEmpty else { continue }
-			var url = dir.appendingPathComponent(name)
+		var jobs: [(message: ChatMessage, url: URL, dest: URL)] = []
+		for picture in pictures.sorted(by: { $0.message.time > $1.message.time }) {
+			if jobs.count >= 50 { break }
+			guard let url = URL(string: picture.url),
+				  let content = picture.message.contents.first(where: { $0.isFileTransfer }), let name = content.name, !name.isEmpty,
+				  content.fileSize > 0, content.fileSize <= max else { continue }
+			let safe = name.replacingOccurrences(of: "/", with: "_")
+			var dest = dir.appendingPathComponent(safe)
 			var counter = 1
-			while FileManager.default.fileExists(atPath: url.path) {
-				url = dir.appendingPathComponent("\(counter)_\(name)")
+			while FileManager.default.fileExists(atPath: dest.path) || jobs.contains(where: { $0.dest == dest }) {
+				dest = dir.appendingPathComponent("\(counter)_\(safe)")
 				counter += 1
 			}
-			content.filePath = url.path
-			if message.downloadContent(content: content) { started += 1 }
+			jobs.append((picture.message, url, dest))
 		}
-		if started > 0 { Log.info("\(HistorySync.TAG) Auto-downloading \(started) imported picture(s)") }
+		guard !jobs.isEmpty else { return }
+		Log.info("\(HistorySync.TAG) Auto-downloading \(jobs.count) imported picture(s)")
+		for job in jobs {
+			session.downloadTask(with: job.url) { tmp, response, error in
+				var ok = false
+				let size = tmp.flatMap { (try? FileManager.default.attributesOfItem(atPath: $0.path))?[.size] as? Int } ?? 0
+				if error == nil, let tmp, (response as? HTTPURLResponse)?.statusCode == 200, size > 0, size <= max {
+					ok = (try? FileManager.default.moveItem(at: tmp, to: job.dest)) != nil
+				}
+				CoreContext.shared.doOnCoreQueue { _ in
+					if ok {
+						job.message.importedFileDownloaded = job.dest.path
+						ok = job.message.contents.contains { $0.isFile && $0.filePath == job.dest.path }
+					}
+					if !ok {
+						try? FileManager.default.removeItem(at: job.dest)
+						Log.warn("\(HistorySync.TAG) Auto-download of an imported picture failed, it stays tap to load")
+					}
+				}
+			}.resume()
+		}
 	}
 
 	/// Transcripts are written minutes after the call, after the cursor passed it: re-read the flags of calls
@@ -671,7 +693,7 @@ final class HistorySync {
 		// asked for again but no longer returned (deleted, out of the window): stop asking
 		let returned = Set(texts.items.map { $0.id })
 		for id in asked where !returned.contains(id) { groupPending.removeValue(forKey: id) }
-		var pictures: [ChatMessage] = []
+		var pictures: [(message: ChatMessage, url: String)] = []
 
 		let batched = core.beginHistoryImport()
 		do {
@@ -761,7 +783,8 @@ final class HistorySync {
 				}
 				if let imported {
 					result.textsImported += 1
-					if isMedia { pictures.append(imported) }
+					// the SDK content type is the file transfer XML's: the picture's own type comes from the PBX
+					if isMedia, item.media?.contentType?.hasPrefix("image/") == true { pictures.append((imported, mediaUrl)) }
 					touchedRooms.insert(LinphoneUtils.getChatRoomId(room: room))
 				} else {
 					result.textsDuplicate += 1
@@ -769,7 +792,7 @@ final class HistorySync {
 			}
 		}
 
-		HistorySync.autoDownload(core: core, pictures: pictures)
+		autoDownload(core: core, pictures: pictures)
 		HistorySync.saveGroupPending(core: core, groupPending)
 		if let appConfig = core.config {
 			appConfig.setString(section: "app", key: HistoryApiConfig.cursorUrlKey, value: config.url)
