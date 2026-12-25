@@ -217,6 +217,8 @@
 "contact_new_title" = "New contact";
 "contact_video_call_action" = "Video call";
 "contact_presence_status_on_a_call" = "On a call";
+"contact_presence_status_do_not_disturb" = "Do not disturb";
+"contact_pick_up_action" = "Pick up";
 "contact_presence_status_ringing" = "Ringing";
 "contacts_list_all_contacts_title" = "All contacts";
 "contacts_list_empty" = "No contact for the moment…";

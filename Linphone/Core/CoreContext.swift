@@ -860,6 +860,7 @@ class CoreContext: ObservableObject {
 
 			try? self.mCore.start()
 			AppServices.corePreferences.reloadFromConfig()
+			ContactsManager.shared.refreshPbxStatus(core: self.mCore)
 		}
 	}
 

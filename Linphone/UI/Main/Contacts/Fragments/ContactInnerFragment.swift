@@ -155,6 +155,31 @@ struct ContactInnerFragment: View {
 									.padding(.top, 10)
 									.background(Color.gray100)
 									
+									if contactAvatarModel.pbxRinging {
+										// Picks up the call ringing on this directory extension (FusionPBX intercept-ext: **<extension>)
+										Button(action: {
+											CoreContext.shared.doOnCoreQueue { core in
+												guard let friend = contactAvatarModel.friend,
+													  let ext = ContactAvatarModel.pbxExtension(friend: friend),
+													  let domain = (core.defaultAccount ?? core.accountList.first)?.params?.domain,
+													  let address = try? Factory.Instance.createAddress(addr: "sip:**\(ext)@\(domain)") else { return }
+												Log.info("[ContactInnerFragment] Picking up the call ringing on extension [\(ext)]")
+												telecomManager.doCallOrJoinConf(address: address, isVideo: false)
+											}
+										}, label: {
+											Text("contact_pick_up_action")
+												.default_text_style_white_600(styleSize: 16)
+												.frame(maxWidth: .infinity)
+												.padding(.vertical, 12)
+												.background(Color.orangeMain500)
+												.cornerRadius(60)
+										})
+										.padding(.horizontal, 20)
+										.padding(.top, 10)
+										.background(Color.gray100)
+										.accessibilityIdentifier("contact_pick_up_button")
+									}
+									
 									HStack {
 										Spacer()
 										

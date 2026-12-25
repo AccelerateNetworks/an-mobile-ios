@@ -256,6 +256,7 @@ class ContactsListViewModel: ObservableObject {
 				friend.edit()
 				friend.starred.toggle()
 				friend.done()
+				ContactsManager.shared.onFavouriteChanged(friend: friend, core: core)
 				
 				let starredTmp = friend.starred
 				
@@ -266,6 +267,7 @@ class ContactsListViewModel: ObservableObject {
 				friend.edit()
 				friend.starred.toggle()
 				friend.done()
+				ContactsManager.shared.onFavouriteChanged(friend: friend, core: core)
 				
 				let starredTmp = friend.starred
 				
