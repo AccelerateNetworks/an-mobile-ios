@@ -882,6 +882,11 @@ final class HistorySync {
 
 		let touched = Array(run.touchedRooms)
 		let recordingFlags = run.recordingFlags
+		// Every foreground runs a sync that usually brings nothing: rebuilding both lists then costs about a second
+		// of core queue time (conversation list) for no change
+		guard run.result.callsImported > 0 || run.result.textsImported > 0 || !recordingFlags.isEmpty else {
+			return .success(run.result)
+		}
 		DispatchQueue.main.async {
 			HistoryRecordingStore.shared.merge(recordingFlags)
 			NotificationCenter.default.post(name: .anHistoryImported, object: nil, userInfo: ["rooms": touched])
