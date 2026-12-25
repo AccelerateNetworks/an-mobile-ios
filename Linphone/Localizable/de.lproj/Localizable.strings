@@ -631,6 +631,7 @@
 "assistant_forgotten_password_subtitle" = "Wählen Sie aus, wie Sie Ihr Konto wiederherstellen möchten.";
 "assistant_forgotten_password_message" = "Sie haben Ihren Account erstellt mit:";
 "history_list_filter_all" = "Alle Anrufe";
+"history_list_filter_mine" = "My calls";
 "history_list_filter_missed" = "Verpasst";
 "history_list_empty_missed_history" = "Im Moment gibt es keine verpassten Anrufe…";
 "settings_tunnel_title" = "Tunnel";

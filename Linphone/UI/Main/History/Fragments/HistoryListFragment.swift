@@ -103,11 +103,12 @@ struct HistoryListFragment: View {
 				if !historyListViewModel.callLogsFilter.isEmpty {
 					historyListViewModel.resetFilterCallLogs()
 				}
-				historyListViewModel.setMissedCallsOnly(false)
+				historyListViewModel.setCallsFilter(missedOnly: false, mineOnly: true)
 			}
 		}
 		.onAppear {
-			historyListViewModel.setMissedCallsOnly(false)
+			historyListViewModel.refreshMyCallsFilterVisibility()
+			historyListViewModel.setCallsFilter(missedOnly: false, mineOnly: true)
 		}
 		.navigationTitle("")
 		.navigationBarHidden(true)
@@ -115,8 +116,15 @@ struct HistoryListFragment: View {
 	
 	var callLogsFilterTabs: some View {
 		HStack(spacing: 0) {
-			callLogsFilterTab(title: "history_list_filter_all", isSelected: !historyListViewModel.missedCallsOnly) {
-				historyListViewModel.setMissedCallsOnly(false)
+			if historyListViewModel.showMyCallsFilter {
+				callLogsFilterTab(title: "history_list_filter_mine", isSelected: !historyListViewModel.missedCallsOnly && historyListViewModel.myCallsOnly) {
+					historyListViewModel.setCallsFilter(missedOnly: false, mineOnly: true)
+				}
+			}
+			
+			callLogsFilterTab(title: "history_list_filter_all",
+							  isSelected: !historyListViewModel.missedCallsOnly && (!historyListViewModel.myCallsOnly || !historyListViewModel.showMyCallsFilter)) {
+				historyListViewModel.setCallsFilter(missedOnly: false, mineOnly: false)
 			}
 			
 			callLogsFilterTab(title: "history_list_filter_missed", isSelected: historyListViewModel.missedCallsOnly) {

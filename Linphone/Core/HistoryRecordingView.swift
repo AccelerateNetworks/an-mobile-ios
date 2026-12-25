@@ -19,7 +19,7 @@ struct HistoryRecordingButton: View {
 	@State private var showSheet = false
 
 	var body: some View {
-		if let flags = store.flags(for: refKey) {
+		if let flags = store.flags(for: refKey), flags.hasMedia {
 			Image(flags.recording ? "waveform" : "file-text")
 				.renderingMode(.template)
 				.resizable()

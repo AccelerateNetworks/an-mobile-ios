@@ -637,6 +637,7 @@
 "assistant_forgotten_password_title" = "Zapomenuté heslo";
 "assistant_forgotten_password_subtitle" = "Zvolte způsob obnovy svého účtu.";
 "history_list_filter_all" = "Všechny hovory";
+"history_list_filter_mine" = "My calls";
 "history_list_filter_missed" = "Zmeškané";
 "settings_tunnel_title" = "Tunnel";
 "settings_tunnel_main_host_label" = "Host";

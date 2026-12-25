@@ -33,6 +33,10 @@ class HistoryListViewModel: ObservableObject {
 	
 	@Published var callLogsFilter = ""
 	@Published var missedCallsOnly = false
+	/// "My calls" (default when the PBX history sync is on): hides imported ring group and queue calls this
+	/// extension was not on. Missed applies it too.
+	@Published var myCallsOnly = true
+	@Published var showMyCallsFilter = false
 	
 	@Published var selectedCall: HistoryModel?
 	
@@ -196,16 +200,33 @@ class HistoryListViewModel: ObservableObject {
 	}
 	
 	func setMissedCallsOnly(_ missedOnly: Bool) {
-		guard missedCallsOnly != missedOnly else { return }
+		setCallsFilter(missedOnly: missedOnly, mineOnly: missedOnly ? true : myCallsOnly)
+	}
+	
+	func setCallsFilter(missedOnly: Bool, mineOnly: Bool) {
+		guard missedCallsOnly != missedOnly || myCallsOnly != mineOnly else { return }
 		missedCallsOnly = missedOnly
+		myCallsOnly = mineOnly
 		applyCallLogsFilters()
+	}
+	
+	func refreshMyCallsFilterVisibility() {
+		coreContext.doOnCoreQueue { core in
+			let on = HistorySync.isConfigured(core: core)
+			DispatchQueue.main.async {
+				self.showMyCallsFilter = on
+			}
+		}
 	}
 	
 	func applyCallLogsFilters() {
 		let filter = callLogsFilter.lowercased()
 		let missedOnly = missedCallsOnly
+		let mineOnly = myCallsOnly
+		let store = HistoryRecordingStore.shared
 		callLogs = callLogsTmp.filter { callLog in
-			(!missedOnly || callLog.isMissed) && (filter.isEmpty || callLog.addressName.lowercased().contains(filter))
+			(!missedOnly || callLog.isMissed) && (filter.isEmpty || callLog.addressName.lowercased().contains(filter)) &&
+				!(mineOnly && store.isNotMine(callId: callLog.callLogId, refKey: callLog.refKey))
 		}
 	}
 	

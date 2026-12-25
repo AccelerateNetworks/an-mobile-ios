@@ -103,6 +103,7 @@
 "help_troubleshooting_title" = "Sorun giderme";
 "history_call_start_title" = "Yeni çağrı";
 "history_list_filter_all" = "Tümü";
+"history_list_filter_mine" = "My calls";
 "history_list_filter_missed" = "Cevapsız";
 "Interoperable" = "Birlikte çalışabilir";
 "list_filter_no_result_found" = "Sonuç bulunamadı…";

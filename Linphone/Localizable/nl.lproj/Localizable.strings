@@ -494,6 +494,7 @@
 "Voicemail" = "Voicemail";
 "conversation_info_leave_chatroom_confirm" = "Verlaten";
 "history_list_filter_all" = "Alle oproepen";
+"history_list_filter_mine" = "My calls";
 "history_list_filter_missed" = "Gemist";
 "settings_tunnel_title" = "Tunnel";
 "settings_tunnel_main_host_label" = "Host";

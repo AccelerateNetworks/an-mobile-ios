@@ -83,13 +83,36 @@ struct HistoryCallItem: Decodable {
 	let duration: Int?
 	let hasRecording: Bool?
 	let hasTranscript: Bool?
+	/// false: a ring group or queue call this extension was not on (it rang here, or would have)
+	let mine: Bool?
+	/// recorded, transcript not written yet: asked again with action=flags
+	let transcriptPending: Bool?
 
 	enum CodingKeys: String, CodingKey {
-		case id, direction, status, start, answer, duration
+		case id, direction, status, start, answer, duration, mine
 		case remoteNumber = "remote_number"
 		case hasRecording = "has_recording"
 		case hasTranscript = "has_transcript"
+		case transcriptPending = "transcript_pending"
 	}
+}
+
+struct HistoryFlagsItem: Decodable {
+	let id: String
+	let hasRecording: Bool?
+	let hasTranscript: Bool?
+	let transcriptPending: Bool?
+
+	enum CodingKeys: String, CodingKey {
+		case id
+		case hasRecording = "has_recording"
+		case hasTranscript = "has_transcript"
+		case transcriptPending = "transcript_pending"
+	}
+}
+
+struct HistoryFlagsAnswer: Decodable {
+	let items: [HistoryFlagsItem]
 }
 
 struct HistoryTextItem: Decodable {
@@ -143,13 +166,34 @@ struct HistorySyncResult {
 	}
 }
 
-/// PBX ids of calls with a recording or transcript (CallLog.refKey = PBX id), kept between launches.
+/// Per PBX call id (CallLog.refKey): recording, transcript, transcript still pending, and whether the call
+/// was this extension's own. Kept between launches. Main queue only.
 final class HistoryRecordingStore: ObservableObject {
 	static let shared = HistoryRecordingStore()
 
 	struct Flags: Codable, Equatable {
 		let recording: Bool
 		let transcript: Bool
+		var notMine: Bool = false
+		var pending: Bool = false
+
+		init(recording: Bool, transcript: Bool, notMine: Bool = false, pending: Bool = false) {
+			self.recording = recording
+			self.transcript = transcript
+			self.notMine = notMine
+			self.pending = pending
+		}
+
+		// files written before notMine/pending existed decode with both false
+		init(from decoder: Decoder) throws {
+			let c = try decoder.container(keyedBy: CodingKeys.self)
+			recording = try c.decodeIfPresent(Bool.self, forKey: .recording) ?? false
+			transcript = try c.decodeIfPresent(Bool.self, forKey: .transcript) ?? false
+			notMine = try c.decodeIfPresent(Bool.self, forKey: .notMine) ?? false
+			pending = try c.decodeIfPresent(Bool.self, forKey: .pending) ?? false
+		}
+
+		var hasMedia: Bool { recording || transcript }
 	}
 
 	@Published private(set) var flags: [String: Flags] = [:]
@@ -164,6 +208,7 @@ final class HistoryRecordingStore: ObservableObject {
 		   let decoded = try? JSONDecoder().decode([String: Flags].self, from: data) {
 			flags = decoded
 		}
+		updatePendingSnapshot()
 	}
 
 	func flags(for refKey: String?) -> Flags? {
@@ -171,10 +216,34 @@ final class HistoryRecordingStore: ObservableObject {
 		return flags[refKey]
 	}
 
+	/// An imported call (call id "pbx:...") the PBX marked as not this extension's own. Live calls rang this phone: always mine.
+	func isNotMine(callId: String, refKey: String) -> Bool {
+		guard callId.hasPrefix("pbx:"), !refKey.isEmpty else { return false }
+		return flags[refKey]?.notMine == true
+	}
+
+	// ids waiting for a transcript, readable from any queue (the sync starts on whichever queue triggered it)
+	private let pendingLock = NSLock()
+	private var pendingSnapshot: [String] = []
+
+	func pendingIds(limit: Int = 100) -> [String] {
+		pendingLock.lock()
+		defer { pendingLock.unlock() }
+		return Array(pendingSnapshot.prefix(limit))
+	}
+
+	private func updatePendingSnapshot() {
+		let ids = flags.filter { $0.value.pending }.map { $0.key }
+		pendingLock.lock()
+		pendingSnapshot = ids
+		pendingLock.unlock()
+	}
+
 	/// Main queue only.
 	func merge(_ new: [String: Flags]) {
 		guard !new.isEmpty else { return }
 		flags.merge(new) { _, latest in latest }
+		updatePendingSnapshot()
 		let snapshot = flags
 		DispatchQueue.global(qos: .utility).async {
 			let url = HistoryRecordingStore.fileUrl
@@ -241,6 +310,8 @@ final class HistorySync {
 			DispatchQueue.main.async { completion?(result) }
 		}
 
+		let pendingIds = HistoryRecordingStore.shared.pendingIds()
+
 		CoreContext.shared.doOnCoreQueue { core in
 			guard let config = HistoryApiConfig.from(core: core) else {
 				finish(nil)
@@ -261,6 +332,8 @@ final class HistorySync {
 					HistorySync.logFailure(error)
 					finish(.failure(error))
 				case .success(let calls):
+					let fetchedIds = Set(calls.items.map { $0.id })
+					self.refreshFlags(config: config, ids: pendingIds.filter { !fetchedIds.contains($0) })
 					self.fetchAll(config: config, action: "texts", type: HistoryTextItem.self, cursor: textsCursor, days: days) { textsResult in
 						switch textsResult {
 						case .failure(let error):
@@ -275,6 +348,34 @@ final class HistorySync {
 				}
 			}
 		}
+	}
+
+	/// Transcripts are written minutes after the call, after the cursor passed it: re-read the flags of calls
+	/// still waiting for one. Failures only log; the next sync asks again.
+	private func refreshFlags(config: HistoryApiConfig, ids: [String]) {
+		guard !ids.isEmpty,
+			  let req = config.request([URLQueryItem(name: "action", value: "flags"), URLQueryItem(name: "ids", value: ids.prefix(100).joined(separator: ","))]) else { return }
+		session.dataTask(with: req) { data, response, error in
+			guard HistorySync.check(response, error) == nil, let data,
+				  let answer = try? JSONDecoder().decode(HistoryFlagsAnswer.self, from: data) else {
+				Log.warn("\(HistorySync.TAG) Flags refresh failed, will ask again on the next sync")
+				return
+			}
+			let byId = Dictionary(answer.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+			DispatchQueue.main.async {
+				let store = HistoryRecordingStore.shared
+				var updated: [String: HistoryRecordingStore.Flags] = [:]
+				for id in ids {
+					let old = store.flags(for: id)
+					let f = byId[id]
+					// left out = no longer in scope: stop asking
+					updated[id] = HistoryRecordingStore.Flags(recording: f?.hasRecording == true, transcript: f?.hasTranscript == true,
+															  notMine: old?.notMine ?? false, pending: f?.transcriptPending == true)
+				}
+				store.merge(updated)
+				Log.info("\(HistorySync.TAG) Re-read flags of \(ids.count) call(s) waiting for a transcript, \(answer.items.filter { $0.hasTranscript == true }.count) now have one")
+			}
+		}.resume()
 	}
 
 	private static func logFailure(_ error: HistorySyncError) {
@@ -425,8 +526,9 @@ final class HistorySync {
 			}
 
 			for item in calls.items.sorted(by: { $0.start < $1.start }) {
-				if item.hasRecording == true || item.hasTranscript == true {
-					recordingFlags[item.id] = HistoryRecordingStore.Flags(recording: item.hasRecording == true, transcript: item.hasTranscript == true)
+				if item.hasRecording == true || item.hasTranscript == true || item.mine == false || item.transcriptPending == true {
+					recordingFlags[item.id] = HistoryRecordingStore.Flags(recording: item.hasRecording == true, transcript: item.hasTranscript == true,
+																		  notMine: item.mine == false, pending: item.transcriptPending == true)
 				}
 				guard let remote = HistorySync.remoteCallAddress(core: core, account: account, number: item.remoteNumber) else {
 					Log.warn("\(HistorySync.TAG) Call [\(item.id)] has no usable remote number, skipped")
@@ -537,11 +639,13 @@ final class HistorySync {
 	}
 
 	/// Downloads one recording into the caches directory. AVAudioPlayer plays wav, mp3 and mp4/m4a; the PBX
-	/// often stores ogg (Opus/Vorbis), which iOS cannot play: that is reported as unsupportedFormat.
+	/// often stores ogg (Opus/Vorbis), which iOS cannot play, so fmt=m4a asks the PBX to convert those to AAC
+	/// (other formats come back unchanged). Anything else is still reported as unsupportedFormat.
 	/// completion runs on a URLSession queue.
 	func recording(id: String, _ completion: @escaping (Result<URL, MediaError>) -> Void) {
 		config { config in
-			guard let config, let req = config.request([URLQueryItem(name: "action", value: "recording"), URLQueryItem(name: "id", value: id)]) else {
+			guard let config, let req = config.request([URLQueryItem(name: "action", value: "recording"), URLQueryItem(name: "id", value: id),
+														URLQueryItem(name: "fmt", value: "m4a")]) else {
 				completion(.failure(.notConfigured))
 				return
 			}

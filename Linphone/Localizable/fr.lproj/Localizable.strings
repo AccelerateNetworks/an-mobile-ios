@@ -390,6 +390,7 @@
 "history_list_empty_with_filter_history" = "Aucune entrée ne correspond à votre recherche";
 "history_list_empty_missed_history" = "Aucun appel manqué…";
 "history_list_filter_all" = "Tous les appels";
+"history_list_filter_mine" = "Mes appels";
 "history_list_filter_missed" = "Manqués";
 "history_title" = "Historique d’appel";
 "IM_MSG" = "Vous avez reçu un message";
