@@ -197,7 +197,7 @@ final class ContactsManager: ObservableObject {
 										dispatchGroup.leave()
 									}
 							} else {
-								let image = self.textToImage(firstName: contact.givenName, lastName: contact.familyName)
+								let image = self.textToImage(firstName: contact.givenName, lastName: contact.familyName, organization: contact.organizationName)
 								self.saveImage(
 									image: image,
 									name: contact.givenName + contact.familyName,
@@ -230,15 +230,22 @@ final class ContactsManager: ObservableObject {
 	}
 	
 	func textToImage(firstName: String?, lastName: String?, organization: String? = nil) -> UIImage {
-		let firstParts = firstName?
-			.split(separator: " ")
-			.map(String.init) ?? []
+		// Initials come from letters only: a bare phone number like "(206) 818-0879" or "+12068180879"
+		// has none ("(8" and "+" are not initials) and gets the default silhouette instead.
+		func letterWords(_ text: String?) -> [String] {
+			return (text ?? "")
+				.split(whereSeparator: { $0.isWhitespace })
+				.map { String($0.filter { $0.isLetter }) }
+				.filter { !$0.isEmpty }
+		}
+		let firstParts = letterWords(firstName)
+		let lastParts = letterWords(lastName)
 
 		let firstInitial = firstParts.first?.first.map(String.init) ?? ""
 		let secondInitial = firstParts.count > 1 ? firstParts[1].first.map(String.init) ?? "" : ""
 
-		let lastInitial = lastName?.first.map(String.init) ?? ""
-		let organizationInitial = organization?.split(separator: " ").first?.first.map(String.init) ?? ""
+		let lastInitial = lastParts.first?.first.map(String.init) ?? ""
+		let organizationInitial = letterWords(organization).first?.first.map(String.init) ?? ""
 
 		let textToDisplay: String
 
@@ -250,6 +257,10 @@ final class ContactsManager: ObservableObject {
 			textToDisplay = lastInitial.uppercased()
 		} else {
 			textToDisplay = organizationInitial.uppercased()
+		}
+
+		if textToDisplay.isEmpty, let silhouette = UIImage(named: "profil-picture-default") {
+			return silhouette
 		}
 
 		let size = CGSize(width: 200, height: 200)
@@ -384,7 +395,9 @@ final class ContactsManager: ObservableObject {
 				friend.phoneNumbersWithLabel.forEach { friend.removePhoneNumberWithLabel(phoneNumber: $0) }
 				for phone in contact.phoneNumbers {
 					do {
-						let labelDrop = String(phone.numLabel.dropFirst(4).dropLast(4))
+						// system labels come wrapped as "_$!<Mobile>!$_"; a custom label like "Front Desk" is used as is
+						let labelDrop = phone.numLabel.hasPrefix("_$!<") && phone.numLabel.hasSuffix(">!$_")
+							? String(phone.numLabel.dropFirst(4).dropLast(4)) : phone.numLabel
 						let phoneNumber = try Factory.Instance.createFriendPhoneNumber(phoneNumber: phone.num, label: labelDrop)
 						friend.addPhoneNumberWithLabel(phoneNumber: phoneNumber)
 					} catch {

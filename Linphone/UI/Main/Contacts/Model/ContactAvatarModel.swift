@@ -261,7 +261,7 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 					if address.displayName != nil {
 						name = address.displayName!
 					} else if address.username != nil {
-						name = address.username!
+						name = PhoneNumberDisplayFormatter.formatForDisplay(address.username!)
 					} else {
 						name = LinphoneUtils.stripSipScheme(address.asStringUriOnly())
 					}
@@ -272,7 +272,7 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 				if address.displayName != nil {
 					name = address.displayName!
 				} else if address.username != nil {
-					name = address.username!
+					name = PhoneNumberDisplayFormatter.formatForDisplay(address.username!)
 				} else {
 					name = LinphoneUtils.stripSipScheme(address.asStringUriOnly())
 				}

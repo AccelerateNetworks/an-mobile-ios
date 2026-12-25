@@ -321,7 +321,7 @@ struct ConversationRow: View {
 					if conversation.unreadMessagesCount > 0 {
 						HStack {
 							Text(
-								conversation.unreadMessagesCount < 99
+								conversation.unreadMessagesCount <= 99
 								? String(conversation.unreadMessagesCount)
 								: "99+"
 							)
@@ -329,7 +329,8 @@ struct ConversationRow: View {
 							.default_text_style(styleSize: 10)
 							.lineLimit(1)
 						}
-						.frame(width: 18, height: 18)
+						.padding(.horizontal, 3)
+						.frame(minWidth: 18, minHeight: 18)
 						.background(Color.redDanger500)
 						.cornerRadius(50)
 					}
@@ -339,7 +340,7 @@ struct ConversationRow: View {
 			}
 			.padding(.trailing, 10)
 		}
-		.frame(height: 50)
+		.frame(minHeight: 50)
 		.buttonStyle(.borderless)
 		.listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
 		.listRowSeparator(.hidden)

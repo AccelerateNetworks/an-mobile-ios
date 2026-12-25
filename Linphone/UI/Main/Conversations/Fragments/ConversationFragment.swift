@@ -414,7 +414,7 @@ struct ConversationFragment: View {
 									isShowInfoConversationFragment = true
 								}
 							}
-							.padding(.vertical, 10)
+							.padding(.vertical, 4)
 							
 							Spacer()
 							
@@ -568,7 +568,7 @@ struct ConversationFragment: View {
 							}
 						}
 						.frame(maxWidth: .infinity)
-						.frame(height: 50)
+						.frame(minHeight: 50)
 						.padding(.horizontal)
 						.padding(.bottom, 4)
 						.background(.white)
@@ -630,7 +630,7 @@ struct ConversationFragment: View {
 							
 						}
 						.frame(maxWidth: .infinity)
-						.frame(height: 50)
+						.frame(minHeight: 50)
 						.padding(.horizontal)
 						.padding(.bottom, 4)
 						.background(.white)

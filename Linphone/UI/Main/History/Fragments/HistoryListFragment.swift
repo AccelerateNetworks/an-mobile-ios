@@ -319,7 +319,7 @@ struct HistoryRow: View {
 				}
 			}
 		}
-		.frame(height: 50)
+		.frame(minHeight: 50)
 		.buttonStyle(.borderless)
 		.listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
 		.listRowSeparator(.hidden)

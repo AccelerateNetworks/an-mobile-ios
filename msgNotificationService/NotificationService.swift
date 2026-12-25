@@ -280,7 +280,7 @@ class NotificationService: UNNotificationServiceExtension {
         } else if message.isConferenceInvitationCancellation {
             content =  String(localized: "message_meeting_invitation_cancelled_notification")
         } else {
-            content = message.isText ? message.textContent! : "🗻"
+            content = message.isText ? message.textContent! : "📎 Attachment"
         }
         
         let fromAddr = message.fromAddr?.username
@@ -292,7 +292,7 @@ class NotificationService: UNNotificationServiceExtension {
         if let fromDisplayName = message.fromAddr?.asStringUriOnly().getDisplayNameFromSipAddress(lc: lc!) {
             from = fromDisplayName
         } else {
-            from = fromAddr!
+            from = NotificationService.formatNumber(fromAddr ?? "")
         }
         
         var msgData = MsgData(from: fromAddr, body: "", subtitle: "", callId: callId, localAddr: localUri, peerAddr: peerUri)
@@ -414,3 +414,26 @@ class NotificationService: UNNotificationServiceExtension {
 }
 
 // swiftlint:enable identifier_name
+
+extension NotificationService {
+    /// "+12068180879" or "2068180879" -> "(206) 818-0879", as the app shows numbers; anything else unchanged.
+    /// (The app's PhoneNumberDisplayFormatter is not part of this extension's target.)
+    static func formatNumber(_ raw: String) -> String {
+        let digits = raw.filter { $0.isNumber }
+        let national: String
+        if digits.count == 11 && digits.hasPrefix("1") {
+            national = String(digits.dropFirst())
+        } else if digits.count == 10 {
+            national = digits
+        } else {
+            return raw
+        }
+        let chars = Array(national)
+        guard raw.allSatisfy({ $0.isNumber || "+-() .".contains($0) }),
+              let npa = chars[0].wholeNumberValue, npa >= 2,
+              let nxx = chars[3].wholeNumberValue, nxx >= 2 else {
+            return raw
+        }
+        return "(\(String(chars[0...2]))) \(String(chars[3...5]))-\(String(chars[6...9]))"
+    }
+}

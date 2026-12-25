@@ -147,7 +147,7 @@ struct ContentView: View {
 						
 					}
 					.frame(maxWidth: .infinity)
-					.frame(height: 40)
+					.frame(minHeight: 40)
 					.padding(.horizontal, 10)
 					.background(Color.redDanger500)
 				}
@@ -188,7 +188,7 @@ struct ContentView: View {
 						
 					}
 					.frame(maxWidth: .infinity)
-					.frame(height: 40)
+					.frame(minHeight: 40)
 					.padding(.horizontal, 10)
 					.background(Color.gray)
 				}
@@ -269,7 +269,7 @@ struct ContentView: View {
 						
 					}
 					.frame(maxWidth: .infinity)
-					.frame(height: 40)
+					.frame(minHeight: 40)
 					.padding(.horizontal, 10)
 					.background(Color.gray)
 					.onTapGesture {
@@ -317,7 +317,7 @@ struct ContentView: View {
 						
 					}
 					.frame(maxWidth: .infinity)
-					.frame(height: 40)
+					.frame(minHeight: 40)
 					.padding(.horizontal, 10)
 					.background(Color.gray)
 				}
@@ -348,7 +348,7 @@ struct ContentView: View {
 						}
 					}
 					.frame(maxWidth: .infinity)
-					.frame(height: 40)
+					.frame(minHeight: 40)
 					.padding(.horizontal, 10)
 					.background(Color.greenSuccess500)
 					.onTapGesture {
@@ -401,7 +401,7 @@ struct ContentView: View {
 												VStack {
 													HStack {
 														Text(
-                                                            SharedMainViewModel.shared.missedCallsCount < 99
+                                                            SharedMainViewModel.shared.missedCallsCount <= 99
 															? String(SharedMainViewModel.shared.missedCallsCount)
 															: "99+"
 														)
@@ -409,7 +409,8 @@ struct ContentView: View {
 														.default_text_style(styleSize: 10)
 														.lineLimit(1)
 													}
-													.frame(width: 18, height: 18)
+													.padding(.horizontal, 3)
+													.frame(minWidth: 18, minHeight: 18)
 													.background(Color.redDanger500)
 													.cornerRadius(50)
 												}
@@ -455,7 +456,7 @@ struct ContentView: View {
                                                     VStack {
                                                         HStack {
                                                             Text(
-                                                                SharedMainViewModel.shared.unreadMessages < 99
+                                                                SharedMainViewModel.shared.unreadMessages <= 99
                                                                 ? String(SharedMainViewModel.shared.unreadMessages)
                                                                 : "99+"
                                                             )
@@ -463,7 +464,8 @@ struct ContentView: View {
                                                             .default_text_style(styleSize: 10)
                                                             .lineLimit(1)
                                                         }
-                                                        .frame(width: 18, height: 18)
+                                                        .padding(.horizontal, 3)
+                                                        .frame(minWidth: 18, minHeight: 18)
                                                         .background(Color.redDanger500)
                                                         .cornerRadius(50)
                                                     }
@@ -1051,7 +1053,7 @@ struct ContentView: View {
 											VStack {
 												HStack {
 													Text(
-                                                        SharedMainViewModel.shared.missedCallsCount < 99
+                                                        SharedMainViewModel.shared.missedCallsCount <= 99
 														? String(SharedMainViewModel.shared.missedCallsCount)
 														: "99+"
 													)
@@ -1059,7 +1061,8 @@ struct ContentView: View {
 													.default_text_style(styleSize: 10)
 													.lineLimit(1)
 												}
-												.frame(width: 18, height: 18)
+												.padding(.horizontal, 3)
+												.frame(minWidth: 18, minHeight: 18)
 												.background(Color.redDanger500)
 												.cornerRadius(50)
 											}
@@ -1105,7 +1108,7 @@ struct ContentView: View {
                                                 VStack {
                                                     HStack {
                                                         Text(
-                                                            SharedMainViewModel.shared.unreadMessages < 99
+                                                            SharedMainViewModel.shared.unreadMessages <= 99
                                                             ? String(SharedMainViewModel.shared.unreadMessages)
                                                             : "99+"
                                                         )
@@ -1113,7 +1116,8 @@ struct ContentView: View {
                                                         .default_text_style(styleSize: 10)
                                                         .lineLimit(1)
                                                     }
-                                                    .frame(width: 18, height: 18)
+                                                    .padding(.horizontal, 3)
+                                                    .frame(minWidth: 18, minHeight: 18)
                                                     .background(Color.redDanger500)
                                                     .cornerRadius(50)
                                                 }

@@ -111,7 +111,10 @@ class TelecomManager: ObservableObject {
 
 		if TelecomManager.callKitEnabled(core: core) {// && !nextCallIsTransfer != true {
 			let uuid = UUID()
-			let name = addr?.asStringUriOnly() ?? "Unknown"
+			// What the iOS call screen and Phone > Recents show: the contact's name, else a formatted
+			// number, never "sip:+12068180879@domain"
+			let friendName = ContactsManager.shared.getFriendWithAddress(address: addr)?.name
+			let name = friendName ?? addr?.displayName ?? PhoneNumberDisplayFormatter.formatForDisplay(addr?.username ?? addr?.asStringUriOnly() ?? "Unknown")
 			let handle = ProviderDelegate.callKitHandle(for: addr?.asStringUriOnly() ?? "")
 			let startCallAction = CXStartCallAction(call: uuid, handle: handle)
 			let transaction = CXTransaction(action: startCallAction)
@@ -479,7 +482,7 @@ class TelecomManager: ObservableObject {
 							if remoteAddress.displayName != nil {
 								completion(remoteAddress.displayName!)
 							} else if remoteAddress.username != nil {
-								completion(remoteAddress.username!)
+								completion(PhoneNumberDisplayFormatter.formatForDisplay(remoteAddress.username!))
 							} else {
 								completion(LinphoneUtils.stripSipScheme(remoteAddress.asStringUriOnly()))
 							}
@@ -789,12 +792,7 @@ class TelecomManager: ObservableObject {
 				
 				// if core.callsNb == 0 {
 				self.incomingDisplayName(call: call) { displayNameResult in
-					var displayName = "Unknown"
-					if call.dir == .Incoming {
-						displayName = displayNameResult
-					} else { // if let addr = call.remoteAddress, let contactName = FastAddressBook.displayName(for: addr.getCobject) {
-						displayName = "TODOContactName"
-					}
+					let displayName = displayNameResult
 					// Still on the core queue here (#48): read and drive the core now, publish on main below
 					let noCallsLeft = core.callsNb == 0
 					var resumedRemainingCall = false
@@ -809,7 +807,7 @@ class TelecomManager: ObservableObject {
 						resumedRemainingCall = true
 					}
 					let callLogStatus = callLog?.status
-					let notifyMissedCall = callLog == nil || callLogStatus == .Missed || callLogStatus == .Aborted || callLogStatus == .EarlyAborted
+					let notifyMissedCall = call.dir == .Incoming && (callLog == nil || callLogStatus == .Missed || callLogStatus == .Aborted || callLogStatus == .EarlyAborted)
 
 					DispatchQueue.main.async {
 						if noCallsLeft {
