@@ -335,6 +335,8 @@ struct ConversationFragment: View {
 									.padding(.all, 10)
 									.padding(.top, 4)
 									.padding(.leading, -10)
+									.accessibilityLabel(Text("Back"))
+									.accessibilityAddTraits(.isButton)
 									.onTapGesture {
 										withAnimation {
 											if isShowConversationFragment {
@@ -371,6 +373,7 @@ struct ConversationFragment: View {
 												.resizable()
 												.foregroundStyle(Color.orangeMain500)
 												.frame(width: 16, height: 16, alignment: .trailing)
+												.accessibilityLabel(Text("Muted"))
 										}
 										
 										if conversationViewModel.ephemeralTime != NSLocalizedString("conversation_ephemeral_messages_duration_disabled", comment: "") {
@@ -379,6 +382,7 @@ struct ConversationFragment: View {
 												.resizable()
 												.foregroundStyle(Color.orangeMain500)
 												.frame(width: 16, height: 16, alignment: .trailing)
+												.accessibilityHidden(true)
 											
 											Text(conversationViewModel.ephemeralTime)
 												.default_text_style(styleSize: 12)
@@ -395,6 +399,7 @@ struct ConversationFragment: View {
 													.resizable()
 													.foregroundStyle(Color.orangeWarning600)
 													.frame(width: 16, height: 16, alignment: .trailing)
+													.accessibilityHidden(true)
 												
 												Text("conversation_warning_disabled_because_not_secured_title")
 													.foregroundStyle(Color.orangeWarning600)
@@ -409,6 +414,7 @@ struct ConversationFragment: View {
 								}
 							}
 							.background(.white)
+							.accessibilityAddTraits(.isButton)
 							.onTapGesture {
 								withAnimation {
 									isShowInfoConversationFragment = true
@@ -433,6 +439,7 @@ struct ConversationFragment: View {
 										.resizable()
 										.foregroundStyle(Color.grayMain2c500)
 										.frame(width: 25, height: 25, alignment: .leading)
+										.accessibilityLabel(Text(String(localized: "contact_call_action")))
 										.padding(.all, 10)
 										.padding(.top, 4)
 								}
@@ -556,6 +563,7 @@ struct ConversationFragment: View {
 									.resizable()
 									.foregroundStyle(Color.grayMain2c500)
 									.frame(width: 25, height: 25, alignment: .leading)
+									.accessibilityLabel(Text("More options"))
 									.padding(.all, 10)
 									.padding(.top, 4)
 									.onChange(of: isMuted) { _ in }
@@ -582,6 +590,8 @@ struct ConversationFragment: View {
 								.padding(.all, 10)
 								.padding(.top, 4)
 								.padding(.leading, -10)
+								.accessibilityLabel(Text("Back"))
+								.accessibilityAddTraits(.isButton)
 								.onTapGesture {
 									searchText = ""
 									conversationViewModel.searchText = ""
@@ -610,6 +620,7 @@ struct ConversationFragment: View {
 									.resizable()
 									.foregroundStyle(searchText.isEmpty ? Color.grayMain2c300 : Color.grayMain2c500)
 									.frame(width: 25, height: 25, alignment: .leading)
+									.accessibilityLabel(Text("Previous result"))
 									.padding(.all, 10)
 									.padding(.top, 4)
 							}
@@ -623,6 +634,7 @@ struct ConversationFragment: View {
 									.resizable()
 									.foregroundStyle((searchText.isEmpty || !conversationViewModel.canSearchDown) ? Color.grayMain2c300 : Color.grayMain2c500)
 									.frame(width: 25, height: 25, alignment: .leading)
+									.accessibilityLabel(Text("Next result"))
 									.padding(.all, 10)
 									.padding(.top, 4)
 							}
@@ -723,6 +735,7 @@ struct ConversationFragment: View {
 												.background(Color.orangeMain500)
 												.clipShape(Circle())
 												.shadow(color: .black.opacity(0.2), radius: 4)
+												.accessibilityLabel(Text("Scroll to bottom"))
 											
 											if conversationViewModel.displayedConversationUnreadMessagesCount > 0 {
 												VStack {
@@ -820,6 +833,7 @@ struct ConversationFragment: View {
 										Image("x")
 											.resizable()
 											.frame(width: 30, height: 30, alignment: .leading)
+											.accessibilityLabel(Text("Cancel reply"))
 											.padding(.all, 10)
 									})
 								}
@@ -857,6 +871,7 @@ struct ConversationFragment: View {
 										Image("x")
 											.resizable()
 											.frame(width: 30, height: 30, alignment: .leading)
+											.accessibilityLabel(Text("Cancel editing"))
 											.padding(.all, 10)
 									})
 								}
@@ -983,6 +998,7 @@ struct ConversationFragment: View {
 											Image("x")
 												.resizable()
 												.frame(width: 30, height: 30, alignment: .leading)
+												.accessibilityLabel(Text("Remove all attachments"))
 												.padding(.all, 10)
 										})
 									}
@@ -1122,6 +1138,7 @@ struct ConversationFragment: View {
 										Image("x")
 											.resizable()
 											.frame(width: 24, height: 24)
+											.accessibilityLabel(Text("Close"))
 											.padding(10)
 									}
 								}
@@ -1141,6 +1158,7 @@ struct ConversationFragment: View {
 										.resizable()
 										.foregroundStyle(conversationViewModel.maxMediaCount <= conversationViewModel.mediasToSend.count || mediasIsLoading ? Color.grayMain2c300 : Color.grayMain2c500)
 										.frame(width: 28, height: 28, alignment: .leading)
+										.accessibilityLabel(Text(areFilePickersOpen ? "Close attachments" : "Attach file"))
 										.padding(.all, 6)
 										.padding(.top, 4)
 										.disabled(conversationViewModel.maxMediaCount <= conversationViewModel.mediasToSend.count || mediasIsLoading)
@@ -1194,6 +1212,7 @@ struct ConversationFragment: View {
 													.resizable()
 													.foregroundStyle(Color.grayMain2c500)
 													.frame(width: 28, height: 28, alignment: .leading)
+													.accessibilityLabel(Text("Record voice message"))
 													.padding(.all, 6)
 													.padding(.top, 4)
 											}
@@ -1217,6 +1236,7 @@ struct ConversationFragment: View {
 													.resizable()
 													.foregroundStyle(Color.orangeMain500)
 													.frame(width: 28, height: 28, alignment: .leading)
+													.accessibilityLabel(Text("Send"))
 													.padding(.all, 6)
 													.padding(.top, 4)
 													.rotationEffect(.degrees(45))
@@ -1239,6 +1259,7 @@ struct ConversationFragment: View {
 												.resizable()
 												.foregroundStyle(messageText.isEmpty ? Color.gray300 : Color.orangeMain500)
 												.frame(width: 28, height: 28, alignment: .leading)
+												.accessibilityLabel(Text("Send edited message"))
 												.padding(.all, 6)
 												.padding(.top, 4)
 										}
@@ -1348,6 +1369,7 @@ struct ConversationFragment: View {
 												.resizable()
 												.foregroundStyle(Color.grayMain2c500)
 												.frame(width: iconSize > 50 ? 55 : iconSize + 5, height: iconSize > 50 ? 55 : iconSize + 5, alignment: .leading)
+												.accessibilityLabel(Text("More reactions"))
 										}
 										.padding(.top, 3)
 										.padding(.leading, 2)
@@ -1912,6 +1934,7 @@ struct VoiceRecorderPlayer: View {
 							.resizable()
 							.foregroundStyle(Color.orangeMain500)
 							.frame(width: 25, height: 25)
+							.accessibilityLabel(Text("Cancel recording"))
 					}
 				)
 				.padding(10)
@@ -1959,6 +1982,7 @@ struct VoiceRecorderPlayer: View {
 									.resizable()
 									.foregroundStyle(Color.orangeMain500)
 									.frame(width: 20, height: 20)
+									.accessibilityLabel(Text(isRecording ? "Stop recording" : (isPlaying ? "Pause" : "Play")))
 							}
 						)
 						.padding(8)
@@ -1974,6 +1998,7 @@ struct VoiceRecorderPlayer: View {
 								 .resizable()
 								 .foregroundStyle(isRecording ? Color.redDanger500 : Color.orangeMain500)
 								 .frame(width: 18, height: 18)
+								 .accessibilityHidden(true)
 							}
 							
 							Text(Int(audioRecorder.recordingTime).convertDurationToString())
@@ -2000,6 +2025,7 @@ struct VoiceRecorderPlayer: View {
 						.resizable()
 						.foregroundStyle(Color.orangeMain500)
 						.frame(width: 28, height: 28, alignment: .leading)
+						.accessibilityLabel(Text("Send voice message"))
 						.padding(.all, 6)
 						.padding(.top, 4)
 						.rotationEffect(.degrees(45))

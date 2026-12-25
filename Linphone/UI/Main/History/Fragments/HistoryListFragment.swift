@@ -307,6 +307,8 @@ struct HistoryRow: View {
 						.foregroundStyle(Color.grayMain2c600)
 						.padding(.all, 10)
 						.padding(.trailing, 5)
+						.accessibilityLabel(Text(String(localized: "contact_call_action")))
+						.accessibilityAddTraits(.isButton)
 						.highPriorityGesture(
 							TapGesture()
 								.onEnded { _ in

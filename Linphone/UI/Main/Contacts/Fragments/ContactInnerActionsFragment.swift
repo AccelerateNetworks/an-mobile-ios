@@ -60,12 +60,14 @@ struct ContactInnerActionsFragment: View {
 					.resizable()
 					.foregroundStyle(Color.grayMain2c600)
 					.frame(width: 25, height: 25, alignment: .leading)
+					.accessibilityLabel(Text(informationIsOpen ? "Collapse" : "Expand"))
 					.padding(.all, 10)
 			}
 			.padding(.top, 30)
 			.padding(.bottom, 10)
 			.padding(.horizontal, 16)
 			.background(Color.gray100)
+			.accessibilityAddTraits(.isButton)
 			.onTapGesture {
 				withAnimation {
 					informationIsOpen.toggle()
@@ -97,12 +99,14 @@ struct ContactInnerActionsFragment: View {
 										.resizable()
 										.foregroundStyle(Color.grayMain2c600)
 										.frame(width: 25, height: 25)
+										.accessibilityLabel(Text(String(localized: "contact_call_action")))
 										.padding(.all, 10)
 								}
 								.padding(.vertical, 15)
 								.padding(.horizontal, 20)
 							}
 							.background(.white)
+							.accessibilityAddTraits(.isButton)
 							.onTapGesture {
 								CoreContext.shared.doOnCoreQueue { core in
 									do {
@@ -156,12 +160,14 @@ struct ContactInnerActionsFragment: View {
 									.resizable()
 									.foregroundStyle(Color.grayMain2c600)
 									.frame(width: 25, height: 25)
+									.accessibilityLabel(Text(String(localized: "contact_call_action")))
 									.padding(.all, 10)
 							}
 							.padding(.vertical, 15)
 							.padding(.horizontal, 20)
 						}
 						.background(.white)
+						.accessibilityAddTraits(.isButton)
 						.onTapGesture {
 							CoreContext.shared.doOnCoreQueue { core in
 								let address = LinphoneUtils.interpretUrl(core: core, url: contactAvatarModel.phoneNumbersWithLabel[index].phoneNumber)
@@ -246,11 +252,13 @@ struct ContactInnerActionsFragment: View {
 				.resizable()
 				.foregroundStyle(Color.grayMain2c600)
 				.frame(width: 25, height: 25, alignment: .leading)
+				.accessibilityLabel(Text(trustIsOpen ? "Collapse" : "Expand"))
 				.padding(.all, 10)
 		}
 		.padding(.vertical, 10)
 		.padding(.horizontal, 16)
 		.background(Color.gray100)
+		.accessibilityAddTraits(.isButton)
 		.onTapGesture {
 			withAnimation {
 				trustIsOpen.toggle()

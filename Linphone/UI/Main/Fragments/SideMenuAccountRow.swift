@@ -126,6 +126,7 @@ struct SideMenuAccountRow: View {
 								.padding(.top, 1)
 						}
 						.frame(width: 30, height: 30)
+						.accessibilityLabel(Text("Call voicemail"))
 					}
 					.highPriorityGesture(
 						TapGesture().onEnded {
@@ -161,6 +162,7 @@ struct SideMenuAccountRow: View {
 						.foregroundColor(Color.grayMain2c600)
 						.scaledToFit()
 						.frame(height: 25)
+						.accessibilityLabel(Text("Account settings"))
 				}
 				.frame(width: 30, height: 30)
 				.onTapGesture {

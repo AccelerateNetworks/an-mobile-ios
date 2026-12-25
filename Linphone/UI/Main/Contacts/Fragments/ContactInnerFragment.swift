@@ -72,6 +72,8 @@ struct ContactInnerFragment: View {
 									.padding(.all, 10)
 									.padding(.top, 2)
 									.padding(.leading, -10)
+									.accessibilityLabel(Text("Back"))
+									.accessibilityAddTraits(.isButton)
 									.onTapGesture {
 										withAnimation {
 											SharedMainViewModel.shared.displayedFriend = nil
@@ -91,6 +93,7 @@ struct ContactInnerFragment: View {
 											.resizable()
 											.foregroundStyle(Color.orangeMain500)
 											.frame(width: 25, height: 25, alignment: .leading)
+											.accessibilityLabel(Text("Edit contact"))
 											.padding(.all, 10)
 											.padding(.top, 2)
 									})
@@ -104,6 +107,7 @@ struct ContactInnerFragment: View {
 												.resizable()
 												.foregroundStyle(Color.orangeMain500)
 												.frame(width: 25, height: 25, alignment: .leading)
+												.accessibilityLabel(Text("Edit contact"))
 												.padding(.all, 10)
 												.padding(.top, 2)
 										}

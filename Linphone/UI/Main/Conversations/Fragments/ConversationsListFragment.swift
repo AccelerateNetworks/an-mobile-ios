@@ -290,6 +290,7 @@ struct ConversationRow: View {
 							.resizable()
 							.foregroundStyle(Color.orangeWarning600)
 							.frame(width: 16, height: 16, alignment: .trailing)
+							.accessibilityLabel(Text("Not encrypted"))
 					}
 					
 					if conversation.isEphemeral {
@@ -298,6 +299,7 @@ struct ConversationRow: View {
 							.resizable()
 							.foregroundStyle(Color.grayMain2c400)
 							.frame(width: 18, height: 18, alignment: .trailing)
+							.accessibilityLabel(Text("Ephemeral messages"))
 					}
 					
 					if conversation.isMuted {
@@ -306,6 +308,7 @@ struct ConversationRow: View {
 							.resizable()
 							.foregroundStyle(Color.grayMain2c400)
 							.frame(width: 18, height: 18, alignment: .trailing)
+							.accessibilityLabel(Text("Muted"))
 					}
 					
 					if !conversation.lastMessageText.isEmpty

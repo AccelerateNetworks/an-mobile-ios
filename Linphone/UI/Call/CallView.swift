@@ -302,6 +302,7 @@ struct CallView: View {
 									.foregroundStyle(.white)
 									.frame(width: 25, height: 25, alignment: .leading)
 									.padding(.all, 10)
+									.accessibilityLabel(Text("Back"))
 							}
 							
 							Text(callViewModel.displayName)
@@ -345,6 +346,7 @@ struct CallView: View {
 										.foregroundStyle(Color.orangeMain500)
 										.frame(width: 30, height: 30)
 										.padding(.all, 10)
+										.accessibilityLabel(Text(String(localized: "call_state_paused")))
 								}
 							} else {
 								if callViewModel.videoDisplayed {
@@ -357,6 +359,7 @@ struct CallView: View {
 											.foregroundStyle(.white)
 											.frame(width: 30, height: 30)
 											.padding(.horizontal)
+											.accessibilityLabel(Text("Switch camera"))
 									}
 								}
 								
@@ -369,6 +372,7 @@ struct CallView: View {
 										.foregroundStyle(.white)
 										.frame(width: 30, height: 30)
 										.padding(.all, 10)
+										.accessibilityLabel(Text("Call statistics"))
 								}
 							}
 						}
@@ -433,6 +437,7 @@ struct CallView: View {
 										.frame(width: 15, height: 15, alignment: .leading)
 										.padding(.leading, 50)
 										.padding(.top, 35)
+										.accessibilityHidden(true)
 								}
 								
 								Text(encryptionInfo.textKey)
@@ -442,6 +447,7 @@ struct CallView: View {
 								
 								Spacer()
 							}
+							.accessibilityAddTraits(.isButton)
 							.onTapGesture {
 								mediaEncryptedSheet = true
 							}
@@ -803,6 +809,7 @@ struct CallView: View {
 							.foregroundStyle(Color.redDanger500)
 							.frame(width: 32, height: 32)
 							.padding(10)
+							.accessibilityLabel(Text("Recording"))
 							.if(fullscreenVideo && !telecomManager.isPausedByRemote) { view in
 								view.padding(.top, 30)
 							}

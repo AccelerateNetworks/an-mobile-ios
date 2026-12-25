@@ -55,6 +55,7 @@ struct SideMenu: View {
 							.resizable()
 							.frame(width: 32, height: 32)
 							.padding(10)
+							.accessibilityHidden(true)
 						Text(Bundle.main.displayName)
 							.default_text_style_800(styleSize: 16)
 						Spacer()
@@ -64,6 +65,8 @@ struct SideMenu: View {
 							.foregroundStyle(Color.grayMain2c600)
 							.frame(width: 24, height: 24)
 							.padding(10)
+							.accessibilityLabel(Text("Close menu"))
+							.accessibilityAddTraits(.isButton)
 					}
 					.padding(.leading, 10)
 					.onTapGesture {
@@ -92,6 +95,7 @@ struct SideMenu: View {
 							.resizable()
 							.foregroundStyle(Color.orangeMain500)
 							.frame(width: 20, height: 20)
+							.accessibilityHidden(true)
 						
 						Text("drawer_menu_add_account")
 							.default_text_style_orange_600(styleSize: 20)
@@ -110,6 +114,7 @@ struct SideMenu: View {
 					.padding(.trailing, 16)
 					.padding(.bottom, 23)
 					.background()
+					.accessibilityAddTraits(.isButton)
 					.onTapGesture {
 						self.menuClose()
 						withAnimation {

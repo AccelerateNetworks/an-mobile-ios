@@ -68,6 +68,8 @@ struct RecoverAccountFragment: View {
 						.foregroundStyle(Color.grayMain2c500)
 						.frame(width: 25, height: 25)
 						.padding(.all, 10)
+						.accessibilityLabel(Text("Back"))
+						.accessibilityAddTraits(.isButton)
 						.onTapGesture {
 							withAnimation {
 								dismiss()

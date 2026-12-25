@@ -59,6 +59,8 @@ struct ParticipantsListFragment: View {
 							.padding(.all, 10)
 							.padding(.top, 2)
 							.padding(.leading, -10)
+							.accessibilityLabel(Text("Back"))
+							.accessibilityAddTraits(.isButton)
 							.onTapGesture {
 								delayColorDismiss()
 								withAnimation {

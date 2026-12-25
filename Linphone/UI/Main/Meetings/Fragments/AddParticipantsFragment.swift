@@ -64,6 +64,8 @@ struct AddParticipantsFragment: View {
 						.padding(.all, 10)
 						.padding(.top, 2)
 						.padding(.leading, -10)
+						.accessibilityLabel(Text("Back"))
+						.accessibilityAddTraits(.isButton)
 						.onTapGesture {
 							addParticipantsViewModel.reset()
 							

@@ -569,6 +569,15 @@ class CoreContext: ObservableObject {
 					DispatchQueue.main.async {
 						UIPasteboard.general.setValue(info, forPasteboardType: UTType.plainText.identifier)
 						ToastViewModel.shared.show("Success_send_logs")
+						// as Android and the 5.x builds do: open a mail to our feedback address with the log link
+						let subject = "\(Bundle.main.displayName) iOS logs"
+						var mail = URLComponents()
+						mail.scheme = "mailto"
+						mail.path = "feedback@acceleratenetworks.com"
+						mail.queryItems = [URLQueryItem(name: "subject", value: subject), URLQueryItem(name: "body", value: info)]
+						if let url = mail.url {
+							UIApplication.shared.open(url)
+						}
 					}
 				}
 			}, onAccountRegistrationStateChanged: { (core: Core, account: Account, state: RegistrationState, message: String) in

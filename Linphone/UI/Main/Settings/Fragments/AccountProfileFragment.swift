@@ -61,6 +61,8 @@ struct AccountProfileFragment: View {
 							.padding(.all, 10)
 							.padding(.top, 4)
 							.padding(.leading, -10)
+							.accessibilityLabel(Text("Back"))
+							.accessibilityAddTraits(.isButton)
 							.onTapGesture {
 								accountProfileViewModel.saveChangesWhenLeaving()
 								withAnimation {

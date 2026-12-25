@@ -57,6 +57,8 @@ struct HistoryContactFragment: View {
 							.padding(.all, 10)
 							.padding(.top, 2)
 							.padding(.leading, -10)
+							.accessibilityLabel(Text("Back"))
+							.accessibilityAddTraits(.isButton)
 							.onTapGesture {
 								withAnimation {
 									SharedMainViewModel.shared.displayedCall = nil
@@ -156,6 +158,7 @@ struct HistoryContactFragment: View {
 							.foregroundStyle(Color.orangeMain500)
 							.frame(width: 25, height: 25, alignment: .leading)
 							.padding(.all, 10)
+							.accessibilityLabel(Text("More options"))
 					}
 					.padding(.leading)
 					.onTapGesture {

@@ -31,6 +31,7 @@ struct SideMenuEntry: View {
 				.resizable()
 				.foregroundStyle(Color.grayMain2c500)
 				.frame(width: 20, height: 20)
+				.accessibilityHidden(true)
 			Text(NSLocalizedString(title, comment: title))
 				.default_text_style_600(styleSize: 13)
 				.padding(.leading, 4)
@@ -40,8 +41,10 @@ struct SideMenuEntry: View {
 				.resizable()
 				.foregroundStyle(Color.grayMain2c600)
 				.frame(width: 20, height: 20)
+				.accessibilityHidden(true)
 		}
 		.background()
+		.accessibilityAddTraits(.isButton)
 	}
 }
 

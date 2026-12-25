@@ -48,11 +48,13 @@ struct ContactsInnerFragment: View {
 							.resizable()
 							.foregroundStyle(Color.grayMain2c600)
 							.frame(width: 25, height: 25, alignment: .leading)
+							.accessibilityLabel(Text(isFavoriteOpen ? "Collapse favourites" : "Expand favourites"))
 							.padding(.all, 10)
 					}
 					.padding(.top, 10)
 					.padding(.horizontal, 16)
 					.background(.white)
+					.accessibilityAddTraits(.isButton)
 					.onTapGesture {
 						withAnimation {
 							isFavoriteOpen.toggle()

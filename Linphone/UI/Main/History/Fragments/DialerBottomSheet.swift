@@ -87,6 +87,7 @@ struct DialerBottomSheet: View {
 								.resizable()
 								.foregroundStyle(currentCall != nil ? .white : Color.grayMain2c500)
 								.frame(width: 32, height: 32)
+								.accessibilityLabel(Text("Delete digit"))
 							
 						}
 						.frame(width: 100, height: 60)
@@ -521,6 +522,7 @@ struct DialerBottomSheet: View {
 								.resizable()
 								.foregroundStyle(.white)
 								.frame(width: 32, height: 32)
+								.accessibilityLabel(Text(String(localized: "contact_call_action")))
 							
 						}
 						.frame(width: 100, height: 60)
@@ -536,6 +538,7 @@ struct DialerBottomSheet: View {
 							Image("backspace-fill")
 								.resizable()
 								.frame(width: 32, height: 32)
+								.accessibilityLabel(Text("Delete digit"))
 							
 						}
 						.frame(width: 100, height: 60)

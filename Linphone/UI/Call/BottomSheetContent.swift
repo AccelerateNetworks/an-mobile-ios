@@ -74,6 +74,7 @@ struct BottomSheetContent: View {
                         .foregroundStyle(.white)
                         .contentShape(Rectangle())
                         .padding(.top, 15)
+                        .accessibilityLabel(Text("More call controls"))
                 }
                 .padding(10)
                 
@@ -88,6 +89,7 @@ struct BottomSheetContent: View {
                             .resizable()
                             .foregroundStyle(.white)
                             .frame(width: 32, height: 32)
+                            .accessibilityLabel(Text(String(localized: "call_action_hang_up")))
                         
                     }
                     .frame(width: buttonSize == 60 ? 90 : 70, height: buttonSize)
@@ -115,6 +117,7 @@ struct BottomSheetContent: View {
                                 }
                             }
                             .buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+                            .accessibilityLabel(Text(callViewModel.videoDisplayed ? "Turn off camera" : "Turn on camera"))
                             .frame(width: buttonSize, height: buttonSize)
                             .background(Color.gray500)
                             .cornerRadius(40)
@@ -145,6 +148,7 @@ struct BottomSheetContent: View {
                         }
                     }
                     .buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+                    .accessibilityLabel(Text(callViewModel.micMutted ? "Unmute microphone" : "Mute microphone"))
                     .frame(width: buttonSize, height: buttonSize)
                     .background(callViewModel.micMutted ? Color.redDanger500 : Color.gray500)
                     .cornerRadius(40)
@@ -179,6 +183,7 @@ struct BottomSheetContent: View {
                             }
                         }
                         .buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+                        .accessibilityLabel(Text(String(localized: "call_audio_device_type_speaker")))
                         .frame(width: buttonSize, height: buttonSize)
                         .background(Color.gray500)
                         .cornerRadius(40)
@@ -229,6 +234,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "call_action_blind_transfer")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -263,6 +269,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "call_action_start_new_call")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -288,6 +295,7 @@ struct BottomSheetContent: View {
 											}
 										}
 										.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+										.accessibilityLabel(Text(String(localized: "conference_action_screen_sharing")))
 										.frame(width: buttonSize, height: buttonSize)
 										.background(Color.gray500)
 										.cornerRadius(40)
@@ -321,6 +329,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "conference_action_show_participants")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -355,6 +364,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "call_action_go_to_calls_list")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -408,6 +418,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "call_action_show_dialer")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -434,6 +445,7 @@ struct BottomSheetContent: View {
 											}
 										}
 										.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+										.accessibilityLabel(Text(String(localized: "call_action_change_layout")))
 										.frame(width: buttonSize, height: buttonSize)
 										.background(Color.gray500)
 										.cornerRadius(40)
@@ -488,6 +500,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "call_action_show_messages")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -515,6 +528,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: callViewModel.isPaused ? "call_action_resume_call" : "call_action_pause_call")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(callViewModel.isPaused ? Color.greenSuccess500 : Color.gray500)
 									.cornerRadius(40)
@@ -550,6 +564,7 @@ struct BottomSheetContent: View {
 											}
 										}
 										.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+										.accessibilityLabel(Text(String(localized: "call_action_record_call")))
 										.frame(width: buttonSize, height: buttonSize)
 										.background(callViewModel.isRecording ? Color.redDanger500 : Color.gray500)
 										.cornerRadius(40)
@@ -583,6 +598,7 @@ struct BottomSheetContent: View {
 											}
 										}
 										.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+										.accessibilityLabel(Text(String(localized: "call_action_record_call")))
 										.frame(width: buttonSize, height: buttonSize)
 										.background(Color.gray500)
 										.cornerRadius(40)
@@ -680,6 +696,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "call_action_blind_transfer")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -714,6 +731,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "call_action_start_new_call")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -740,6 +758,7 @@ struct BottomSheetContent: View {
 												}
 											}
 											.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+											.accessibilityLabel(Text(String(localized: "conference_action_screen_sharing")))
 											.frame(width: buttonSize, height: buttonSize)
 											.background(.white)
 											.cornerRadius(40)
@@ -774,6 +793,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "conference_action_show_participants")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -809,6 +829,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "call_action_go_to_calls_list")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -862,6 +883,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "call_action_show_dialer")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -887,6 +909,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "call_action_change_layout")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -931,6 +954,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: "call_action_show_messages")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(Color.gray500)
 									.cornerRadius(40)
@@ -958,6 +982,7 @@ struct BottomSheetContent: View {
 										}
 									}
 									.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+									.accessibilityLabel(Text(String(localized: callViewModel.isPaused ? "call_action_resume_call" : "call_action_pause_call")))
 									.frame(width: buttonSize, height: buttonSize)
 									.background(callViewModel.isPaused ? Color.greenSuccess500 : Color.gray500)
 									.cornerRadius(40)
@@ -993,6 +1018,7 @@ struct BottomSheetContent: View {
 											}
 										}
 										.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+										.accessibilityLabel(Text(String(localized: "call_action_record_call")))
 										.frame(width: buttonSize, height: buttonSize)
 										.background(callViewModel.isRecording ? Color.redDanger500 : Color.gray500)
 										.cornerRadius(40)
@@ -1026,6 +1052,7 @@ struct BottomSheetContent: View {
 											}
 										}
 										.buttonStyle(PressedButtonStyle(buttonSize: buttonSize))
+										.accessibilityLabel(Text(String(localized: "call_action_record_call")))
 										.frame(width: buttonSize, height: buttonSize)
 										.background(.white)
 										.cornerRadius(40)

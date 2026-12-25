@@ -112,6 +112,7 @@ struct ContentView: View {
 								.foregroundStyle(.white)
 								.frame(width: 26, height: 26)
 								.padding(.leading, 10)
+								.accessibilityHidden(true)
 							
 							
 							Text(String(localized: "default_account_disabled"))
@@ -123,6 +124,7 @@ struct ContentView: View {
 								.foregroundStyle(.white)
 								.frame(width: 26, height: 26)
 								.padding(.leading, 10)
+								.accessibilityHidden(true)
 							
 							
 							Text(String(localized: "connection_error_for_non_default_account"))
@@ -142,6 +144,7 @@ struct ContentView: View {
 									.foregroundStyle(.white)
 									.frame(width: 26, height: 26)
 									.padding(.trailing, 10)
+									.accessibilityLabel(Text("Dismiss"))
 							}
 						)
 						
@@ -160,6 +163,7 @@ struct ContentView: View {
 							.foregroundStyle(.white)
 							.frame(width: 26, height: 26)
 							.padding(.leading, 10)
+							.accessibilityHidden(true)
 						
 						if accountProfileViewModel.nonDefaultAccountNotificationsCount > 1 {
 							Text(String(format: String(localized: "pending_notification_for_other_accounts_multiple"), accountProfileViewModel.nonDefaultAccountNotificationsCount.description))
@@ -183,6 +187,7 @@ struct ContentView: View {
 									.foregroundStyle(.white)
 									.frame(width: 26, height: 26)
 									.padding(.trailing, 10)
+									.accessibilityLabel(Text("Dismiss"))
 							}
 						)
 						
@@ -241,6 +246,7 @@ struct ContentView: View {
 							.foregroundStyle(.white)
 							.frame(width: 26, height: 26)
 							.padding(.leading, 10)
+							.accessibilityHidden(true)
 						
 						if sharedMainViewModel.waitingMessageCount > 1 {
 							Text(String(format: String(localized: "mwi_messages_are_waiting_multiple"), sharedMainViewModel.waitingMessageCount.description))
@@ -264,6 +270,7 @@ struct ContentView: View {
 									.foregroundStyle(.white)
 									.frame(width: 26, height: 26)
 									.padding(.trailing, 10)
+									.accessibilityLabel(Text("Dismiss"))
 							}
 						)
 						
@@ -289,6 +296,7 @@ struct ContentView: View {
 							.foregroundStyle(.white)
 							.frame(width: 26, height: 26)
 							.padding(.leading, 10)
+							.accessibilityHidden(true)
 						
 						if sharedMainViewModel.fileUrlsToShare.count > 1 {
 							Text(String(format: String(localized: "conversations_files_waiting_to_be_shared_multiple"), sharedMainViewModel.fileUrlsToShare.count.description))
@@ -312,6 +320,7 @@ struct ContentView: View {
 									.foregroundStyle(.white)
 									.frame(width: 26, height: 26)
 									.padding(.trailing, 10)
+									.accessibilityLabel(Text("Dismiss"))
 							}
 						)
 						
@@ -330,6 +339,7 @@ struct ContentView: View {
 							.foregroundStyle(.white)
 							.frame(width: 26, height: 26)
 							.padding(.leading, 10)
+							.accessibilityHidden(true)
 						
 						if callViewModel.callsCounter > 1 {
 							Text(String(format: String(localized: "calls_count_label"), callViewModel.callsCounter.description))
@@ -351,6 +361,7 @@ struct ContentView: View {
 					.frame(minHeight: 40)
 					.padding(.horizontal, 10)
 					.background(Color.greenSuccess500)
+					.accessibilityAddTraits(.isButton)
 					.onTapGesture {
 						withAnimation {
 							telecomManager.callDisplayed = true
@@ -580,6 +591,7 @@ struct ContentView: View {
 														.foregroundStyle(.white)
 														.frame(width: 25, height: 25, alignment: .leading)
 														.padding(.all, 5)
+														.accessibilityLabel(Text("Open menu"))
 												}
 												.accessibilityIdentifier("main_side_menu_button")
 												
@@ -628,6 +640,8 @@ struct ContentView: View {
                                                             }
                                                         }
                                                         .id(imagePath)
+                                                        .accessibilityLabel(Text("Open menu"))
+                                                        .accessibilityAddTraits(.isButton)
                                                         .onTapGesture {
                                                             openMenu()
                                                         }
@@ -641,6 +655,8 @@ struct ContentView: View {
                                                         .aspectRatio(contentMode: .fill)
 														.frame(width: avatarSize, height: avatarSize)
 														.clipShape(Circle())
+														.accessibilityLabel(Text("Open menu"))
+														.accessibilityAddTraits(.isButton)
 														.onTapGesture {
 															openMenu()
 														}
@@ -666,6 +682,7 @@ struct ContentView: View {
 														.foregroundStyle(.white)
 														.frame(width: 25, height: 25, alignment: .leading)
 														.padding(.all, 10)
+														.accessibilityLabel(Text("Search"))
 												}
 												.padding(.trailing, sharedMainViewModel.indexView == 2 ? 10 : 0)
 												
@@ -713,6 +730,7 @@ struct ContentView: View {
 															.foregroundStyle(.white)
 															.frame(width: 25, height: 25, alignment: .leading)
 															.padding(.all, 10)
+															.accessibilityLabel(Text("Filter contacts"))
 													}
 													.padding(.trailing, 10)
 													.onTapGesture {
@@ -728,6 +746,7 @@ struct ContentView: View {
 															.foregroundStyle(.white)
 															.frame(width: 25, height: 25, alignment: .leading)
 															.padding(.all, 10)
+															.accessibilityLabel(Text("Delete all call history"))
 													}
 													.padding(.trailing, 10)
 												} else if sharedMainViewModel.indexView == 3 {
@@ -740,6 +759,7 @@ struct ContentView: View {
 															.foregroundStyle(.white)
 															.frame(width: 25, height: 25, alignment: .leading)
 															.padding(.all, 10)
+															.accessibilityLabel(Text("Scroll to today"))
 													}
 													.padding(.trailing, 10)
 												}
@@ -782,6 +802,7 @@ struct ContentView: View {
 														.frame(width: 25, height: 25, alignment: .leading)
 														.padding(.all, 10)
 														.padding(.leading, -10)
+														.accessibilityLabel(Text("Close search"))
 												}
 												
 												if #available(iOS 16.0, *) {
@@ -941,6 +962,7 @@ struct ContentView: View {
 														.foregroundStyle(.white)
 														.frame(width: 25, height: 25, alignment: .leading)
 														.padding(.all, 10)
+														.accessibilityLabel(Text("Clear search"))
 												}
 												.padding(.leading)
 											}

@@ -104,6 +104,8 @@ struct StartCallFragment: View {
 						.padding(.all, 10)
 						.padding(.top, 2)
 						.padding(.leading, -10)
+						.accessibilityLabel(Text("Back"))
+						.accessibilityAddTraits(.isButton)
 						.onTapGesture {
 							startCallViewModel.searchField = ""
 							magicSearch.currentFilter = ""
@@ -194,6 +196,7 @@ struct StartCallFragment: View {
 									.resizable()
 									.foregroundStyle(Color.grayMain2c500)
 									.frame(width: 25, height: 25)
+									.accessibilityHidden(true)
 							})
 							
 							Spacer()
@@ -219,6 +222,7 @@ struct StartCallFragment: View {
 										.resizable()
 										.foregroundStyle(Color.grayMain2c500)
 										.frame(width: 25, height: 25)
+										.accessibilityLabel(Text(!showingDialer ? "Show dialer" : "Show keyboard"))
 								})
 							} else {
 								Button(action: {
@@ -231,6 +235,7 @@ struct StartCallFragment: View {
 										.resizable()
 										.foregroundStyle(Color.grayMain2c500)
 										.frame(width: 25, height: 25)
+										.accessibilityLabel(Text("Clear search"))
 								})
 							}
 						}
@@ -259,6 +264,7 @@ struct StartCallFragment: View {
 										.resizable()
 										.foregroundStyle(.white)
 										.frame(width: 28, height: 28)
+										.accessibilityHidden(true)
 								}
 								.padding(10)
 								.background(Color.orangeMain500)
@@ -275,6 +281,7 @@ struct StartCallFragment: View {
 									.resizable()
 									.foregroundStyle(Color.grayMain2c500)
 									.frame(width: 25, height: 25, alignment: .leading)
+									.accessibilityHidden(true)
 							}
 						})
 						.padding(.vertical, 10)
