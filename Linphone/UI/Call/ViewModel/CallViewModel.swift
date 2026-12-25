@@ -969,6 +969,7 @@ class CallViewModel: ObservableObject {
 	}
 	
 	func acceptCall() {
+		let answerGen = telecomManager.markCallBecameActive()
 		withAnimation {
 			telecomManager.outgoingCallStarted = false
 			telecomManager.callInProgress = true
@@ -977,8 +978,10 @@ class CallViewModel: ObservableObject {
 		}
 		
 		coreContext.doOnCoreQueue { core in
-			if self.currentCall != nil {
-				self.telecomManager.acceptCall(core: core, call: self.currentCall!, hasVideo: false)
+			if let call = self.currentCall {
+				self.telecomManager.acceptCall(core: core, call: call, hasVideo: false)
+			} else if core.callsNb == 0 {
+				self.telecomManager.resetCallState(expectedGeneration: answerGen)
 			}
 		}
 		

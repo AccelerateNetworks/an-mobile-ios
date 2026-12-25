@@ -26,25 +26,26 @@ import AVFoundation
 import os
 import SwiftUI
 
-class CallInfo {
+struct CallInfo {
 	var callId: String = ""
 	var toAddr: Address?
 	var isOutgoing = false
 	var sasEnabled = false
+	var startedConnecting = false
 	var connected = false
-	var reason: Reason = Reason.None
 	var displayName: String?
 	var videoEnabled = false
 	var isConference = false
 	
 	static func newIncomingCallInfo(callId: String) -> CallInfo {
-		let callInfo = CallInfo()
+		var callInfo = CallInfo()
 		callInfo.callId = callId
 		return callInfo
 	}
 	
-	static func newOutgoingCallInfo(addr: Address, isSas: Bool, displayName: String, isVideo: Bool, isConference: Bool) -> CallInfo {
-		let callInfo = CallInfo()
+	static func newOutgoingCallInfo(addr: Address?, isSas: Bool, displayName: String, isVideo: Bool, isConference: Bool, callId: String = "") -> CallInfo {
+		var callInfo = CallInfo()
+		callInfo.callId = callId
 		callInfo.isOutgoing = true
 		callInfo.sasEnabled = isSas
 		callInfo.toAddr = addr
@@ -55,18 +56,347 @@ class CallInfo {
 	}
 }
 
+/// Outcome of resolving an outgoing call's SIP `callId` against `CallKitCallMirror`.
+enum OutgoingCallResolution: Equatable {
+	/// `callId` was already bound and `startedConnecting` was already reported.
+	case alreadyBound(UUID)
+	/// `callId` is bound to `uuid` and `startedConnecting` should now be reported to CallKit once.
+	case startedConnecting(UUID, displaced: UUID?)
+	/// No tracked CallKit call matches (e.g. an autonomous SIP REFER target before `referedFromCall` ends).
+	case untracked
+}
+
+/// Thread-safe, value-returning mirror of CallKit's active calls (#44).
+///
+/// `CXProviderDelegate` callbacks run on the main queue while `TelecomManager` and liblinphone
+/// callbacks run on the core queue. Keeping the backing maps `private` inside this dedicated type
+/// makes unlocked access from `ProviderDelegate`, its extensions, or `TelecomManager` a compile-time
+/// error, and returning value-type `CallInfo` snapshots eliminates unlocked `callId` reads.
+///
+/// User-dialed outgoing calls are paired by explicit `UUID` identity (carried from `CXStartCallAction`
+/// into `CallAppData.callKitUuid` during synchronous `inviteAddressWithParams`) rather than by a
+/// shared `""` sentinel or FIFO queue position. REFER-rekeyed UUIDs (`rekey(uuid, to: "")`) are kept
+/// in a separate list so a stale dial or stale REFER can never hijack an unrelated call.
+final class CallKitCallMirror {
+	private let lock = NSLock()
+	private var callInfos: [UUID: CallInfo] = [:]
+	/// Invariant: keys are always non-empty `callId` strings.
+	private var uuidsByCallId: [String: UUID] = [:]
+	/// User-dialed outgoing UUIDs awaiting binding to their SIP `callId`.
+	private var pendingDialedUuids: [UUID] = []
+	/// REFER-rekeyed UUIDs (`rekey(uuid, to: "")`) awaiting an autonomous outgoing REFER target call.
+	private var pendingReferredUuids: [UUID] = []
+
+	/// Tracks `uuid` with `info`. If `info.callId` is non-empty and already mapped to a different
+	/// UUID, that older UUID is evicted and returned so the caller can end it in CallKit outside the
+	/// lock. Note: CallKit displacement only reports the displaced UUID ended to CallKit (it does not
+	/// terminate a core call); this relies on liblinphone firing `.OutgoingInit` synchronously inside
+	/// `inviteAddressWithParams` on the core queue so a displaced duplicate UUID never owns a distinct
+	/// live core call.
+	@discardableResult
+	func track(uuid: UUID, info: CallInfo) -> UUID? {
+		lock.lock()
+		defer { lock.unlock() }
+
+		removeUuidMappingsLocked(uuid: uuid)
+		callInfos[uuid] = info
+
+		if info.callId.isEmpty {
+			if info.isOutgoing {
+				pendingDialedUuids.append(uuid)
+			}
+			return nil
+		}
+
+		let displaced = displaceLocked(callId: info.callId, keeping: uuid)
+		uuidsByCallId[info.callId] = uuid
+		return displaced
+	}
+
+	/// Resolves an outgoing SIP `callId` in `.OutgoingInit/.OutgoingProgress/.OutgoingRinging/.OutgoingEarlyMedia`:
+	/// 1. Checks `uuidsByCallId[callId]` FIRST so an already-bound call can never steal another call's pending UUID.
+	/// 2. If `preferredUuid` (stamped on `CallAppData.callKitUuid` by `CXStartCallAction`/`doCall`) is tracked,
+	///    binds that exact UUID to `callId` (immune to stale heads in `pendingDialedUuids`).
+	/// 3. Otherwise, only when `preferredUuid == nil` (autonomous SIP REFER target), pops the oldest
+	///    `pendingReferredUuids` entry and binds it to `callId`.
+	/// 4. Otherwise returns `.untracked`.
+	func resolveOutgoing(callId: String, preferredUuid: UUID?) -> OutgoingCallResolution {
+		guard !callId.isEmpty else { return .untracked }
+		lock.lock()
+		defer { lock.unlock() }
+
+		// 1. Already bound to this call-id: never steal another call's pending UUID.
+		if let existingUuid = uuidsByCallId[callId] {
+			if var info = callInfos[existingUuid], info.isOutgoing, !info.startedConnecting {
+				info.startedConnecting = true
+				callInfos[existingUuid] = info
+				return .startedConnecting(existingUuid, displaced: nil)
+			}
+			return .alreadyBound(existingUuid)
+		}
+
+		// 2. Explicit UUID identity carried from CXStartCallAction -> doCall -> CallAppData.
+		if let uuid = preferredUuid, var info = callInfos[uuid] {
+			removeUuidMappingsLocked(uuid: uuid)
+			info.callId = callId
+			info.startedConnecting = true
+			callInfos[uuid] = info
+			let displaced = displaceLocked(callId: callId, keeping: uuid)
+			uuidsByCallId[callId] = uuid
+			return .startedConnecting(uuid, displaced: displaced)
+		}
+
+		// 3. Autonomous REFER target (no CXStartCallAction / preferredUuid): bind a REFER-rekeyed UUID.
+		if preferredUuid == nil {
+			while !pendingReferredUuids.isEmpty {
+				let uuid = pendingReferredUuids.removeFirst()
+				guard var info = callInfos[uuid] else { continue }
+				info.callId = callId
+				info.startedConnecting = true
+				callInfos[uuid] = info
+				let displaced = displaceLocked(callId: callId, keeping: uuid)
+				uuidsByCallId[callId] = uuid
+				return .startedConnecting(uuid, displaced: displaced)
+			}
+		}
+
+		return .untracked
+	}
+
+	/// Atomically marks an outgoing call as connected if it was not yet connected.
+	func markOutgoingConnected(uuid: UUID) -> Bool {
+		lock.lock()
+		defer { lock.unlock() }
+
+		guard var info = callInfos[uuid], info.isOutgoing, !info.connected else {
+			return false
+		}
+		info.connected = true
+		callInfos[uuid] = info
+		return true
+	}
+
+	/// Rekeys an existing CallKit `uuid` to `newCallId` (used on SIP REFER).
+	/// If `newCallId` is empty, moves `uuid` into `pendingReferredUuids` without displacing or
+	/// polluting `pendingDialedUuids`. Returns `(false, nil)` safely if `uuid` is no longer tracked.
+	@discardableResult
+	func rekey(uuid: UUID, to newCallId: String) -> (updated: Bool, displaced: UUID?) {
+		lock.lock()
+		defer { lock.unlock() }
+
+		guard var info = callInfos[uuid] else {
+			return (false, nil)
+		}
+
+		removeUuidMappingsLocked(uuid: uuid)
+		info.callId = newCallId
+		callInfos[uuid] = info
+
+		if newCallId.isEmpty {
+			pendingReferredUuids.append(uuid)
+			return (true, nil)
+		}
+
+		let displaced = displaceLocked(callId: newCallId, keeping: uuid)
+		uuidsByCallId[newCallId] = uuid
+		return (true, displaced)
+	}
+
+	/// Atomically removes `uuid` and returns its last `CallInfo` snapshot, if tracked.
+	@discardableResult
+	func forget(uuid: UUID) -> CallInfo? {
+		lock.lock()
+		defer { lock.unlock() }
+
+		removeUuidMappingsLocked(uuid: uuid)
+		return callInfos.removeValue(forKey: uuid)
+	}
+
+	/// Atomically removes the entry mapped to a non-empty `callId` and returns `(uuid, info)`.
+	@discardableResult
+	func forget(callId: String) -> (uuid: UUID, info: CallInfo?)? {
+		guard !callId.isEmpty else { return nil }
+		lock.lock()
+		defer { lock.unlock() }
+
+		guard let uuid = uuidsByCallId.removeValue(forKey: callId) else {
+			return nil
+		}
+		pendingDialedUuids.removeAll { $0 == uuid }
+		pendingReferredUuids.removeAll { $0 == uuid }
+		let info = callInfos.removeValue(forKey: uuid)
+		return (uuid, info)
+	}
+
+	func forgetAll() {
+		lock.lock()
+		defer { lock.unlock() }
+
+		uuidsByCallId.removeAll()
+		callInfos.removeAll()
+		pendingDialedUuids.removeAll()
+		pendingReferredUuids.removeAll()
+	}
+
+	func info(for uuid: UUID) -> CallInfo? {
+		lock.lock()
+		defer { lock.unlock() }
+		return callInfos[uuid]
+	}
+
+	func callId(for uuid: UUID) -> String? {
+		lock.lock()
+		defer { lock.unlock() }
+		return callInfos[uuid]?.callId
+	}
+
+	func uuid(forCallId callId: String) -> UUID? {
+		guard !callId.isEmpty else { return nil }
+		lock.lock()
+		defer { lock.unlock() }
+		return uuidsByCallId[callId]
+	}
+
+	func pendingUnboundUuid(preferredUuid: UUID? = nil) -> UUID? {
+		lock.lock()
+		defer { lock.unlock() }
+		if let preferred = preferredUuid, callInfos[preferred] != nil {
+			return preferred
+		}
+		return pendingDialedUuids.first ?? pendingReferredUuids.first
+	}
+
+	func snapshotEntries() -> [(uuid: UUID, callId: String)] {
+		lock.lock()
+		defer { lock.unlock() }
+		return callInfos.map { ($0.key, $0.value.callId) }
+	}
+
+	private func removeUuidMappingsLocked(uuid: UUID) {
+		if let existingCallId = callInfos[uuid]?.callId, !existingCallId.isEmpty, uuidsByCallId[existingCallId] == uuid {
+			uuidsByCallId.removeValue(forKey: existingCallId)
+		}
+		pendingDialedUuids.removeAll { $0 == uuid }
+		pendingReferredUuids.removeAll { $0 == uuid }
+	}
+
+	private func displaceLocked(callId: String, keeping uuid: UUID) -> UUID? {
+		guard let oldUuid = uuidsByCallId[callId], oldUuid != uuid else {
+			return nil
+		}
+		callInfos.removeValue(forKey: oldUuid)
+		pendingDialedUuids.removeAll { $0 == oldUuid }
+		pendingReferredUuids.removeAll { $0 == oldUuid }
+		return oldUuid
+	}
+}
+
+/// Lock-protected monotonic generation counter tracking call activation and resets (#46).
+/// Teardown blocks dispatched from the core queue capture the current generation alongside
+/// `core.callsNb == 0` and verify it on the main queue before clearing UI flags, so a newer call
+/// answered or started in the gap can never have `callInProgress` / `callDisplayed` wiped out.
+final class CallStateGeneration {
+	private let lock = NSLock()
+	private var value: UInt64 = 0
+
+	var current: UInt64 {
+		lock.lock()
+		defer { lock.unlock() }
+		return value
+	}
+
+	@discardableResult
+	func bump() -> UInt64 {
+		lock.lock()
+		defer { lock.unlock() }
+		value &+= 1
+		return value
+	}
+
+	func matches(_ expected: UInt64) -> Bool {
+		lock.lock()
+		defer { lock.unlock() }
+		return value == expected
+	}
+}
+
 /*
  * A delegate to support callkit.
  */
 class ProviderDelegate: NSObject {
 	let provider: CXProvider
-	var uuids: [String: UUID] = [:]
-	var callInfos: [UUID: CallInfo] = [:]
+	private let mirror = CallKitCallMirror()
 	
 	override init() {
 		provider = CXProvider(configuration: ProviderDelegate.providerConfiguration)
 		super.init()
 		provider.setDelegate(self, queue: nil)
+	}
+
+	// MARK: - Owned CallKit mirror surface (#44)
+
+	func trackCall(uuid: UUID, info: CallInfo) {
+		if let displaced = mirror.track(uuid: uuid, info: info) {
+			Log.warn("CallKit: call-id [\(info.callId)] already mapped to UUID [\(displaced.description)]; ending displaced CallKit call")
+			endCall(uuid: displaced)
+		}
+	}
+
+	func resolveOutgoingCall(callId: String, preferredUuid: UUID?) -> OutgoingCallResolution {
+		let resolution = mirror.resolveOutgoing(callId: callId, preferredUuid: preferredUuid)
+		if case let .startedConnecting(_, displaced) = resolution, let displaced = displaced {
+			Log.warn("CallKit: binding call-id [\(callId)] displaced UUID [\(displaced.description)]; ending displaced CallKit call")
+			endCall(uuid: displaced)
+		}
+		return resolution
+	}
+
+	func markOutgoingConnected(uuid: UUID) -> Bool {
+		mirror.markOutgoingConnected(uuid: uuid)
+	}
+
+	@discardableResult
+	func rekeyCall(uuid: UUID, to callId: String) -> Bool {
+		let result = mirror.rekey(uuid: uuid, to: callId)
+		if let displaced = result.displaced {
+			Log.warn("CallKit: rekeying UUID [\(uuid.description)] to call-id [\(callId)] displaced UUID [\(displaced.description)]; ending displaced CallKit call")
+			endCall(uuid: displaced)
+		}
+		return result.updated
+	}
+
+	@discardableResult
+	func forgetCall(uuid: UUID) -> CallInfo? {
+		mirror.forget(uuid: uuid)
+	}
+
+	@discardableResult
+	func forgetCall(callId: String) -> (uuid: UUID, info: CallInfo?)? {
+		mirror.forget(callId: callId)
+	}
+
+	func forgetAllCalls() {
+		mirror.forgetAll()
+	}
+
+	func callInfo(for uuid: UUID) -> CallInfo? {
+		mirror.info(for: uuid)
+	}
+
+	func callId(for uuid: UUID) -> String? {
+		mirror.callId(for: uuid)
+	}
+
+	func uuid(forCallId callId: String) -> UUID? {
+		mirror.uuid(forCallId: callId)
+	}
+
+	func pendingOutgoingUuid(preferredUuid: UUID? = nil) -> UUID? {
+		mirror.pendingUnboundUuid(preferredUuid: preferredUuid)
+	}
+
+	func snapshotCallEntries() -> [(uuid: UUID, callId: String)] {
+		mirror.snapshotEntries()
 	}
 	
 	static var providerConfiguration: CXProviderConfiguration {
@@ -98,8 +428,7 @@ class ProviderDelegate: NSObject {
 		update.hasVideo = hasVideo
 		update.localizedCallerName = displayName
 		
-		let callInfo = callInfos[uuid]
-		let callId = callInfo?.callId ?? ""
+		let callId = self.callId(for: uuid) ?? ""
 		
 		/*
 		 if (ConfigManager.instance().config?.hasEntry(section: "app", key: "max_calls") == 1)  { // moved from misc to app section intentionally upon app start or remote configuration
@@ -130,17 +459,19 @@ class ProviderDelegate: NSObject {
 			} else {
 				Log.error("CallKit: cannot complete incoming call with call-id: [\(callId)] and UUID: [\(uuid.description)] from [\(handle)] caused by [\(error!.localizedDescription)]")
 				let code = (error as NSError?)?.code
+				let reason: Reason
 				switch code {
 				case CXErrorCodeIncomingCallError.filteredByDoNotDisturb.rawValue:
-					callInfo?.reason = Reason.Busy	// This answer is only for this device. Using Reason.DoNotDisturb will make all other end point stop ringing.
+					reason = Reason.Busy	// This answer is only for this device. Using Reason.DoNotDisturb will make all other end point stop ringing.
 				case CXErrorCodeIncomingCallError.filteredByBlockList.rawValue:
-					callInfo?.reason = Reason.DoNotDisturb
+					reason = Reason.DoNotDisturb
 				default:
-					callInfo?.reason = Reason.Unknown
+					reason = Reason.Unknown
 				}
-				self.callInfos.updateValue(callInfo!, forKey: uuid)
+				// CallKit refused the incoming call, so drop the mirror entry rather than leaking it (#44).
+				self.forgetCall(uuid: uuid)
 				CoreContext.shared.doOnCoreQueue(synchronous: true) { _ in
-					try? call?.decline(reason: callInfo!.reason)
+					try? call?.decline(reason: reason)
 				}
 			}
 		}
@@ -198,13 +529,13 @@ class ProviderDelegate: NSObject {
 	func endCallNotExist(uuid: UUID, timeout: DispatchTime) {
 		DispatchQueue.main.asyncAfter(deadline: timeout) {
 			CoreContext.shared.doOnCoreQueue(synchronous: true) { core in
-				let callId = TelecomManager.shared.providerDelegate.callInfos[uuid]?.callId
-				if callId == nil {
+				guard let callId = self.callId(for: uuid) else {
 					// callkit already ended
 					return
 				}
-				if core.getCallByCallid(callId: callId ?? "") == nil {
-					Log.info("CallKit: terminate call with call-id: \(String(describing: callId)) and UUID: \(uuid) which does not exist.")
+				if callId.isEmpty || core.getCallByCallid(callId: callId) == nil {
+					Log.info("CallKit: terminate call with call-id: \(callId) and UUID: \(uuid) which does not exist.")
+					self.forgetCall(uuid: uuid)
 					self.endCall(uuid: uuid)
 				}
 			}
@@ -217,18 +548,13 @@ extension ProviderDelegate: CXProviderDelegate {
 	func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
 		
 		let uuid = action.callUUID
-		let callId = callInfos[uuid]?.callId
-		
-		// remove call infos first, otherwise CXEndCallAction will be called more than onece
-		if callId != nil {
-			uuids.removeValue(forKey: callId!)
-		}
-		callInfos.removeValue(forKey: uuid)
+		// Atomically pop from the mirror so rekey() on the core queue cannot race with reading callId (#44).
+		let callId = forgetCall(uuid: uuid)?.callId
 		
 		CoreContext.shared.doOnCoreQueue { core in
-			if let call = core.getCallByCallid(callId: callId ?? "") {
+			if let callId = callId, !callId.isEmpty, let call = core.getCallByCallid(callId: callId) {
 				TelecomManager.shared.terminateCall(call: call)
-				Log.info("CallKit: Call ended with call-id: \(String(describing: callId)) an UUID: \(uuid.description).")
+				Log.info("CallKit: Call ended with call-id: \(callId) and UUID: \(uuid.description).")
 			}
 			action.fulfill()
 		}
@@ -236,7 +562,7 @@ extension ProviderDelegate: CXProviderDelegate {
 	
 	func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
 		let uuid = action.callUUID
-		let callInfo = callInfos[uuid]
+		let callInfo = callInfo(for: uuid)
 		let callId = callInfo?.callId ?? ""
 		
 		// An answer can arrive after the call has already ended, in which case its CallInfo is gone.
@@ -250,6 +576,7 @@ extension ProviderDelegate: CXProviderDelegate {
 			return
 		}
 		
+		let answerGen = TelecomManager.shared.markCallBecameActive()
 		if TelecomManager.shared.callInProgress == false {
 			DispatchQueue.main.async {
 				withAnimation {
@@ -261,12 +588,21 @@ extension ProviderDelegate: CXProviderDelegate {
 		CoreContext.shared.doOnCoreQueue { core in
 			Log.info("CallKit: answer call with call-id: \(String(describing: callId)) and UUID: \(uuid.description).")
 			
-			let call = core.getCallByCallid(callId: callId)
+			guard !callId.isEmpty, let call = core.getCallByCallid(callId: callId) else {
+				Log.error("CallKit: answer for call-id [\(callId)] and UUID [\(uuid.description)] found no live core call, failing the action.")
+				self.forgetCall(uuid: uuid)
+				action.fail()
+				self.endCall(uuid: uuid, reason: .remoteEnded)
+				if core.callsNb == 0 {
+					TelecomManager.shared.resetCallState(expectedGeneration: answerGen)
+				}
+				return
+			}
 			
-			let callLogIsNil = call?.callLog != nil
+			let callLogIsNil = call.callLog != nil
 			
-			let videoEnabledTmp = call?.params?.videoEnabled
-			let wasConferenceTmp = call?.callLog?.wasConference()
+			let videoEnabledTmp = call.params?.videoEnabled
+			let wasConferenceTmp = call.callLog?.wasConference()
 			
 			DispatchQueue.main.async {
 				if UIApplication.shared.applicationState != .active {
@@ -278,20 +614,18 @@ extension ProviderDelegate: CXProviderDelegate {
 					}
 					
 					if #available(iOS 16.0, *) {
-						if call?.cameraEnabled == true {
-							call?.cameraEnabled = AVCaptureSession().isMultitaskingCameraAccessSupported
+						if call.cameraEnabled == true {
+							call.cameraEnabled = AVCaptureSession().isMultitaskingCameraAccessSupported
 						}
 					} else {
-						call?.cameraEnabled = false // Disable camera while app is not on foreground
+						call.cameraEnabled = false // Disable camera while app is not on foreground
 					}
 				}
 			}
 			TelecomManager.shared.callkitAudioSessionActivated = false
 			core.configureAudioSession()
 			
-			if call != nil {
-				TelecomManager.shared.acceptCall(core: core, call: call!, hasVideo: call!.params?.videoEnabled ?? false)
-			}
+			TelecomManager.shared.acceptCall(core: core, call: call, hasVideo: call.params?.videoEnabled ?? false)
 			
 			action.fulfill()
 		}
@@ -299,7 +633,7 @@ extension ProviderDelegate: CXProviderDelegate {
 	
 	func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
 		let uuid = action.callUUID
-		let callId = callInfos[uuid]?.callId ?? ""
+		let callId = callId(for: uuid) ?? ""
 		
 		CoreContext.shared.doOnCoreQueue { core in
 			let call = core.getCallByCallid(callId: callId)
@@ -363,7 +697,7 @@ extension ProviderDelegate: CXProviderDelegate {
 	
 	func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
 		let uuid = action.callUUID
-		let callInfo = callInfos[uuid]
+		let callInfo = callInfo(for: uuid)
 		let update = CXCallUpdate()
 		update.remoteHandle = action.handle
 		update.localizedCallerName = callInfo?.displayName
@@ -372,22 +706,23 @@ extension ProviderDelegate: CXProviderDelegate {
 		let addr = callInfo?.toAddr
 		if addr == nil {
 			Log.info("CallKit: can not call a null address!")
+			forgetCall(uuid: uuid)
 			action.fail()
+			CoreContext.shared.doOnCoreQueue { core in
+				if core.callsNb == 0 {
+					TelecomManager.shared.resetCallState(expectedGeneration: TelecomManager.shared.callStateGeneration.current)
+				}
+			}
 		} else {
 			CoreContext.shared.doOnCoreQueue { core in
 				do {
 					core.configureAudioSession()
-					try TelecomManager.shared.doCall(core: core, addr: addr!, isSas: callInfo?.sasEnabled ?? false, isVideo: callInfo?.videoEnabled ?? false, isConference: callInfo?.isConference ?? false)
+					try TelecomManager.shared.doCall(core: core, addr: addr!, isSas: callInfo?.sasEnabled ?? false, isVideo: callInfo?.videoEnabled ?? false, isConference: callInfo?.isConference ?? false, callKitUuid: uuid)
 					action.fulfill()
 				} catch {
 					Log.info("CallKit: Call started failed because \(error)")
-					// CallKit drops the call on fail(), so the mirrors must drop it too. uuids[""]
-					// is the single slot outgoing calls occupy until their call-id binds; leaving a
-					// dead uuid there makes the next lookup for "" resolve to a call that never existed.
-					self.callInfos.removeValue(forKey: uuid)
-					if self.uuids[""] == uuid {
-						self.uuids.removeValue(forKey: "")
-					}
+					// CallKit drops the call on fail(), so drop the mirror entry through the locked surface (#44).
+					self.forgetCall(uuid: uuid)
 					action.fail()
 					TelecomManager.shared.reportOutgoingCallRefused(core: core)
 				}
@@ -405,10 +740,10 @@ extension ProviderDelegate: CXProviderDelegate {
 	
 	func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
 		let uuid = action.callUUID
-		let callId = callInfos[uuid]?.callId
+		let callId = callId(for: uuid)
 		CoreContext.shared.doOnCoreQueue { core in
 			Log.info( "CallKit: Call \(action.isMuted ? "muted" : "unmuted") with call-id: \(String(describing: callId)) an UUID: \(uuid.description).")
-			let call = callId != nil ? core.getCallByCallid(callId: callId!) : nil
+			let call = (callId != nil && !callId!.isEmpty) ? core.getCallByCallid(callId: callId!) : nil
 			TelecomManager.shared.applyMicMuted(core: core, call: call ?? core.currentCall, muted: action.isMuted)
 			action.fulfill()
 		}
@@ -416,11 +751,11 @@ extension ProviderDelegate: CXProviderDelegate {
 	
 	func provider(_ provider: CXProvider, perform action: CXPlayDTMFCallAction) {
 		let uuid = action.callUUID
-		let callId = callInfos[uuid]?.callId ?? ""
+		let callId = callId(for: uuid) ?? ""
 		
 		CoreContext.shared.doOnCoreQueue { core in
 			Log.info("CallKit: Call send dtmf with call-id: \(callId) an UUID: \(uuid.description).")
-			if let call = core.getCallByCallid(callId: callId) {
+			if !callId.isEmpty, let call = core.getCallByCallid(callId: callId) {
 				let digit = (action.digits.cString(using: String.Encoding.utf8)?[0])!
 				do {
 					try call.sendDtmf(dtmf: digit)
@@ -434,16 +769,15 @@ extension ProviderDelegate: CXProviderDelegate {
 	
 	func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
 		let uuid = action.uuid
-		let callId = callInfos[uuid]?.callId
+		let callId = callId(for: uuid)
 		Log.error("CallKit: Call time out with call-id: \(String(describing: callId)) an UUID: \(uuid.description).")
 		action.fulfill()
 	}
 	
 	func providerDidReset(_ provider: CXProvider) {
 		Log.info("CallKit: did reset.")
-		// CallKit has dropped every call it held, so anything left in these maps is unreachable.
-		uuids.removeAll()
-		callInfos.removeAll()
+		// CallKit has dropped every call it held, so anything left in the mirror is unreachable.
+		forgetAllCalls()
 		// actionToFulFill holds a CXCallAction from a transaction CallKit has just discarded.
 		TelecomManager.shared.actionToFulFill = nil
 		// CallKit's contract is that the app ends its calls on reset. Without this a core call keeps
@@ -456,7 +790,7 @@ extension ProviderDelegate: CXProviderDelegate {
 				Log.error("CallKit: terminateAllCalls after provider reset failed because \(error)")
 			}
 		}
-		TelecomManager.shared.resetCallState()
+		TelecomManager.shared.resetCallState(expectedGeneration: nil)
 	}
 	
 	func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {

@@ -32,7 +32,8 @@ class CallAppData: NSObject {
 	var batteryWarningShown = false
 	var videoRequested = false /*set when user has requested for video*/
 	var isConference = false
-
+	/// Explicit CallKit UUID paired to this outgoing call during synchronous inviteAddressWithParams (#44).
+	var callKitUuid: UUID?
 }
 
 enum CallStartError: Error {
@@ -45,6 +46,7 @@ class TelecomManager: ObservableObject {
 	
 	let providerDelegate: ProviderDelegate // to support callkit
 	let callController: CXCallController // to support callkit
+	let callStateGeneration = CallStateGeneration()
 	
 	@Published var callInProgress: Bool = false
 	@Published var callDisplayed: Bool = true
@@ -73,6 +75,8 @@ class TelecomManager: ObservableObject {
 	
 	var referedFromCall: String?
 	var referedToCall: String?
+	/// Core-queue-confined UUID currently being started via `doCall` -> `inviteAddressWithParams` (#44).
+	private var startingCallKitUuid: UUID?
 	/// Call-ids of incoming calls turned away for Do not disturb (#22). Only touched on the core queue.
 	var doNotDisturbCallIds: Set<String> = []
 	var actionsToPerformOnceWhenCoreIsOn: [(() -> Void)] = []
@@ -117,11 +121,21 @@ class TelecomManager: ObservableObject {
 			let transaction = CXTransaction(action: startCallAction)
 			
 			let callInfo = CallInfo.newOutgoingCallInfo(addr: addr!, isSas: isSas, displayName: name, isVideo: isVideo, isConference: isConference)
-			providerDelegate.callInfos.updateValue(callInfo, forKey: uuid)
-			providerDelegate.uuids.updateValue(uuid, forKey: "")
+			providerDelegate.trackCall(uuid: uuid, info: callInfo)
+			let startGen = markCallBecameActive()
 			
 			setHeldOtherCalls(core: core, exceptCallid: "")
-			requestTransaction(transaction, action: "startCall")
+			requestTransaction(transaction, action: "startCall") { error in
+				guard error != nil else { return }
+				// CallKit rejected the startCall transaction, so CXStartCallAction will never run.
+				// Drop the pending mirror entry and reset UI flags if no other call is live (#44, #46).
+				self.providerDelegate.forgetCall(uuid: uuid)
+				CoreContext.shared.doOnCoreQueue { core in
+					if core.callsNb == 0 {
+						self.resetCallState(expectedGeneration: startGen)
+					}
+				}
+			}
 			DispatchQueue.main.async {
 				withAnimation {
 					self.callDisplayed = true
@@ -152,7 +166,7 @@ class TelecomManager: ObservableObject {
 		}
 #else
 		let callid = call.callLog?.callId ?? ""
-		let uuid = providerDelegate.uuids["\(callid)"]
+		let uuid = providerDelegate.uuid(forCallId: callid)
 		if uuid == nil {
 			Log.error("Can not find correspondant call to set held.")
 			return
@@ -164,7 +178,7 @@ class TelecomManager: ObservableObject {
 	}
 	
 	func setMicMuted(core: Core, call: Call?, muted: Bool) {
-		if TelecomManager.callKitEnabled(core: core), let uuid = providerDelegate.uuids["\(call?.callLog?.callId ?? "")"] {
+		if TelecomManager.callKitEnabled(core: core), let callId = call?.callLog?.callId, let uuid = providerDelegate.uuid(forCallId: callId) {
 			requestTransaction(CXTransaction(action: CXSetMutedCallAction(call: uuid, muted: muted)), action: "setMuted")
 		} else {
 			applyMicMuted(core: core, call: call, muted: muted)
@@ -241,13 +255,14 @@ class TelecomManager: ObservableObject {
 	/// call is left to show. Must be called on the core queue.
 	func reportOutgoingCallRefused(core: Core) {
 		let noCallLeft = core.callsNb == 0
+		let generation = callStateGeneration.current
 		DispatchQueue.main.async {
 			ToastViewModel.shared.show("Failed_toast_outgoing_call_refused")
-			if noCallLeft {
-				withAnimation {
-					self.callDisplayed = false
-				}
-			}
+		}
+		// Reset all call UI flags (not just callDisplayed) when no call remains, so a generation
+		// bump in startCallCallKit can never strand a prior call's callInProgress (#46).
+		if noCallLeft {
+			resetCallState(expectedGeneration: generation)
 		}
 	}
 	
@@ -260,7 +275,7 @@ class TelecomManager: ObservableObject {
 		return writablePath.path
 	}
 	
-	func doCall(core: Core, addr: Address, isSas: Bool, isVideo: Bool, isConference: Bool = false) throws {
+	func doCall(core: Core, addr: Address, isSas: Bool, isVideo: Bool, isConference: Bool = false, callKitUuid: UUID? = nil) throws {
 		// let displayName = FastAddressBook.displayName(for: addr.getCobject)
 		
 		let lcallParams = try core.createCallParams(call: nil)
@@ -318,6 +333,8 @@ class TelecomManager: ObservableObject {
 			// resources and cannot be paused). Callers rely on doCall throwing in that case:
 			// a CXStartCallAction handler that returns normally will fulfil the action, leaving
 			// CallKit with an active call that no Call object backs and nothing can ever end.
+			startingCallKitUuid = callKitUuid
+			defer { startingCallKitUuid = nil }
 			guard let call = core.inviteAddressWithParams(addr: addr, params: lcallParams) else {
 				throw CallStartError.inviteRefusedByCore(addr.asStringUriOnly())
 			}
@@ -328,12 +345,16 @@ class TelecomManager: ObservableObject {
 			if let data = TelecomManager.getAppData(sCall: call) {
 				data.isConference = isConference
 				data.videoRequested = lcallParams.videoEnabled
+				if data.callKitUuid == nil {
+					data.callKitUuid = callKitUuid
+				}
 				TelecomManager.setAppData(sCall: call, appData: data)
 			} else {
 				Log.error("New call instantiated but app data was not set. Expect it to crash.")
 				/* will be used later to notify user if video was not activated because of the linphone core*/
 			}
 
+			markCallBecameActive()
 			DispatchQueue.main.async {
 				self.outgoingCallStarted = true
 				self.callStarted = true
@@ -398,15 +419,40 @@ class TelecomManager: ObservableObject {
 			}
 		} catch {
 			Log.error("accept call failed \(error)")
+			if core.callsNb == 0 {
+				resetCallState(expectedGeneration: callStateGeneration.current)
+			}
 		}
 	}
 	
+	/// Advances the call-activity generation so any earlier queued teardown from a prior call
+	/// (.End/.Error, .Released, reportOutgoingCallRefused) will not wipe UI state for the new call (#46).
+	@discardableResult
+	func markCallBecameActive() -> UInt64 {
+		callStateGeneration.bump()
+	}
+
 	// callInProgress gates the scenePhase core start/stop in LinphoneApp, so it must never stay set
 	// once no call remains: the core stopped on the last backgrounding would never be restarted.
-	func resetCallState() {
+	// Pass `expectedGeneration` when called from a core-queue teardown check so a newer call answered
+	// or started before the main-queue block runs is never cleared; pass `nil` for unconditional
+	// resets such as `providerDidReset` (#46).
+	func resetCallState(expectedGeneration: UInt64? = nil) {
+		if expectedGeneration == nil {
+			callStateGeneration.bump()
+		}
 		DispatchQueue.main.async {
-			guard self.callInProgress else { return }
-			Log.warn("[TelecomManager] no call in progress but callInProgress was set, clearing it")
+			if let expected = expectedGeneration, !self.callStateGeneration.matches(expected) {
+				Log.info("[TelecomManager] skipping stale resetCallState; a newer call became active")
+				return
+			}
+			let hadCallInProgress = self.callInProgress
+			guard hadCallInProgress || self.callDisplayed || self.callStarted || self.callConnected || self.outgoingCallStarted else {
+				return
+			}
+			if hadCallInProgress {
+				Log.warn("[TelecomManager] no call in progress but callInProgress was set, clearing it")
+			}
 			withAnimation {
 				self.callInProgress = false
 				self.callDisplayed = false
@@ -444,10 +490,8 @@ class TelecomManager: ObservableObject {
 		case .declineBusy:
 			Log.info("[TelecomManager] Do not disturb is on: declining incoming call-id [\(callId)] from [\(from)] with Busy")
 			// Do not disturb may have been turned on after the push for this call was shown normally.
-			if let uuid = providerDelegate.uuids[callId] {
-				providerDelegate.uuids.removeValue(forKey: callId)
-				providerDelegate.callInfos.removeValue(forKey: uuid)
-				providerDelegate.decline(uuid: uuid)
+			if let removed = providerDelegate.forgetCall(callId: callId) {
+				providerDelegate.decline(uuid: removed.uuid)
 			}
 			do {
 				try call.decline(reason: .Busy)
@@ -463,8 +507,7 @@ class TelecomManager: ObservableObject {
 		let uuid = UUID()
 		let callInfo = CallInfo.newIncomingCallInfo(callId: callId)
 		
-		providerDelegate.callInfos.updateValue(callInfo, forKey: uuid)
-		providerDelegate.uuids.updateValue(uuid, forKey: callId)
+		providerDelegate.trackCall(uuid: uuid, info: callInfo)
 		providerDelegate.reportIncomingCall(call: call, uuid: uuid, handle: handle, hasVideo: hasVideo, displayName: displayName)
 	}
 	
@@ -513,29 +556,31 @@ class TelecomManager: ObservableObject {
 #endif
 	}
 	
-	func requestTransaction(_ transaction: CXTransaction, action: String) {
+	func requestTransaction(_ transaction: CXTransaction, action: String, completion: ((Error?) -> Void)? = nil) {
 		callController.request(transaction) { error in
 			if let error = error {
 				Log.error("CallKit: Requested transaction \(action) failed because: \(error)")
 			} else {
 				Log.info("CallKit: Requested transaction \(action) successfully")
 			}
+			completion?(error)
 		}
 	}
 	
 	func onAccountRegistrationStateChanged(core: Core, account: Account, state: RegistrationState, message: String) {
 		if core.accountList.count == 1 && (state == .Failed || state == .Cleared) {
 			// terminate callkit immediately when registration failed or cleared, supporting single account configuration
-			for call in providerDelegate.uuids {
-				let callId = providerDelegate.callInfos[call.value]?.callId
-				if callId != nil {
-					let call = core.getCallByCallid(callId: callId!)
-					if call != nil && call?.state != .PushIncomingReceived {
-						// sometimes (for example) due to network, registration failed, in this case, keep the call
-						continue
-					}
+			for entry in providerDelegate.snapshotCallEntries() {
+				if !entry.callId.isEmpty,
+				   let coreCall = core.getCallByCallid(callId: entry.callId),
+				   coreCall.state != .PushIncomingReceived {
+					// sometimes (for example) due to network, registration failed, in this case, keep the call
+					continue
 				}
-				providerDelegate.endCall(uuid: call.value)
+				// Drop the mirror entry before ending the CallKit call so a late CXAnswerCallAction
+				// sees nil and fails cleanly instead of latching callInProgress (#44).
+				providerDelegate.forgetCall(uuid: entry.uuid)
+				providerDelegate.endCall(uuid: entry.uuid)
 			}
 			endCallkit = true
 		} else {
@@ -582,12 +627,20 @@ class TelecomManager: ObservableObject {
 				let startCallAction = CXStartCallAction(call: uuid, handle: handle)
 				let transaction = CXTransaction(action: startCallAction)
 				
-				let callInfo = CallInfo.newOutgoingCallInfo(addr: remoteAddress, isSas: false, displayName: name, isVideo: true, isConference: true)
-				providerDelegate.callInfos.updateValue(callInfo, forKey: uuid)
-				providerDelegate.uuids.updateValue(uuid, forKey: callId)
+				let callInfo = CallInfo.newOutgoingCallInfo(addr: remoteAddress, isSas: false, displayName: name, isVideo: true, isConference: true, callId: callId)
+				providerDelegate.trackCall(uuid: uuid, info: callInfo)
+				let startGen = markCallBecameActive()
 				
 				setHeldOtherCalls(core: core, exceptCallid: callId)
-				requestTransaction(transaction, action: "startCall")
+				requestTransaction(transaction, action: "startCall") { error in
+					guard error != nil else { return }
+					self.providerDelegate.forgetCall(uuid: uuid)
+					CoreContext.shared.doOnCoreQueue { core in
+						if core.callsNb == 0 {
+							self.resetCallState(expectedGeneration: startGen)
+						}
+					}
+				}
 				DispatchQueue.main.async {
 					self.participantsInvited = false
 					withAnimation {
@@ -688,7 +741,12 @@ class TelecomManager: ObservableObject {
 			
 			if call.userData == nil {
 				let appData = CallAppData()
+				if call.dir == .Outgoing {
+					appData.callKitUuid = startingCallKitUuid
+				}
 				TelecomManager.setAppData(sCall: call, appData: appData)
+			} else if call.dir == .Outgoing, let appData = TelecomManager.getAppData(sCall: call), appData.callKitUuid == nil, let pendingUuid = startingCallKitUuid {
+				appData.callKitUuid = pendingUuid
 			}
 			
 			switch cstate {
@@ -697,6 +755,7 @@ class TelecomManager: ObservableObject {
 				incomingDisplayName(call: call) { displayNameResult in
 					let displayName = displayNameResult
 	#if targetEnvironment(simulator)
+					self.markCallBecameActive()
 					DispatchQueue.main.async {
 						self.outgoingCallStarted = false
 						self.callStarted = false
@@ -709,7 +768,7 @@ class TelecomManager: ObservableObject {
 					}
 	#endif
 					if TelecomManager.callKitEnabled(core: core) {
-						let uuid = self.providerDelegate.uuids["\(callId)"]
+						let uuid = self.providerDelegate.uuid(forCallId: callId)
 						TelecomManager.uuidReplacedCall = callId
 						
 						if uuid != nil {
@@ -732,19 +791,15 @@ class TelecomManager: ObservableObject {
 						self.outgoingCallStarted = false
 					}
 					
-					let uuid = providerDelegate.uuids["\(callId)"]
-					if uuid != nil {
-						let callInfo = providerDelegate.callInfos[uuid!]
-						if callInfo != nil && callInfo!.isOutgoing && !callInfo!.connected {
-							Log.info("CallKit: outgoing call connected with uuid \(uuid!) and callId \(callId)")
-							providerDelegate.reportOutgoingCallConnected(uuid: uuid!)
-							callInfo!.connected = true
-							providerDelegate.callInfos.updateValue(callInfo!, forKey: uuid!)
+					if let uuid = providerDelegate.uuid(forCallId: callId) {
+						if providerDelegate.markOutgoingConnected(uuid: uuid) {
+							Log.info("CallKit: outgoing call connected with uuid \(uuid) and callId \(callId)")
+							providerDelegate.reportOutgoingCallConnected(uuid: uuid)
 						}
 
 						if call.microphoneMuted || !core.micEnabled {
 							applyMicMuted(core: core, call: call, muted: true)
-							requestTransaction(CXTransaction(action: CXSetMutedCallAction(call: uuid!, muted: true)), action: "setMuted")
+							requestTransaction(CXTransaction(action: CXSetMutedCallAction(call: uuid, muted: true)), action: "setMuted")
 						}
 					}
 				}
@@ -760,23 +815,17 @@ class TelecomManager: ObservableObject {
 					.OutgoingEarlyMedia:
 				
 				if TelecomManager.callKitEnabled(core: core) {
-					let uuid = providerDelegate.uuids[""]
-					if  uuid != nil {
-						let callInfo = providerDelegate.callInfos[uuid!]
-						callInfo!.callId = callId
-						providerDelegate.callInfos.updateValue(callInfo!, forKey: uuid!)
-						providerDelegate.uuids.removeValue(forKey: "")
-						providerDelegate.uuids.updateValue(uuid!, forKey: callId)
-						
-						Log.info("CallKit: outgoing call started connecting with uuid \(uuid!) and callId \(callId)")
-						providerDelegate.reportOutgoingCallStartedConnecting(uuid: uuid!)
-					} else if callId != "" && cstate == .OutgoingInit {
-						if let uuidTmp = providerDelegate.uuids["\(callId)"] {
-							providerDelegate.uuids.removeValue(forKey: callId)
-							providerDelegate.uuids.updateValue(uuidTmp, forKey: "")
+					let preferredUuid = TelecomManager.getAppData(sCall: call)?.callKitUuid
+					switch providerDelegate.resolveOutgoingCall(callId: callId, preferredUuid: preferredUuid) {
+					case let .startedConnecting(uuid, _):
+						Log.info("CallKit: outgoing call started connecting with uuid \(uuid) and callId \(callId)")
+						providerDelegate.reportOutgoingCallStartedConnecting(uuid: uuid)
+					case .alreadyBound:
+						break
+					case .untracked:
+						if !callId.isEmpty {
+							referedToCall = callId
 						}
-					} else {
-						referedToCall = callId
 					}
 				}
 			case .End,
@@ -797,6 +846,7 @@ class TelecomManager: ObservableObject {
 					}
 					// Still on the core queue here (#48): read and drive the core now, publish on main below
 					let noCallsLeft = core.callsNb == 0
+					let generation = self.callStateGeneration.current
 					var resumedRemainingCall = false
 					if noCallsLeft {
 						do {
@@ -812,7 +862,7 @@ class TelecomManager: ObservableObject {
 					let notifyMissedCall = callLog == nil || callLogStatus == .Missed || callLogStatus == .Aborted || callLogStatus == .EarlyAborted
 
 					DispatchQueue.main.async {
-						if noCallsLeft {
+						if noCallsLeft && self.callStateGeneration.matches(generation) {
 							UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["linphone-earpiece-enforcement"])
 							UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["linphone-earpiece-enforcement"])
 
@@ -852,31 +902,29 @@ class TelecomManager: ObservableObject {
 				// }
 				
 				if TelecomManager.callKitEnabled(core: core) {
-					var uuid = providerDelegate.uuids["\(callId)"]
+					var uuid = providerDelegate.uuid(forCallId: callId)
 					if callId == referedToCall {
 						// refered call ended before connecting
 						Log.info("Callkit: end refered to call: \(String(describing: referedToCall))")
 						referedFromCall = nil
 						referedToCall = nil
 					}
-					if uuid == nil {
-						// the call not yet connected
-						uuid = providerDelegate.uuids[""]
+					if uuid == nil && call.dir == .Outgoing && callId.isEmpty {
+						// Outgoing call ended before its call-id was bound
+						let preferredUuid = TelecomManager.getAppData(sCall: call)?.callKitUuid
+						uuid = providerDelegate.pendingOutgoingUuid(preferredUuid: preferredUuid)
 					}
-					if uuid != nil {
+					if let uuid = uuid {
 						if callId == referedFromCall {
 							Log.info("Callkit: end refered from call: \(String(describing: referedFromCall))")
 							referedFromCall = nil
-							let callInfo = providerDelegate.callInfos[uuid!]
-							callInfo!.callId = referedToCall ?? ""
-							providerDelegate.callInfos.updateValue(callInfo!, forKey: uuid!)
-							providerDelegate.uuids.removeValue(forKey: callId)
-							providerDelegate.uuids.updateValue(uuid!, forKey: callInfo!.callId)
+							let nextCallId = referedToCall ?? ""
 							referedToCall = nil
+							_ = providerDelegate.rekeyCall(uuid: uuid, to: nextCallId)
 							break
 						}
 						if endCallKitReplacedCall {
-							let transaction = CXTransaction(action: CXEndCallAction(call: uuid!))
+							let transaction = CXTransaction(action: CXEndCallAction(call: uuid))
 							requestTransaction(transaction, action: "endCall")
 						} else {
 							endCallKitReplacedCall = true
@@ -887,9 +935,10 @@ class TelecomManager: ObservableObject {
 			case .Released:
 				TelecomManager.setAppData(sCall: call, appData: nil)
 				if core.callsNb == 0 {
+					let generation = callStateGeneration.current
 					UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["linphone-earpiece-enforcement"])
 					UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["linphone-earpiece-enforcement"])
-					resetCallState()
+					resetCallState(expectedGeneration: generation)
 				}
 			case .Referred:
 				referedFromCall = call.callLog?.callId
