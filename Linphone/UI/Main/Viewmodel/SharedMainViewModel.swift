@@ -54,6 +54,8 @@ class SharedMainViewModel: ObservableObject {
 	
 	@Published var fileUrlsToShare: [String] = []
 	@Published var waitingMessageCount: Int = 0
+	/// Provisioning gave this device the voicemail list (VoicemailService)
+	@Published var voicemailApiConfigured: Bool = false
 	
 	@Published var operationInProgress = false
     
