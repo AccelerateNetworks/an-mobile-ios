@@ -654,6 +654,7 @@
 "uri_handler_config_failed_toast" = "Configuration failed";
 "uri_handler_config_success_toast" = "Configuration successfully applied";
 "remote_provisioning_failed_bad_uri_toast" = "Invalid remote configuration URL";
+"remote_provisioning_after_call_toast" = "The new configuration will be applied when the call ends";
 "remote_provisioning_failed_network_toast" = "Couldn't download remote configuration, check your connection";
 "remote_provisioning_failed_timeout_toast" = "Remote configuration download timed out";
 "remote_provisioning_failed_auth_toast" = "Remote configuration server requires authentication";

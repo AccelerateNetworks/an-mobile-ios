@@ -470,6 +470,9 @@ class CoreContext: ObservableObject {
 					ContactsManager.shared.takeOverPresenceSwitch(core: core)
 					ContactsManager.shared.applyPresenceSubscriptions(core: core, reason: "core started")
 					self.registerAgainAfterProvisioning(core: core)
+					coreQueue.async {
+						self.applyPendingProvisioning(core: core, reason: "core started")
+					}
 					MessageSendWatchdog.shared.attach(core: core)
 					self.runMigration()
 					// Also the daily catch-up: background refresh tasks are not guaranteed to run
@@ -501,6 +504,10 @@ class CoreContext: ObservableObject {
 						core.micEnabled = true
 					}
 					AutoLogUploader.shared.onLastCallReleased(core: core)
+					// out of this callback: applying it restarts the Core
+					coreQueue.async {
+						self.applyPendingProvisioning(core: core, reason: "last call ended")
+					}
 				}
 				
 				if core.calls.isEmpty {
@@ -865,8 +872,20 @@ class CoreContext: ObservableObject {
 	/// misc/config-uri is written before the fetch, so the previous value is
 	/// restored if the attempt fails, otherwise a bad URL is retried on every start.
 	/// Must run on the core queue, and not from inside a Core callback, as it stops the Core.
+	/// During a call nothing is restarted: the link is saved and applied once the last call ends
+	/// (applyPendingProvisioning), and false is returned.
 	@discardableResult
 	func applyRemoteProvisioning(core: Core, url: String) -> Bool {
+		if !core.calls.isEmpty {
+			// restarting the Core would end the call
+			core.config?.setString(section: "app", key: CoreContext.pendingProvisioningUriKey, value: url)
+			syncConfig(core: core)
+			Log.info("[CoreContext] \(core.calls.count) call(s) in progress: the provisioning link is saved and applied when the last one ends")
+			DispatchQueue.main.async {
+				ToastViewModel.shared.show("Info_remote_provisioning_after_call")
+			}
+			return false
+		}
 		let previous = core.provisioningUri
 		// Armed before the URI is written so that it's never on disk without its rollback.
 		// If an attempt is already pending, keep the URI from before it, the pending one isn't confirmed
@@ -916,6 +935,20 @@ class CoreContext: ObservableObject {
 		}
 		waitForUnregisterThenRestart(core: core, accounts: registered, deadline: Date().addingTimeInterval(CoreContext.provisioningUnregisterWait))
 		return true
+	}
+
+	/// [app] key: a provisioning link received during a call, applied when the last call ends
+	private static let pendingProvisioningUriKey = "provisioning_pending_after_call"
+
+	/// Applies the provisioning link saved during a call, once no call is left (the last call released, or the next
+	/// Core start if the app was killed first). Core queue, never from inside a Core callback (it restarts the Core).
+	func applyPendingProvisioning(core: Core, reason: String) {
+		guard core.calls.isEmpty,
+			  let url = core.config?.getString(section: "app", key: CoreContext.pendingProvisioningUriKey, defaultString: ""),
+			  !url.isEmpty else { return }
+		core.config?.setString(section: "app", key: CoreContext.pendingProvisioningUriKey, value: "")
+		Log.info("[CoreContext] No call left (\(reason)): applying the provisioning link saved during the call")
+		applyRemoteProvisioning(core: core, url: url)
 	}
 
 	private static let provisioningUnregisterWait: TimeInterval = 5

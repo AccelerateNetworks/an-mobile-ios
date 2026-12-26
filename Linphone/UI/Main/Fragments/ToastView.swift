@@ -382,6 +382,13 @@ struct ToastView: View {
 							.default_text_style(styleSize: 15)
 							.padding(8)
 						
+					case "Info_remote_provisioning_after_call":
+						Text("remote_provisioning_after_call_toast")
+							.multilineTextAlignment(.center)
+							.foregroundStyle(Color.blueInfo500)
+							.default_text_style(styleSize: 15)
+							.padding(8)
+
 					case "Failed_remote_provisioning_bad_uri":
 						Text("remote_provisioning_failed_bad_uri_toast")
 							.multilineTextAlignment(.center)
