@@ -124,7 +124,7 @@ class ConversationsListViewModel: ObservableObject {
 			self.builtInCoreStart = self.coreContext.coreStartCount
 			if let account = core.defaultAccount {
 				self.listBuildGeneration += 1
-				let rooms = account.filterChatRooms(filter: activeFilter)
+				let rooms = LinphoneUtils.withoutReplacedConferenceOneToOne(account.filterChatRooms(filter: activeFilter), core: core)
 				self.buildConversations(account: account, filter: activeFilter, rooms: rooms, from: 0, built: [],
 										generation: self.listBuildGeneration, started: CFAbsoluteTimeGetCurrent())
 			}
@@ -164,7 +164,7 @@ class ConversationsListViewModel: ObservableObject {
 			var byId: [String: (model: ConversationModel, updated: time_t)] = [:]
 			for entry in built { byId[entry.model.id] = entry }
 			var rebuilt = 0
-			for room in account.filterChatRooms(filter: filter) {
+			for room in LinphoneUtils.withoutReplacedConferenceOneToOne(account.filterChatRooms(filter: filter), core: coreContext.mCore) {
 				if let entry = byId[LinphoneUtils.getChatRoomId(room: room)], entry.updated == room.lastUpdateTime {
 					models.append(entry.model)
 				} else {
@@ -322,7 +322,11 @@ class ConversationsListViewModel: ObservableObject {
 						let idTmp = LinphoneUtils.getChatRoomId(room: chatRoom)
 						let model = ConversationModel(chatRoom: chatRoom)
 						model.getContentTextMessage(chatRoom: chatRoom)
+						let replaced = self.replacedConferenceOneToOnes(by: chatRoom, core: core)
 						DispatchQueue.main.async {
+							if !replaced.isEmpty {
+								self.conversationsList.removeAll { replaced.contains($0.id) }
+							}
 							if let index = self.conversationsList.firstIndex(where: { $0.id == idTmp }) {
 								self.conversationsList.remove(at: index)
 							}
@@ -338,7 +342,11 @@ class ConversationsListViewModel: ObservableObject {
 						let model = ConversationModel(chatRoom: chatRoom)
 						model.getContentTextMessage(chatRoom: chatRoom)
 						model.chatMessageRemoveDelegate()
+						let replaced = self.replacedConferenceOneToOnes(by: chatRoom, core: core)
 						DispatchQueue.main.async {
+							if !replaced.isEmpty {
+								self.conversationsList.removeAll { replaced.contains($0.id) }
+							}
 							if let index = self.conversationsList.firstIndex(where: { $0.id == idTmp }) {
 								self.conversationsList[index].chatMessageRemoveDelegate()
 								self.conversationsList.remove(at: index)
@@ -413,8 +421,12 @@ class ConversationsListViewModel: ObservableObject {
 
 		// Build ConversationModel on the core queue so liblinphone objects are never touched on main (#48)
 		let model = ConversationModel(chatRoom: chatRoom)
+		let replaced = replacedConferenceOneToOnes(by: chatRoom, core: core)
 		
 		DispatchQueue.main.async {
+			if !replaced.isEmpty {
+				self.conversationsList.removeAll { replaced.contains($0.id) }
+			}
 			if self.conversationsList.contains(where: { $0.id == roomId }) {
 				Log.warn("\(ConversationsListViewModel.TAG) Created chat room with identifier \(identifier ?? "Identifier error") is already in the list, skipping")
 				return
@@ -433,6 +445,19 @@ class ConversationsListViewModel: ObservableObject {
 			
 			self.conversationsList = newList
 		}
+	}
+
+	/// The 1-1 conversations on the conference server a PBX conversation replaces: they leave the list once it shows.
+	/// Core queue.
+	private func replacedConferenceOneToOnes(by chatRoom: ChatRoom, core: Core) -> Set<String> {
+		guard chatRoom.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue) else { return [] }
+		var replaced = Set<String>()
+		for room in core.chatRooms where LinphoneUtils.isOneToOneOnConferenceServer(room) {
+			if let pbx = LinphoneUtils.pbxConversation(for: room, core: core, create: false), pbx.getCobject == chatRoom.getCobject {
+				replaced.insert(LinphoneUtils.getChatRoomId(room: room))
+			}
+		}
+		return replaced
 	}
 
 	private func removeChatRoom(chatRoom: ChatRoom) {
@@ -541,7 +566,7 @@ class ConversationsListViewModel: ObservableObject {
 			self.builtInCoreStart = self.coreContext.coreStartCount
 			self.listBuildGeneration += 1
 			if let account = core.defaultAccount {
-				let conversationsListTmp = account.filterChatRooms(filter: filter)
+				let conversationsListTmp = LinphoneUtils.withoutReplacedConferenceOneToOne(account.filterChatRooms(filter: filter), core: core)
 				var conversationsTmp: [ConversationModel] = []
 				conversationsListTmp.forEach { chatRoom in
 					let model = ConversationModel(chatRoom: chatRoom)
@@ -580,7 +605,9 @@ class ConversationsListViewModel: ObservableObject {
 	}
 	
 	func changeDisplayedChatRoomWithoutCore(core: Core, conversationModel: ConversationModel) {
-		if let newChatRoom = core.searchChatRoomByIdentifier(identifier: conversationModel.id) {
+		if let found = core.searchChatRoomByIdentifier(identifier: conversationModel.id) {
+			// a 1-1 conversation on the conference server reaches nobody: its PBX conversation opens instead
+			let newChatRoom = LinphoneUtils.pbxConversation(for: found, core: core, create: true) ?? found
 			// Rebuild the conversation model from the freshly searched chat room:
 			// after a core stop/start (background/foreground) the given model's
 			// ChatRoom reference is dead and would yield an empty history.
@@ -608,7 +635,9 @@ class ConversationsListViewModel: ObservableObject {
 	
 	func changeDisplayedChatRoom(conversationModel: ConversationModel) {
 		CoreContext.shared.doOnCoreQueue { core in
-			if let newChatRoom = core.searchChatRoomByIdentifier(identifier: conversationModel.id) {
+			if let found = core.searchChatRoomByIdentifier(identifier: conversationModel.id) {
+				// a 1-1 conversation on the conference server reaches nobody: its PBX conversation opens instead
+				let newChatRoom = LinphoneUtils.pbxConversation(for: found, core: core, create: true) ?? found
 				// Rebuild the conversation model from the freshly searched chat room:
 				// after a core stop/start (background/foreground) the given model's
 				// ChatRoom reference is dead and would yield an empty history.

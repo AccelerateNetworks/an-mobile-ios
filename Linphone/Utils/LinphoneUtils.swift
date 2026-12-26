@@ -131,6 +131,7 @@ class LinphoneUtils: NSObject {
 	/// conversations. Other countries' numbers are returned unchanged. A 1-on-1 conversation must
 	/// be both searched for and created with the address returned here, or it splits from its
 	/// inbound half.
+	/// Without the international prefix setting, a US/NANP number still takes the PBX's form (pbxNumberAddress).
 	/// Must be called on the core queue.
 	public class func getChatPeerAddress(address: Address, account: Account? = nil, quiet: Bool = false) -> Address {
 		guard let account = account ?? getDefaultAccount(),
@@ -138,13 +139,13 @@ class LinphoneUtils: NSObject {
 			  let username = address.username,
 			  address.domain?.caseInsensitiveCompare(account.params?.domain ?? "") == .orderedSame,
 			  account.isPhoneNumber(username: username) else {
-			return address
+			return pbxNumberAddress(address: address, account: account)
 		}
 		guard let e164 = getE164(number: username, account: account) else {
 			if !quiet {
 				Log.info("\(#function) [\(username)] isn't a valid number for the account's country, using it as typed for chat peer [\(address.asStringUriOnly())]")
 			}
-			return address
+			return pbxNumberAddress(address: address, account: account)
 		}
 		guard e164.hasPrefix("+1"),
 			  let peer = address.clone(),
@@ -362,23 +363,69 @@ class LinphoneUtils: NSObject {
 			chatParams.backend = ChatRoom.Backend.FlexisipChat
 			params.securityLevel = Conference.SecurityLevel.EndToEnd
 		} else if !accountParams.instantMessagingEncryptionMandatory {
-			if isEndToEndEncryptedChatAvailable(core: core) {
-				Log.info("\(#function) Account is in interop mode but LIME is available, requesting E2E encryption")
-				chatParams.backend = ChatRoom.Backend.FlexisipChat
-				params.securityLevel = Conference.SecurityLevel.EndToEnd
-			} else if isGroupChatAvailable(core: core) {
-				Log.info("\(#function) Account is in interop mode but LIME isn't available, creating a Flexisip chat room without end-to-end encryption")
-				chatParams.backend = ChatRoom.Backend.FlexisipChat
-				params.securityLevel = Conference.SecurityLevel.None
-			} else {
-				Log.info("\(#function) Account is in interop mode but LIME isn't available, creating a SIP simple conversation")
-				chatParams.backend = ChatRoom.Backend.Basic
-				params.securityLevel = Conference.SecurityLevel.None
-			}
+			// A 1-1 text always goes to the PBX as a SIP MESSAGE. The conference server (conference factory) only
+			// carries groups: a 1-1 room there reached nobody, its bridge held the messages waiting for a group.
+			chatParams.backend = ChatRoom.Backend.Basic
+			params.securityLevel = Conference.SecurityLevel.None
 		} else {
 			return nil
 		}
 		return params
+	}
+
+	/// A 1-1 conversation an older version opened on the conference server instead of the PBX: what it sends reaches
+	/// nobody (the server's bridge only carries groups).
+	public class func isOneToOneOnConferenceServer(_ room: ChatRoom) -> Bool {
+		return room.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue)
+			&& room.hasCapability(mask: ChatRoom.Capabilities.Conference.rawValue)
+			&& !room.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue)
+	}
+
+	/// The PBX (SIP MESSAGE) conversation with the peer of a 1-1 conversation on the conference server, under the same
+	/// account; created when missing and `create` is set. Nil for any other conversation. Core queue only.
+	public class func pbxConversation(for room: ChatRoom, core: Core, create: Bool) -> ChatRoom? {
+		guard isOneToOneOnConferenceServer(room) else { return nil }
+		guard let remote = room.participants.first?.address,
+			  let account = room.account ?? core.defaultAccount,
+			  let localAddress = account.params?.identityAddress,
+			  let params = try? core.createConferenceParams(conference: nil) else {
+			Log.warn("\(#function) No peer or account for 1-1 conversation [\(getChatRoomId(room: room))] on the conference server")
+			return nil
+		}
+		// chat params only exist once chat is enabled
+		params.chatEnabled = true
+		params.groupEnabled = false
+		guard let chatParams = params.chatParams else { return nil }
+		params.subject = NSLocalizedString("conversation_one_to_one_hidden_subject", comment: "")
+		params.account = account
+		chatParams.backend = ChatRoom.Backend.Basic
+		chatParams.ephemeralLifetime = 0
+		params.securityLevel = Conference.SecurityLevel.None
+		let peer = getChatPeerAddress(address: remote, account: account, quiet: true)
+		if let existing = searchOneToOneChatRoom(core: core, params: params, localAddress: localAddress, participants: [peer]),
+		   existing.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue) {
+			return existing
+		}
+		guard create else { return nil }
+		do {
+			let created = try core.createChatRoom(params: params, participants: [peer])
+			Log.info("\(#function) Opened the PBX conversation with [\(peer.asStringUriOnly())] for a 1-1 conversation on the conference server")
+			return created
+		} catch {
+			Log.error("\(#function) Could not open the PBX conversation with [\(peer.asStringUriOnly())]: \(error)")
+			return nil
+		}
+	}
+
+	/// The conversations a list shows: a 1-1 conversation on the conference server is left out once its PBX
+	/// conversation shows (has a message), so one number never has two threads. Core queue only.
+	public class func withoutReplacedConferenceOneToOne(_ rooms: [ChatRoom], core: Core) -> [ChatRoom] {
+		guard rooms.contains(where: { isOneToOneOnConferenceServer($0) }) else { return rooms }
+		return rooms.filter { room in
+			guard isOneToOneOnConferenceServer(room) else { return true }
+			guard let pbx = pbxConversation(for: room, core: core, create: false) else { return true }
+			return pbx.lastMessageInHistory == nil
+		}
 	}
 
 	public class func createGroupCall(core: Core, account: Account?, subject: String) -> Conference? {
