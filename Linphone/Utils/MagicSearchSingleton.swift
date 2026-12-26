@@ -86,10 +86,19 @@ final class MagicSearchSingleton: ObservableObject {
 		
 		self.searchDelegate = MagicSearchDelegateStub(onSearchResultsReceived: { (magicSearch: MagicSearch) in
 			print("[MagicSearchSingleton] [onSearchResultsReceived] Received search results")
-			self.needUpdateLastSearchContacts = true
-			
 			self.searchRunning = false
 			self.lastSearchDone = CFAbsoluteTimeGetCurrent()
+			// a newer filter was typed while this search ran: its results are stale, run the newest instead
+			if let queued = self.queuedFilter {
+				self.queuedFilter = nil
+				if queued != self.activeFilter {
+					coreQueue.async {
+						self.coreContext.doOnCoreQueue { core in self.startSearch(core: core, filter: queued) }
+					}
+					return
+				}
+			}
+			self.needUpdateLastSearchContacts = true
 			
 			var lastSearchFriend: [SearchResult] = []
 			var lastSearchSuggestions: [SearchResult] = []
@@ -216,12 +225,22 @@ final class MagicSearchSingleton: ObservableObject {
 			}
 			lastSearchSuggestions = keptSuggestions
 
-			let sortedLastSearch = lastSearchFriend.sorted {
+			var sortedLastSearch = lastSearchFriend.sorted {
 				let name1 = $0.friend?.name?.lowercased()
 					.folding(options: .diacriticInsensitive, locale: .current) ?? ""
 				let name2 = $1.friend?.name?.lowercased()
 					.folding(options: .diacriticInsensitive, locale: .current) ?? ""
 				return name1 < name2
+			}
+			// A number typed: rows for the 50 first results only, contacts first, then the numbers from history (the
+			// typed number itself always kept). The SDK's own limit cut its sorted list, where history numbers come
+			// before the contacts.
+			if MagicSearchSingleton.isDigitsFilter(self.activeFilter) {
+				let limit = Int(MagicSearchSingleton.digitsSearchLimit)
+				sortedLastSearch = Array(sortedLastSearch.prefix(limit))
+				let room = max(1, limit - sortedLastSearch.count)
+				lastSearchSuggestions = Array(lastSearchSuggestions.prefix(room))
+				lastSearchSuggestionAddresses = Array(lastSearchSuggestionAddresses.prefix(room))
 			}
 			
 			var addedAvatarListModel: [ContactAvatarModel] = []
@@ -356,9 +375,40 @@ final class MagicSearchSingleton: ObservableObject {
 	private var refreshScheduled = false
 	private static let refreshInterval: CFAbsoluteTime = 1.0
 	
+	/// Typing: the first character searches at once, the next ones typed within `typingWindow` of the previous
+	/// wait `typingDebounce` for the next key (the latest filter wins). One search at a time: a filter asked while one
+	/// runs is queued and replaces its results. Core queue.
+	private static let typingDebounce: TimeInterval = 0.150
+	private static let typingWindow: CFAbsoluteTime = 0.5
+	/// A search running longer than this is taken as lost (no results callback) and no longer holds others back
+	private static let searchStuck: CFAbsoluteTime = 5
+	/// A number typed (keypad): rows for 50 results, not the whole directory and history
+	static let digitsSearchLimit: UInt = 50
+	private var lastAskAt: CFAbsoluteTime = 0
+	private var debounceGeneration = 0
+	private var queuedFilter: String?
+
+	static func isDigitsFilter(_ filter: String) -> Bool {
+		return !filter.isEmpty && filter.allSatisfy { "0123456789+*#".contains($0) }
+	}
+
 	func searchForContacts() {
 		let filter = self.currentFilter
 		coreContext.doOnCoreQueue { core in
+			if self.previousFilter != filter && self.queuedFilter != filter {
+				let now = CFAbsoluteTimeGetCurrent()
+				let typing = !filter.isEmpty && now - self.lastAskAt < MagicSearchSingleton.typingWindow
+				self.lastAskAt = now
+				self.debounceGeneration += 1
+				if typing {
+					let generation = self.debounceGeneration
+					coreQueue.asyncAfter(deadline: .now() + MagicSearchSingleton.typingDebounce) {
+						guard generation == self.debounceGeneration else { return }
+						self.coreContext.doOnCoreQueue { core in self.startSearch(core: core, filter: filter) }
+					}
+					return
+				}
+			}
 			// A refresh of the list shown (same filter: contacts, directory, presence or history changed) is a full
 			// search plus a model per result, up to a second of core queue with a large directory, and several come
 			// together after an import or a foreground. Run at most one per second, plus one later that shows the
@@ -379,37 +429,47 @@ final class MagicSearchSingleton: ObservableObject {
 				}
 			}
 			
-			DispatchQueue.main.async {
-				self.isLoading = true
-			}
-			
-			var needResetCache = false
-			
-			if let oldFilter = self.previousFilter {
-				if oldFilter.count > filter.count || oldFilter != filter {
-					needResetCache = true
-				}
-			}
-			
-			self.previousFilter = filter
-			self.activeFilter = filter
-			
-			guard let magicSearch = self.magicSearch else {
-				return
-			}
-			
-			if needResetCache {
-				magicSearch.resetSearchCache()
-			}
-			
-			self.searchRunning = true
-			self.searchStarted = CFAbsoluteTimeGetCurrent()
-			magicSearch.getContactsListAsync(
-				filter: filter,
-				domain: self.filterDomain(core: core),
-				sourceFlags: MagicSearch.Source.All.rawValue, //MagicSearch.Source.Friends.rawValue | MagicSearch.Source.LdapServers.rawValue | MagicSearch.Source.RemoteCardDAV.rawValue,
-				aggregation: MagicSearch.Aggregation.Friend
-			)
+			self.startSearch(core: core, filter: filter)
 		}
+	}
+
+	/// Core queue.
+	private func startSearch(core: Core, filter: String) {
+		if self.searchRunning && CFAbsoluteTimeGetCurrent() - self.searchStarted < MagicSearchSingleton.searchStuck {
+			self.queuedFilter = filter
+			return
+		}
+		self.queuedFilter = nil
+		DispatchQueue.main.async {
+			self.isLoading = true
+		}
+		
+		var needResetCache = false
+		
+		if let oldFilter = self.previousFilter {
+			if oldFilter.count > filter.count || oldFilter != filter {
+				needResetCache = true
+			}
+		}
+		
+		self.previousFilter = filter
+		self.activeFilter = filter
+		
+		guard let magicSearch = self.magicSearch else {
+			return
+		}
+		
+		if needResetCache {
+			magicSearch.resetSearchCache()
+		}
+		
+		self.searchRunning = true
+		self.searchStarted = CFAbsoluteTimeGetCurrent()
+		magicSearch.getContactsListAsync(
+			filter: filter,
+			domain: self.filterDomain(core: core),
+			sourceFlags: MagicSearch.Source.All.rawValue, //MagicSearch.Source.Friends.rawValue | MagicSearch.Source.LdapServers.rawValue | MagicSearch.Source.RemoteCardDAV.rawValue,
+			aggregation: MagicSearch.Aggregation.Friend
+		)
 	}
 }
