@@ -263,6 +263,20 @@ final class ContactsManager: ObservableObject {
 			return silhouette
 		}
 
+		// The picture depends only on the initials, and list rows ask for it in their body on every redraw:
+		// drawing it each time (about 1 ms) froze the start call screen for 1.8 s with 1,000 contacts
+		if let cached = ContactsManager.initialsImages.object(forKey: textToDisplay as NSString) {
+			return cached
+		}
+		let image = drawInitials(textToDisplay)
+		ContactsManager.initialsImages.setObject(image, forKey: textToDisplay as NSString)
+		return image
+	}
+
+	/// Initials pictures by initials (NSCache is safe from any thread)
+	private static let initialsImages = NSCache<NSString, UIImage>()
+
+	private func drawInitials(_ textToDisplay: String) -> UIImage {
 		let size = CGSize(width: 200, height: 200)
 		let renderer = UIGraphicsImageRenderer(size: size)
 
