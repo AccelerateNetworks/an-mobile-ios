@@ -295,6 +295,8 @@ struct StartCallFragment: View {
 					
 					ZStack {
 						ScrollView {
+						// Lazy: the whole contact list and every suggestion were built (and their avatars drawn) before the screen showed
+						LazyVStack {
 							if !ContactsManager.shared.lastSearch.isEmpty {
 								HStack(alignment: .center) {
 									Text("contacts_list_all_contacts_title")
@@ -391,6 +393,7 @@ struct StartCallFragment: View {
 								
 								suggestionsList
 							}
+						}
 						}
 						
 						if magicSearch.isLoading {

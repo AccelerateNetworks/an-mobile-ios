@@ -145,6 +145,8 @@ struct ConversationForwardMessageFragment: View {
 						
 						ZStack {
 							ScrollView {
+							// Lazy: the whole contact list and every suggestion were built (and their avatars drawn) before the screen showed
+							LazyVStack {
 								if !conversationForwardMessageViewModel.conversationsList.isEmpty {
 									HStack(alignment: .center) {
 										Text("bottom_navigation_conversations_label")
@@ -189,6 +191,7 @@ struct ConversationForwardMessageFragment: View {
 									
 									suggestionsList
 								}
+							}
 							}
 							
 							if magicSearch.isLoading {
