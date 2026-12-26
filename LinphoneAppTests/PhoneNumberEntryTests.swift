@@ -85,3 +85,29 @@ final class PhoneNumberEntryTests: XCTestCase {
 		XCTAssertFalse(PhoneNumberEntry.message(for: .invalidNumber).hasPrefix("phone_number_entry"))
 	}
 }
+
+/// Group titles made only of numbers show as (206) 209-8768, without the user's own number.
+final class GroupTitleTests: XCTestCase {
+
+	func testWebMadeSubjectWithoutOwnNumber() {
+		XCTAssertEqual(GroupTitle.display(subject: "+1 206-209-8768, +1 206-739-3026, +1 425-555-9876",
+										  participantUsernames: ["12067393026", "14255559876"]),
+					   "(206) 739-3026, (425) 555-9876")
+	}
+
+	func testWithoutParticipantsEveryNumberIsShown() {
+		XCTAssertEqual(GroupTitle.display(subject: "+1 206-209-8768, +1 206-739-3026", participantUsernames: []),
+					   "(206) 209-8768, (206) 739-3026")
+	}
+
+	func testOnlyOwnNumberInSubjectShowsTheMembers() {
+		XCTAssertEqual(GroupTitle.display(subject: "+1 206-209-8768", participantUsernames: ["12067393026"]),
+					   "(206) 739-3026")
+	}
+
+	func testRealSubjectsAreKept() {
+		for subject in ["Family", "Team 206", "Call 206-209-8768 later", "Office, +1 206-209-8768", "", "101, 102"] {
+			XCTAssertEqual(GroupTitle.display(subject: subject, participantUsernames: ["12067393026"]), subject, subject)
+		}
+	}
+}

@@ -108,7 +108,9 @@ class ConversationModel: ObservableObject, Identifiable {
 		var subjectTmp = ""
 		
 		if self.isGroup {
-			subjectTmp = chatRoom.subject!
+			// A title made only of numbers (web-made groups): (206) 209-8768, without the user's own number
+			subjectTmp = GroupTitle.display(subject: chatRoom.subject ?? "",
+											participantUsernames: chatRoomParticipants.compactMap { $0.address?.username })
 		} else if addressFriend != nil {
 			subjectTmp = addressFriend!.name!
 		} else {

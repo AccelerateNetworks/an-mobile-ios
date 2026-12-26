@@ -258,3 +258,28 @@ enum PhoneNumberEntry {
 		return .unchanged
 	}
 }
+
+/// The title of a group whose subject is only phone numbers (web-made groups read "+1 206-209-8768, +1 206-739-3026"):
+/// "(206) 209-8768, (206) 739-3026", without the user's own number. Any other subject is kept as it is.
+enum GroupTitle {
+	/// - Parameter participantUsernames: the user parts of the room's participants (the user is never one of them).
+	///   When some are numbers, a number of the subject that is not among them is the user's own and is left out.
+	static func display(subject: String, participantUsernames: [String]) -> String {
+		let pieces = subject.components(separatedBy: CharacterSet(charactersIn: ",;"))
+			.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+			.filter { !$0.isEmpty }
+		guard !pieces.isEmpty else { return subject }
+		var numbers: [String] = []
+		for piece in pieces {
+			guard let number = PhoneNumberEntry.bareNumber(piece) else { return subject }
+			if !numbers.contains(number) { numbers.append(number) }
+		}
+		let members = participantUsernames.compactMap { PhoneNumberEntry.bareNumber($0) }
+		var shown = numbers
+		if !members.isEmpty {
+			shown = numbers.filter { members.contains($0) }
+			if shown.isEmpty { shown = members }
+		}
+		return shown.map { PhoneNumberEntry.display($0) }.joined(separator: ", ")
+	}
+}
