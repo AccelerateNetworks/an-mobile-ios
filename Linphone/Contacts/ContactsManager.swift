@@ -608,7 +608,9 @@ final class ContactsManager: ObservableObject {
 		let started = CFAbsoluteTimeGetCurrent()
 		var lists: [FriendList] = [self.friendList, self.linphoneFriendList, self.tempRemoteFriendList].compactMap { $0 }
 		if let core {
+			// after the address book and CardDAV, so a contact of one's own keeps its name over a directory entry
 			lists += core.friendsLists.filter { $0.type == .CardDAV }
+			lists += core.friendsLists.filter { $0.type == .VCard4 }
 		}
 		var byKey: [String: (rank: Int, friend: Friend)] = [:]
 		var rank = 0
