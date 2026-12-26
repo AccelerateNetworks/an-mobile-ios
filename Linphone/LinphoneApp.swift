@@ -191,6 +191,22 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
 		let rawPeerAddr = userInfo["peer_addr"] as? String
 		let strPeerAddr = rawPeerAddr.map { ConversationAliasMerger.resolvePeerAlias($0) }
+
+		// A chat push the notification extension could not resolve (group invite, or a message it could not fetch in
+		// time) often lands only after the app came to the front. The running app joins the group and shows the
+		// message itself, so this late generic banner is only noise.
+		if strPeerAddr == nil {
+			// Resolved messages carry peer_addr (set by the extension); chat pushes from the server carry call-id
+			// or, for a group invite, chat-room-addr.
+			let isGroupInvite = !((userInfo["chat-room-addr"] as? String) ?? "").isEmpty
+			let isChatPush = !((userInfo["call-id"] as? String) ?? "").isEmpty
+			if isGroupInvite || isChatPush {
+				Log.info("Unresolved chat push while the app is open, not showing a banner")
+				completionHandler([])
+				return
+			}
+		}
+
 		if strPeerAddr == nil {
 			guard let coreContext = coreContext else {
 				completionHandler([.banner, .sound])
