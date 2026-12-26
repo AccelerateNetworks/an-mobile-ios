@@ -262,6 +262,7 @@ class CoreContext: ObservableObject {
 		Log.info("Initialising core")
 #if USE_CRASHLYTICS
 		FirebaseApp.configure()
+		Log.installCrashBreadcrumbFlush()
 #endif
 		monitor.pathUpdateHandler = { path in
 			let isConnected = path.status == .satisfied

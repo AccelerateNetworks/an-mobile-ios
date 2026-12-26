@@ -139,7 +139,35 @@ class Log: LoggingServiceDelegate {
 	}
 
 #if USE_CRASHLYTICS
-	private static let crashlyticsQueue = DispatchQueue(label: "org.linphone.log.crashlytics", qos: .utility)
+	private static let crashlyticsQueue: DispatchQueue = {
+		let queue = DispatchQueue(label: "org.linphone.log.crashlytics", qos: .utility)
+		queue.setSpecific(key: crashlyticsQueueKey, value: ())
+		return queue
+	}()
+	private static let crashlyticsQueueKey = DispatchSpecificKey<Void>()
+	private static var previousExceptionHandler: (@convention(c) (NSException) -> Void)?
+
+	/// Waits, at most `timeout`, until the lines already queued for the crash report are written. Does nothing on
+	/// that queue itself. Never touches the core queue.
+	static func flushCrashBreadcrumbs(timeout: TimeInterval = 1) {
+		guard DispatchQueue.getSpecific(key: crashlyticsQueueKey) == nil else { return }
+		let written = DispatchSemaphore(value: 0)
+		crashlyticsQueue.async { written.signal() }
+		_ = written.wait(timeout: .now() + timeout)
+	}
+
+	/// Call once, after the crash reporter is set up: an uncaught exception first writes the breadcrumbs still
+	/// queued (they used to be lost with the crash, since they are written on their own queue), then goes on to the
+	/// handler installed before, the crash reporter's. Crashes by signal (Swift traps, bad memory access) cannot run
+	/// code safely and still lose the lines queued at that moment.
+	static func installCrashBreadcrumbFlush() {
+		guard previousExceptionHandler == nil else { return }
+		previousExceptionHandler = NSGetUncaughtExceptionHandler()
+		NSSetUncaughtExceptionHandler { exception in
+			Log.flushCrashBreadcrumbs()
+			Log.previousExceptionHandler?(exception)
+		}
+	}
 #endif
 		
 	func onLogMessageWritten(logService: LoggingService, domain: String, level: LogLevel, message: String) {

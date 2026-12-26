@@ -141,6 +141,7 @@ class NotificationService: UNNotificationServiceExtension {
         super.init()
 #if USE_CRASHLYTICS
         FirebaseApp.configure()
+        Log.installCrashBreadcrumbFlush()
 #endif
     }
     
