@@ -456,6 +456,7 @@ class CoreContext: ObservableObject {
 						accountModels.append(AccountModel(account: account, core: self.mCore))
 					}
 					
+					self.dropForeignRlsUri(core: core)
 					self.coreStartCount += 1
 					self.registerAgainAfterProvisioning(core: core)
 					MessageSendWatchdog.shared.attach(core: core)
@@ -974,6 +975,22 @@ class CoreContext: ObservableObject {
 			try core.config?.sync()
 		} catch {
 			Log.error("[CoreContext] Unable to write config to disk: \(error)")
+		}
+	}
+
+	/// linphonerc-default carries the linphone.org list server ([sip] rls_uri): with it every friend list, the PBX
+	/// directory included, is watched with one list SUBSCRIBE to that server, which knows nothing of PBX extensions, so
+	/// no presence ever shows. Without an account on the default domain it is dropped, from the config and from every
+	/// list, and each watched friend gets its own SUBSCRIBE (as the Android app does). Every start: provisioning
+	/// may bring it back. Core queue.
+	func dropForeignRlsUri(core: Core) {
+		guard let rlsUri = core.config?.getString(section: "sip", key: "rls_uri", defaultString: ""), !rlsUri.isEmpty else { return }
+		let defaultDomain = AppServices.corePreferences.defaultDomain
+		if core.accountList.contains(where: { $0.params?.identityAddress?.domain == defaultDomain }) { return }
+		Log.warn("[CoreContext] No account on [\(defaultDomain)]: removing rls_uri so friend lists do not subscribe to its list server")
+		core.config?.setString(section: "sip", key: "rls_uri", value: "")
+		for friendList in core.friendsLists where friendList.rlsAddress != nil {
+			friendList.rlsAddress = nil
 		}
 	}
 
