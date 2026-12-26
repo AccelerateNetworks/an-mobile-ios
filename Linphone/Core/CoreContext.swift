@@ -130,6 +130,9 @@ class CoreContext: ObservableObject {
 	
 	var bearerAuthInfoPendingPasswordUpdate: AuthInfo?
 	var imdnToEverybodyThreshold: Bool = true
+	/// How long incoming texts are held to be shown together (ms). It was 1000.
+	static let chatAggregationDelayMs = 250
+	static let oldChatAggregationDelayMs = 1000
 	
 	let monitor = NWPathMonitor()
 	var networkStatusIsConnected: Bool = true // updated on core queue
@@ -303,6 +306,13 @@ class CoreContext: ObservableObject {
 			// Contacts without any SIP address or phone number must still be
 			// returned by the magic search so they show up in the contacts list.
 			self.mCore.config?.setBool(section: "magic_search", key: "return_empty_friends", value: true)
+			
+			// Every incoming text waited a full second before it showed, in the app and in the notification extension
+			// (same settings): the batching only needs to cover texts arriving back to back
+			if let config = self.mCore.config,
+			   config.getInt(section: "sip", key: "chat_messages_aggregation_delay", defaultValue: 0) == CoreContext.oldChatAggregationDelayMs {
+				config.setInt(section: "sip", key: "chat_messages_aggregation_delay", value: CoreContext.chatAggregationDelayMs)
+			}
 			
 			
 			self.mCore.callkitEnabled = true
