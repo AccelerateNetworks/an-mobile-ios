@@ -114,27 +114,75 @@ class ConversationsListViewModel: ObservableObject {
 		}
 	}
 
+	// Core queue only: a newer build makes an unfinished one stop.
+	private var listBuildGeneration = 0
+	private static let listBuildChunk = 40
+	
 	func computeChatRoomsList() {
 		let activeFilter = self.currentFilter
 		coreContext.doOnCoreQueue { core in
 			self.builtInCoreStart = self.coreContext.coreStartCount
 			if let account = core.defaultAccount {
-				let started = CFAbsoluteTimeGetCurrent()
-				let conversationsListTmp = account.filterChatRooms(filter: activeFilter)
-				var conversationsTmp: [ConversationModel] = []
-				conversationsListTmp.forEach { chatRoom in
-					let model = ConversationModel(chatRoom: chatRoom)
-					conversationsTmp.append(model)
-				}
-				Log.info("\(ConversationsListViewModel.TAG) Conversations list built: \(conversationsTmp.count) in \(Int((CFAbsoluteTimeGetCurrent() - started) * 1000)) ms")
-				
-				DispatchQueue.main.async {
-					self.conversationsList = conversationsTmp
-				}
-				
-                SharedMainViewModel.shared.updateUnreadMessagesCount()
+				self.listBuildGeneration += 1
+				let rooms = account.filterChatRooms(filter: activeFilter)
+				self.buildConversations(account: account, filter: activeFilter, rooms: rooms, from: 0, built: [],
+										generation: self.listBuildGeneration, started: CFAbsoluteTimeGetCurrent())
 			}
 		}
+	}
+	
+	/// Builds the models a chunk at a time and lets other core work run between chunks: each model reads its
+	/// conversation's last message from the database, and 450 conversations held the core queue about 300 ms
+	/// after every core restart. The list is published once, complete; a conversation that got a message or
+	/// appeared while the chunks ran is built again from its current state.
+	private func buildConversations(account: Account, filter: String, rooms: [ChatRoom], from: Int,
+									built: [(model: ConversationModel, updated: time_t)], generation: Int,
+									started: CFAbsoluteTime) {
+		guard generation == listBuildGeneration else { return }
+		guard coreContext.mCore.globalState == .On else {
+			// stopped half way: build again at the next start or foreground
+			builtInCoreStart = -1
+			return
+		}
+		var built = built
+		let end = min(rooms.count, from + ConversationsListViewModel.listBuildChunk)
+		for index in from..<end {
+			let room = rooms[index]
+			built.append((ConversationModel(chatRoom: room), room.lastUpdateTime))
+		}
+		if end < rooms.count {
+			coreQueue.async {
+				self.buildConversations(account: account, filter: filter, rooms: rooms, from: end, built: built,
+										generation: generation, started: started)
+			}
+			return
+		}
+		var models: [ConversationModel] = []
+		if from == 0 {
+			models = built.map { $0.model }
+		} else {
+			var byId: [String: (model: ConversationModel, updated: time_t)] = [:]
+			for entry in built { byId[entry.model.id] = entry }
+			var rebuilt = 0
+			for room in account.filterChatRooms(filter: filter) {
+				if let entry = byId[LinphoneUtils.getChatRoomId(room: room)], entry.updated == room.lastUpdateTime {
+					models.append(entry.model)
+				} else {
+					models.append(ConversationModel(chatRoom: room))
+					rebuilt += 1
+				}
+			}
+			if rebuilt > 0 {
+				Log.info("\(ConversationsListViewModel.TAG) \(rebuilt) conversation(s) changed while the list was built")
+			}
+		}
+		Log.info("\(ConversationsListViewModel.TAG) Conversations list built: \(models.count) in \(Int((CFAbsoluteTimeGetCurrent() - started) * 1000)) ms")
+		
+		DispatchQueue.main.async {
+			self.conversationsList = models
+		}
+		
+		SharedMainViewModel.shared.updateUnreadMessagesCount()
 	}
 	
 	func updateChatRoomsList() {
@@ -490,6 +538,7 @@ class ConversationsListViewModel: ObservableObject {
 		currentFilter = filter
 		coreContext.doOnCoreQueue { core in
 			self.builtInCoreStart = self.coreContext.coreStartCount
+			self.listBuildGeneration += 1
 			if let account = core.defaultAccount {
 				let conversationsListTmp = account.filterChatRooms(filter: filter)
 				var conversationsTmp: [ConversationModel] = []
