@@ -362,11 +362,33 @@ struct ChatBubbleView: View {
 													if (SharedMainViewModel.shared.displayedConversation != nil && SharedMainViewModel.shared.displayedConversation!.isGroup)
 														|| eventLogMessage.message.isOutgoing {
 														if eventLogMessage.message.status == .sending {
-															ProgressView()
-																.controlSize(.mini)
-																.progressViewStyle(CircularProgressViewStyle(tint: .orangeMain500))
-																.frame(width: 10, height: 10)
+															// until the server accepts the message (2xx): a clock, as large as the other states
+															Image("clock")
+																.renderingMode(.template)
+																.resizable()
+																.foregroundStyle(Color.orangeMain500)
+																.frame(width: 15, height: 15)
 																.padding(.top, 1)
+																.accessibilityLabel(Text("message_delivery_sending"))
+														} else if eventLogMessage.message.status == .error && eventLogMessage.message.isOutgoing {
+															// not delivered, or still unanswered after the send watchdog: tap to send it again
+															HStack(spacing: 3) {
+																Image("warning-circle")
+																	.renderingMode(.template)
+																	.resizable()
+																	.foregroundStyle(Color.redDanger500)
+																	.frame(width: 15, height: 15)
+																Text("message_delivery_failed_tap_to_retry")
+																	.foregroundStyle(Color.redDanger500)
+																	.default_text_style_300(styleSize: 12)
+															}
+															.padding(.top, 1)
+															.contentShape(Rectangle())
+															.accessibilityElement(children: .combine)
+															.accessibilityAddTraits(.isButton)
+															.highPriorityGesture(TapGesture().onEnded {
+																conversationViewModel.resendMessage(chatMessage: eventLogMessage)
+															})
 														} else if eventLogMessage.message.status != nil && !(CoreContext.shared.imdnToEverybodyThreshold && !eventLogMessage.message.isOutgoing) {
 															Image(conversationViewModel.getImageIMDN(status: eventLogMessage.message.status!))
 																.renderingMode(.template)

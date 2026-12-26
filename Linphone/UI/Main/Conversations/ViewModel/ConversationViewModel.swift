@@ -518,12 +518,28 @@ class ConversationViewModel: ObservableObject {
 					if !self.conversationMessagesSection.isEmpty,
 					   !self.conversationMessagesSection[0].rows.isEmpty {
 						let indexMessageEventLogId = self.conversationMessagesSection[0].rows.firstIndex(where: {$0.eventModel.eventLogId.isEmpty && $0.eventModel.eventLog.chatMessage != nil ? $0.eventModel.eventLog.chatMessage!.messageId == message.messageId : false})
+						// Sent again after it failed: a 1:1 message gets a new id with its new request, so its row still
+						// has the old one. Found by the message itself, here on the core queue.
+						var indexByMessage: Int?
+						var rowModel: EventModel?
+						if !self.conversationMessagesSection[0].rows.contains(where: { $0.eventModel.eventLogId == message.messageId }),
+						   let pointer = message.getCobject {
+							indexByMessage = self.conversationMessagesSection[0].rows.firstIndex(where: {
+								$0.eventModel.eventLog.chatMessage?.getCobject == pointer
+							})
+							rowModel = indexByMessage.map { self.conversationMessagesSection[0].rows[$0].eventModel }
+						}
 						
 						DispatchQueue.main.async {
 							if let indexMessageEventLogId = indexMessageEventLogId, !self.conversationMessagesSection.isEmpty, !self.conversationMessagesSection[0].rows.isEmpty, self.conversationMessagesSection[0].rows.count > indexMessageEventLogId {
 								self.conversationMessagesSection[0].rows[indexMessageEventLogId].eventModel.eventLogId = message.messageId
 							}
-							let indexMessage = self.conversationMessagesSection[0].rows.firstIndex(where: {$0.eventModel.eventLogId == message.messageId})
+							var indexMessage = self.conversationMessagesSection[0].rows.firstIndex(where: {$0.eventModel.eventLogId == message.messageId})
+							if indexMessage == nil, let index = indexByMessage, self.conversationMessagesSection[0].rows.count > index,
+							   self.conversationMessagesSection[0].rows[index].eventModel === rowModel {
+								self.conversationMessagesSection[0].rows[index].eventModel.eventLogId = message.messageId
+								indexMessage = index
+							}
 							if let indexMessage = indexMessage, !self.conversationMessagesSection.isEmpty, !self.conversationMessagesSection[0].rows.isEmpty, self.conversationMessagesSection[0].rows.count > indexMessage {
 								self.conversationMessagesSection[0].rows[indexMessage].message.status = statusTmp ?? .error
 							}

@@ -35,7 +35,7 @@ class LinphoneUtils: NSObject {
 	
 	public class func getChatIconState(chatState: Int) -> String {
 		return switch chatState {
-		case ChatMessage.State.Displayed.rawValue, ChatMessage.State.FileTransferDone.rawValue:
+		case ChatMessage.State.Displayed.rawValue:
 			"checks"
 		case ChatMessage.State.DeliveredToUser.rawValue:
 			"check"
@@ -43,10 +43,13 @@ class LinphoneUtils: NSObject {
 			"envelope-simple"
 		case ChatMessage.State.NotDelivered.rawValue, ChatMessage.State.FileTransferError.rawValue:
 			"warning-circle"
-		case ChatMessage.State.InProgress.rawValue, ChatMessage.State.FileTransferInProgress.rawValue:
-			"animated-in-progress"
+		// still on its way (an uploaded file is not yet a delivered message); there is no "animated-in-progress"
+		// picture, so these showed nothing
+		case ChatMessage.State.InProgress.rawValue, ChatMessage.State.FileTransferInProgress.rawValue,
+			ChatMessage.State.FileTransferDone.rawValue:
+			"clock"
 		default:
-			"animated-in-progress"
+			"clock"
 		}
 	}
 	

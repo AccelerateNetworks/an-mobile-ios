@@ -534,3 +534,5 @@
 "history_recording_not_found" = "This recording is no longer available.";
 "help_troubleshooting_sync_history" = "Sync history";
 "help_troubleshooting_sync_history_not_done" = "History sync is not set up, or a sync is already running.";
+"message_delivery_sending" = "Sending";
+"message_delivery_failed_tap_to_retry" = "Not sent, tap to retry";
