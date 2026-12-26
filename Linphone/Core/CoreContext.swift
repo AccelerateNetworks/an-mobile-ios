@@ -452,6 +452,7 @@ class CoreContext: ObservableObject {
 					}
 					
 					self.coreStartCount += 1
+					self.registerAgainAfterProvisioning(core: core)
 					MessageSendWatchdog.shared.attach(core: core)
 					self.runMigration()
 					// Also the daily catch-up: background refresh tasks are not guaranteed to run
@@ -801,9 +802,59 @@ class CoreContext: ObservableObject {
 			return false
 		}
 
+		// Accounts allowed to use push are not unregistered when the Core stops (that would drop their push binding),
+		// so a payload for another identity left the old one bound on the server, which kept forking calls and texts
+		// to a device that no longer has it, for days. Unregister them first; the ones the payload keeps register
+		// again once the Core is back on (registerAgainAfterProvisioning).
+		let registered = core.accountList.filter { $0.params?.registerEnabled == true && $0.state == .Ok }
+		if !registered.isEmpty {
+			let identities = registered.compactMap { $0.params?.identityAddress?.asStringUriOnly() }
+			core.config?.setString(section: "app", key: CoreContext.provisioningUnregisteredKey, value: identities.joined(separator: "\n"))
+			let known = core.accountList.compactMap { $0.params?.identityAddress?.asStringUriOnly() }
+			core.config?.setString(section: "app", key: CoreContext.provisioningKnownKey, value: known.joined(separator: "\n"))
+		}
 		// Flush now, the app may well be killed while the fetch is in flight
 		syncConfig(core: core)
 		Log.info("[CoreContext] Remote provisioning URI set to [\(url)] (rollback is [\(provisioningRollbackUri(core: core))]), restarting Core")
+		if registered.isEmpty {
+			return restartCoreForProvisioning(core: core)
+		}
+		for account in registered {
+			Log.info("[CoreContext] Unregistering [\(account.params?.identityAddress?.asStringUriOnly() ?? "nil")] before remote provisioning")
+			if let params = account.params?.clone() {
+				params.registerEnabled = false
+				account.params = params
+			}
+		}
+		waitForUnregisterThenRestart(core: core, accounts: registered, deadline: Date().addingTimeInterval(CoreContext.provisioningUnregisterWait))
+		return true
+	}
+
+	private static let provisioningUnregisterWait: TimeInterval = 5
+	/// Identities unregistered before a provisioning restart, to register again if the payload keeps them
+	private static let provisioningUnregisteredKey = "provisioning_unregistered"
+	/// Every identity there before that provisioning restart: one not in it is new, and registers too
+	private static let provisioningKnownKey = "provisioning_known"
+
+	/// Core queue: polls until the accounts are unregistered (Expires 0 answered), at most until `deadline`.
+	private func waitForUnregisterThenRestart(core: Core, accounts: [Account], deadline: Date) {
+		let pending = accounts.filter { $0.state == .Ok || $0.state == .Progress || $0.state == .Refreshing }
+		if !pending.isEmpty && Date() < deadline {
+			coreQueue.asyncAfter(deadline: .now() + 0.1) {
+				self.waitForUnregisterThenRestart(core: core, accounts: accounts, deadline: deadline)
+			}
+			return
+		}
+		if pending.isEmpty {
+			Log.info("[CoreContext] Accounts unregistered, restarting the Core")
+		} else {
+			Log.warn("[CoreContext] \(pending.count) account(s) still not unregistered, restarting the Core anyway")
+		}
+		restartCoreForProvisioning(core: core)
+	}
+
+	@discardableResult
+	private func restartCoreForProvisioning(core: Core) -> Bool {
 		core.stop()
 		do {
 			try core.start()
@@ -812,6 +863,28 @@ class CoreContext: ObservableObject {
 			Log.error("[CoreContext] Unable to restart Core after setting remote provisioning URI: \(error)")
 			return false
 		}
+	}
+
+	/// After a provisioning restart (Core On): the accounts unregistered for it that the payload kept register again,
+	/// and so do new identities, which inherit the disabled registration when the payload reuses the account's
+	/// section without setting it. Core queue.
+	private func registerAgainAfterProvisioning(core: Core) {
+		let saved = core.config?.getString(section: "app", key: CoreContext.provisioningUnregisteredKey, defaultString: "") ?? ""
+		guard !saved.isEmpty else { return }
+		let wanted = Set(saved.split(separator: "\n").map(String.init))
+		let knownSaved = core.config?.getString(section: "app", key: CoreContext.provisioningKnownKey, defaultString: "") ?? ""
+		let known = Set(knownSaved.split(separator: "\n").map(String.init))
+		core.config?.setString(section: "app", key: CoreContext.provisioningUnregisteredKey, value: "")
+		core.config?.setString(section: "app", key: CoreContext.provisioningKnownKey, value: "")
+		for account in core.accountList {
+			guard let identity = account.params?.identityAddress?.asStringUriOnly(),
+				  wanted.contains(identity) || !known.contains(identity),
+				  account.params?.registerEnabled == false, let params = account.params?.clone() else { continue }
+			Log.info("[CoreContext] [\(identity)] is \(wanted.contains(identity) ? "still there" : "new") after remote provisioning, registering it")
+			params.registerEnabled = true
+			account.params = params
+		}
+		syncConfig(core: core)
 	}
 
 	/// Removes every account and its auth info, but not the call logs and conversations that
