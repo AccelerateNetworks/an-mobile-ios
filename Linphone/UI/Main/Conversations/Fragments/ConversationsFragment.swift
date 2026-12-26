@@ -37,7 +37,7 @@ struct ConversationsFragment: View {
 	var body: some View {
 		ZStack {
 			if #available(iOS 16.0, *), idiom != .pad {
-				ConversationsListFragment(text: $text, showingSheet: $showingSheet)
+				ConversationsListFragment(text: $text, showingSheet: $showingSheet, showDeleteConversationPopup: $showDeleteConversationPopup)
 					.sheet(isPresented: $showingSheet) {
 						ConversationsListBottomSheet(
 							showingSheet: $showingSheet,
@@ -52,7 +52,7 @@ struct ConversationsFragment: View {
 						)
 					}
 			} else {
-				ConversationsListFragment(text: $text, showingSheet: $showingSheet)
+				ConversationsListFragment(text: $text, showingSheet: $showingSheet, showDeleteConversationPopup: $showDeleteConversationPopup)
 					.halfSheet(showSheet: $showingSheet) {
 						ConversationsListBottomSheet(
 							showingSheet: $showingSheet,

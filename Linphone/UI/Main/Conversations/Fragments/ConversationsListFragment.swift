@@ -32,6 +32,8 @@ struct ConversationsListFragment: View {
 	
 	@Binding var text: String
 	@Binding var showingSheet: Bool
+	/// The delete confirmation, opened by a swipe on a row
+	var showDeleteConversationPopup: Binding<Bool> = .constant(false)
 	
 	var body: some View {
 		VStack {
@@ -43,6 +45,17 @@ struct ConversationsListFragment: View {
 						showingSheet: $showingSheet,
 						text: $text
 					)
+					// swipe left: delete, after the same confirmation as the long press menu (any state, a group the
+					// server refused included)
+					.swipeActions(edge: .trailing, allowsFullSwipe: false) {
+						Button {
+							conversationsListViewModel.targetConversation = conversation
+							showDeleteConversationPopup.wrappedValue = true
+						} label: {
+							Label("conversation_action_delete", image: "trash-simple")
+						}
+						.tint(Color.redDanger500)
+					}
 				}
 				
 				if !conversationsListViewModel.currentFilter.isEmpty {
@@ -357,7 +370,8 @@ struct ConversationRow: View {
 		// usual iOS long press
 		.onLongPressGesture(minimumDuration: 0.5) {
 			conversationsListViewModel.selectedConversation = conversation
-			showingSheet.toggle()
+			// set, not toggled: a long press while the menu is still closing must open it again
+			showingSheet = true
 		}
 	}
 }
