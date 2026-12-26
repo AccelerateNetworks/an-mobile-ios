@@ -140,7 +140,7 @@ class CoreContext: ObservableObject {
 	/// Verifies registered `pn-prid` syntax after `.Ok` and performs bounded self-healing (#54). Must run on coreQueue.
 	private let pushPridCoordinator = PushPridHealCoordinator()
 	/// Bumped on every foreground entry (on coreQueue) so a deferred background stop can tell it is stale.
-	private(set) var foregroundGeneration = 0
+	private var foregroundGeneration = 0
 	private static let registerSettleAttempts = 20 // x 0.25 s
 	private static let logUploadSettleAttempts = 100 // x 0.25 s, within the ~30 s background time
 	private var callStateCallBacks: [((Call.State) -> Void)] = []

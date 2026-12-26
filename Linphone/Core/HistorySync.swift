@@ -315,8 +315,12 @@ final class HistorySync {
 		HistoryApiConfig.from(core: core) != nil
 	}
 
+	/// Core starts seen, counted on the core queue: an import in chunks stops when the core started again in between
+	private var coreStarts = 0
+
 	/// The core is On: every foreground start, and after provisioning. Must run on the core queue.
 	func onCoreStarted(core: Core) {
+		coreStarts += 1
 		guard HistorySync.isConfigured(core: core) else { return }
 		DispatchQueue.main.async {
 			// The core also starts in the background for a VoIP push; sync when the app is in use
@@ -687,11 +691,12 @@ final class HistorySync {
 		var seen = Set<String>()
 		var next = 0
 		var batched = false
-		/// CoreContext.foregroundGeneration when the import started
-		let generation = CoreContext.shared.foregroundGeneration
+		/// HistorySync.coreStarts when the import started
+		let coreStart: Int
 
 		init(config: HistoryApiConfig, account: Account, local: Address, calls: (items: [HistoryCallItem], cursor: String),
-			 texts: (items: [HistoryTextItem], cursor: String), groupPending: [String: Int]) {
+			 texts: (items: [HistoryTextItem], cursor: String), groupPending: [String: Int], coreStart: Int) {
+			self.coreStart = coreStart
 			self.config = config
 			self.account = account
 			self.local = local
@@ -730,7 +735,7 @@ final class HistorySync {
 		// asked for again but no longer returned (deleted, out of the window): stop asking
 		let returned = Set(texts.items.map { $0.id })
 		for id in asked where !returned.contains(id) { groupPending.removeValue(forKey: id) }
-		let run = ImportRun(config: config, account: account, local: local, calls: calls, texts: texts, groupPending: groupPending)
+		let run = ImportRun(config: config, account: account, local: local, calls: calls, texts: texts, groupPending: groupPending, coreStart: coreStarts)
 		importChunk(core: core, run: run, completion: completion)
 	}
 
@@ -765,8 +770,7 @@ final class HistorySync {
 			// Behind whatever else waits for the core (doOnCoreQueue would run it inline from here). A core
 			// stopped or restarted in between ends the import: room and message objects belong to the old start.
 			coreQueue.async {
-				let context = CoreContext.shared
-				guard context.foregroundGeneration == run.generation, let core = context.mCore else {
+				guard self.coreStarts == run.coreStart, let core = CoreContext.shared.mCore else {
 					Log.warn("\(HistorySync.TAG) Core restarted during the import (\(run.next)/\(run.total) done), cursors kept, will retry")
 					completion(nil)
 					return
