@@ -769,8 +769,21 @@ class CoreContext: ObservableObject {
 				}
 			}
 
+			CoreContext.clearStaleMainCoreState(appGroup: SharedMainViewModel.appGroupName)
 			try? self.mCore.start()
 		}
+	}
+
+	/// A main app process that ended with its Core still running (closed from the app switcher, stopped by the
+	/// system or a crash) leaves the shared-core state "main core started" behind. At the next launch the SDK took it
+	/// for another running core and waited 3 s on the core queue for it to stop before starting. Only one main app
+	/// process can run, so at the first start of this process that state is always stale. Core queue, before start.
+	private static func clearStaleMainCoreState(appGroup: String) {
+		// SDK shared-core states (shared-core-helpers.h): 0 noCoreStarted, 1 mainCoreStarted
+		let key = "ACTIVE_SHARED_CORE"
+		guard let defaults = UserDefaults(suiteName: appGroup), defaults.integer(forKey: key) == 1 else { return }
+		defaults.set(0, forKey: key)
+		Log.info("[CoreContext] Cleared the shared-core state left by the previous run (its Core was not stopped)")
 	}
 	
 	func updatePresence(core: Core, presence: ConsolidatedPresence) {
