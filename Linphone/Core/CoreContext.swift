@@ -141,6 +141,8 @@ class CoreContext: ObservableObject {
 	private let pushPridCoordinator = PushPridHealCoordinator()
 	/// Bumped on every foreground entry (on coreQueue) so a deferred background stop can tell it is stale.
 	private var foregroundGeneration = 0
+	/// Times the core reached On; objects such as chat rooms belong to one start. Core queue only.
+	private(set) var coreStartCount = 0
 	private static let registerSettleAttempts = 20 // x 0.25 s
 	private static let logUploadSettleAttempts = 100 // x 0.25 s, within the ~30 s background time
 	private var callStateCallBacks: [((Call.State) -> Void)] = []
@@ -449,6 +451,7 @@ class CoreContext: ObservableObject {
 						accountModels.append(AccountModel(account: account, core: self.mCore))
 					}
 					
+					self.coreStartCount += 1
 					self.runMigration()
 					// Also the daily catch-up: background refresh tasks are not guaranteed to run
 					AutoLogUploader.shared.onCoreStarted(core: core)

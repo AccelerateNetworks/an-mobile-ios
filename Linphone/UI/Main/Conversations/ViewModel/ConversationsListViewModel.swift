@@ -47,8 +47,8 @@ class ConversationsListViewModel: ObservableObject {
 		computeChatRoomsList()
 		addConversationDelegate()
 		// Imported messages fire no core callback (HistorySync)
-		historyImportObserver = NotificationCenter.default.addObserver(forName: .anHistoryImported, object: nil, queue: .main) { [weak self] _ in
-			self?.computeChatRoomsList()
+		historyImportObserver = NotificationCenter.default.addObserver(forName: .anHistoryImported, object: nil, queue: .main) { [weak self] note in
+			self?.updateConversations(ids: note.userInfo?["rooms"] as? [String] ?? [])
 		}
 	}
 	
@@ -56,16 +56,77 @@ class ConversationsListViewModel: ObservableObject {
 		if let historyImportObserver { NotificationCenter.default.removeObserver(historyImportObserver) }
 	}
 	
+	/// Core start the list was last built in: its chat rooms belong to that start. Core queue only.
+	private var builtInCoreStart = -1
+
+	/// On every return to the foreground: the list is built again only when the core was restarted meanwhile (it is
+	/// stopped in the background), because the rooms the rows hold are then gone. Otherwise the core callbacks kept it
+	/// current; a full rebuild takes about 0.9 s of core queue with 350 conversations.
+	func refreshOnForeground() {
+		coreContext.doOnCoreQueue { _ in
+			if self.builtInCoreStart == self.coreContext.coreStartCount {
+				Log.info("\(ConversationsListViewModel.TAG) Same core start, conversations list kept")
+				SharedMainViewModel.shared.updateUnreadMessagesCount()
+				return
+			}
+			self.computeChatRoomsList()
+		}
+	}
+
+	/// After a history import: rebuilds only the conversations that received messages and moves them to their place
+	/// by last update, instead of all of them. The whole list is built again while a filter is active, when the list
+	/// is empty or when the core was restarted since it was built.
+	func updateConversations(ids: [String]) {
+		let activeFilter = self.currentFilter
+		let wanted = Set(ids)
+		guard !wanted.isEmpty, activeFilter.isEmpty, !conversationsList.isEmpty else {
+			computeChatRoomsList()
+			return
+		}
+		coreContext.doOnCoreQueue { core in
+			guard self.builtInCoreStart == self.coreContext.coreStartCount,
+				  let localAddress = core.defaultAccount?.params?.identityAddress else {
+				self.computeChatRoomsList()
+				return
+			}
+			let started = CFAbsoluteTimeGetCurrent()
+			var models: [ConversationModel] = []
+			for id in wanted {
+				guard let chatRoom = core.searchChatRoomByIdentifier(identifier: id),
+					  let roomLocal = chatRoom.localAddress, localAddress.weakEqual(address2: roomLocal) else { continue }
+				models.append(ConversationModel(chatRoom: chatRoom))
+			}
+			Log.info("\(ConversationsListViewModel.TAG) History import: \(models.count) of \(wanted.count) conversation(s) updated in \(Int((CFAbsoluteTimeGetCurrent() - started) * 1000)) ms")
+			DispatchQueue.main.async {
+				guard self.currentFilter.isEmpty else {
+					self.filterConversations(filter: self.currentFilter)
+					return
+				}
+				let updatedIds = Set(models.map { $0.id })
+				var list = self.conversationsList.filter { !updatedIds.contains($0.id) }
+				for model in models.sorted(by: { $0.lastUpdateTime > $1.lastUpdateTime }) {
+					let index = list.firstIndex(where: { $0.lastUpdateTime < model.lastUpdateTime }) ?? list.count
+					list.insert(model, at: index)
+				}
+				self.conversationsList = list
+			}
+			SharedMainViewModel.shared.updateUnreadMessagesCount()
+		}
+	}
+
 	func computeChatRoomsList() {
 		let activeFilter = self.currentFilter
 		coreContext.doOnCoreQueue { core in
+			self.builtInCoreStart = self.coreContext.coreStartCount
 			if let account = core.defaultAccount {
+				let started = CFAbsoluteTimeGetCurrent()
 				let conversationsListTmp = account.filterChatRooms(filter: activeFilter)
 				var conversationsTmp: [ConversationModel] = []
 				conversationsListTmp.forEach { chatRoom in
 					let model = ConversationModel(chatRoom: chatRoom)
 					conversationsTmp.append(model)
 				}
+				Log.info("\(ConversationsListViewModel.TAG) Conversations list built: \(conversationsTmp.count) in \(Int((CFAbsoluteTimeGetCurrent() - started) * 1000)) ms")
 				
 				DispatchQueue.main.async {
 					self.conversationsList = conversationsTmp
@@ -420,6 +481,7 @@ class ConversationsListViewModel: ObservableObject {
 	func filterConversations(filter: String) {
 		currentFilter = filter
 		coreContext.doOnCoreQueue { core in
+			self.builtInCoreStart = self.coreContext.coreStartCount
 			if let account = core.defaultAccount {
 				let conversationsListTmp = account.filterChatRooms(filter: filter)
 				var conversationsTmp: [ConversationModel] = []

@@ -2207,7 +2207,7 @@ struct ContentView: View {
 			orientation = UIDevice.current.orientation
 			if newPhase == .active {
 				if let conversationsListVM = conversationsListViewModel {
-					conversationsListVM.computeChatRoomsList()
+					conversationsListVM.refreshOnForeground()
 				}
 			}
 		}
