@@ -1373,6 +1373,7 @@ class CoreContext: ObservableObject {
 		let left = Set(config.getString(section: "app", key: CoreContext.movedRoomsLeftKey, defaultString: "")
 			.split(separator: " ").map(String.init))
 		let removeGroups = !config.getBool(section: "app", key: CoreContext.groupRepairKey, defaultValue: false)
+		let started = Date()
 		do {
 			let result = try ConversationAliasMerger.repairGroupServerRooms(
 				dbPath: dbPath, preferredScheme: scheme, leftConfIds: left, removeUnconfirmedGroups: removeGroups)
@@ -1387,7 +1388,8 @@ class CoreContext: ObservableObject {
 			if result.markedRooms + result.removedMovedRooms + result.removedUnconfirmedGroups > 0 {
 				Log.info("[CoreContext] Group server repair: \(result.movedMessages) text(s) of \(result.movedRooms) 1-1 conversation(s) "
 						 + "moved to the PBX (\(result.createdPbxRooms) created), \(result.markedRooms) to end on the server, "
-						 + "\(result.removedMovedRooms) ended ones removed, \(result.removedUnconfirmedGroups) never confirmed group(s) removed")
+						 + "\(result.removedMovedRooms) ended ones removed, \(result.removedUnconfirmedGroups) never confirmed group(s) removed "
+						 + "(\(Int(Date().timeIntervalSince(started) * 1000)) ms)")
 			}
 		} catch {
 			Log.error("[CoreContext] Group server repair failed (rolled back): \(error)")

@@ -1280,8 +1280,13 @@ final class ContactsManager: ObservableObject {
 	/// syncs it only when it changed, when the stored list is empty, or when the check cannot tell (any answer but
 	/// 200 or 204), as it did before. Core queue.
 	func syncDirectoryIfChanged(core: Core) {
+		let cleanupStarted = Date()
 		removeStaleDirectoryLists(core: core)
 		repairContactsOnce(core: core)
+		let cleanupMs = Int(Date().timeIntervalSince(cleanupStarted) * 1000)
+		if cleanupMs >= 20 {
+			Log.info("\(ContactsManager.TAG) Directory list cleanup took \(cleanupMs) ms of core queue")
+		}
 		guard let uri = core.config?.getString(section: "misc", key: "contacts-vcard-list", defaultString: ""), !uri.isEmpty,
 			  let list = core.friendsLists.first(where: { $0.type == .VCard4 && $0.uri == uri }) else { return }
 		let storedHash = core.config?.getString(section: "app", key: ContactsManager.directoryHashKey, defaultString: "") ?? ""

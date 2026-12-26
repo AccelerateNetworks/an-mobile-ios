@@ -747,6 +747,15 @@ extension ConversationAliasMerger {
 		// ChatMessage.State.NotDelivered, ChatMessage.Direction.Outgoing, EventLog.Type.ConferenceChatMessage
 		let notDelivered = 3, outgoing = 1, chatMessageType = 5
 
+		// later starts: nothing to do costs one read, no write transaction
+		let conferenceOneToOne = try queryInt64(handle, """
+			SELECT COUNT(*) FROM chat_room WHERE (capabilities & \(conf)) != 0 AND (capabilities & \(one)) != 0
+			AND (capabilities & \(basic)) = 0;
+			""") ?? 0
+		if conferenceOneToOne == 0 && !removeUnconfirmedGroups {
+			return result
+		}
+
 		try exec(handle, "BEGIN IMMEDIATE;")
 		do {
 			if removeUnconfirmedGroups {
