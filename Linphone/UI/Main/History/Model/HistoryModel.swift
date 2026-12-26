@@ -167,11 +167,7 @@ class HistoryModel: ObservableObject, Identifiable {
 		if let addressFriendTmp = addressFriendTmp {
 			let addressNameTmp = self.addressName
 
-			let avatarModelTmp = ContactsManager.shared.avatarListModel.first(where: {
-				guard let friend = $0.friend else { return false }
-				return friend.name == addressFriendTmp.name &&
-					   friend.address?.asStringUriOnly() == addressFriendTmp.address?.asStringUriOnly()
-			}) ?? ContactAvatarModel(
+			let avatarModelTmp = ContactsManager.shared.avatarModel(for: addressFriendTmp) ?? ContactAvatarModel(
 				friend: nil,
 				name: self.addressName,
 				address: self.address,

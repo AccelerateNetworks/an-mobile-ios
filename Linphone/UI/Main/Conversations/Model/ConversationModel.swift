@@ -127,10 +127,7 @@ class ConversationModel: ObservableObject, Identifiable {
 		
 		let avatarModelTmp: ContactAvatarModel
 		if let addressFriend = addressFriend, !self.isGroup {
-			if let existingAvatarModel = ContactsManager.shared.avatarListModel.first(where: {
-				$0.friend?.name == addressFriend.name &&
-				$0.friend?.address?.asStringUriOnly() == addressFriend.address?.asStringUriOnly()
-			}) {
+			if let existingAvatarModel = ContactsManager.shared.avatarModel(for: addressFriend) {
 				avatarModelTmp = existingAvatarModel
 			} else {
 				avatarModelTmp = ContactAvatarModel(

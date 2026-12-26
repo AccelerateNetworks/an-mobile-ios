@@ -57,7 +57,39 @@ final class ContactsManager: ObservableObject {
 	@Published var avatarListModel: [ContactAvatarModel] = [] {
 		didSet {
 			setupSubscriptions()
+			rebuildAvatarIndex()
 		}
+	}
+	
+	// Name and SIP address of each listed contact -> its model (the first one, as a scan of the list finds), so that
+	// history and conversation rows do not scan the whole list each. Written on the main thread, read anywhere.
+	private let avatarIndexLock = NSLock()
+	private var avatarIndex: [String: ContactAvatarModel] = [:]
+	
+	private static func avatarKey(name: String, address: String) -> String {
+		return name + "\u{1}" + address
+	}
+	
+	private func rebuildAvatarIndex() {
+		var index: [String: ContactAvatarModel] = [:]
+		index.reserveCapacity(avatarListModel.count)
+		for model in avatarListModel where model.friend != nil {
+			let key = ContactsManager.avatarKey(name: model.name, address: model.address)
+			if index[key] == nil {
+				index[key] = model
+			}
+		}
+		avatarIndexLock.lock()
+		avatarIndex = index
+		avatarIndexLock.unlock()
+	}
+	
+	/// The model in the contacts list of this friend (same name and SIP address), or nil. Core queue (reads the friend).
+	func avatarModel(for friend: Friend) -> ContactAvatarModel? {
+		let key = ContactsManager.avatarKey(name: friend.name ?? "", address: friend.address?.asStringUriOnly() ?? "")
+		avatarIndexLock.lock()
+		defer { avatarIndexLock.unlock() }
+		return avatarIndex[key]
 	}
 	
 	@Published var starredChangeTrigger = UUID()

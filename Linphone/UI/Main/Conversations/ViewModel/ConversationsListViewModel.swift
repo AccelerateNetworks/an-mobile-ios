@@ -145,8 +145,16 @@ class ConversationsListViewModel: ObservableObject {
 		let avatarAddresses = avatarListModelSnapshot.map { (avatar: $0, address: $0.address) }
 		CoreContext.shared.doOnCoreQueue { _ in
 			if !participantsByConversation.isEmpty {
+				// participant address -> conversations with it, in list order: each contact looks up its conversations
+				// instead of scanning every conversation (1,000 contacts x 450 conversations before)
+				var conversationsByParticipant: [String: [(model: ConversationModel, participants: [String])]] = [:]
+				participantsByConversation.forEach { conversationModel, participantsAddress in
+					for participant in Set(participantsAddress) {
+						conversationsByParticipant[participant, default: []].append((conversationModel, participantsAddress))
+					}
+				}
 				avatarAddresses.forEach { contactAvatarModel, contactAddress in
-					participantsByConversation.forEach { conversationModel, participantsAddress in
+					(conversationsByParticipant[contactAddress] ?? []).forEach { conversationModel, participantsAddress in
 						if participantsAddress.contains(contactAddress) {
 							if conversationModel.isGroup && participantsAddress.count > 1 {
 								if let lastMessage = conversationModel.chatRoom.lastMessageInHistory, let fromAddress = lastMessage.fromAddress, fromAddress.asStringUriOnly().contains(contactAddress) {
