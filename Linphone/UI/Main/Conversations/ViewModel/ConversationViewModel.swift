@@ -2299,7 +2299,9 @@ class ConversationViewModel: ObservableObject {
 						self.addChatMessageDelegate(message: message)
 						message.send()
 						
-						self.sharedMainViewModel.displayedConversation!.chatRoom.stopComposing()
+						if LinphoneUtils.sendsTypingNotices(self.sharedMainViewModel.displayedConversation!.chatRoom) {
+							self.sharedMainViewModel.displayedConversation!.chatRoom.stopComposing()
+						}
 					}
 					
 					Log.info("[ConversationViewModel] Message sent, re-setting defaults")
@@ -2808,6 +2810,8 @@ class ConversationViewModel: ObservableObject {
 				// own reference may be dead. This action can also have been queued while the
 				// core was stopped and replayed after it restarted.
 				if let chatRoom = core.searchChatRoomByIdentifier(identifier: displayedConversation.id) {
+					// A phone never sees typing: the PBX would only drop the notice
+					guard LinphoneUtils.sendsTypingNotices(chatRoom) else { return }
 					if stop {
 						chatRoom.stopComposing()
 					} else {

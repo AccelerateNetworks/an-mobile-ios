@@ -283,3 +283,28 @@ enum GroupTitle {
 		return shown.map { PhoneNumberEntry.display($0) }.joined(separator: ", ")
 	}
 }
+
+/// Notices a phone (SMS/MMS) can never receive: typing ("is composing") and, for 1-1 texts, delivered and read
+/// notices. The PBX has to drop each of them, a round trip and a script run for nothing.
+enum PhoneNumberPeer {
+	/// A US/Canada number in any of the PBX's spellings: 12065551234, +12065551234, 2065551234
+	static func isNumber(_ username: String?) -> Bool {
+		guard let username, !username.isEmpty else { return false }
+		let digits = username.hasPrefix("+") ? String(username.dropFirst()) : username
+		guard digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+		let national = digits.count == 11 && digits.hasPrefix("1") ? String(digits.dropFirst()) : digits
+		let chars = Array(national)
+		return chars.count == 10 && chars[0] >= "2" && chars[3] >= "2"
+	}
+
+	/// Typing notices: not to a number (1-1), and not to a group whose other members are all numbers.
+	static func sendsTypingNotices(isBasicOneToOne: Bool, peerUsername: String?, memberUsernames: [String?]) -> Bool {
+		if isBasicOneToOne { return !isNumber(peerUsername) }
+		return memberUsernames.isEmpty || !memberUsernames.allSatisfy { isNumber($0) }
+	}
+
+	/// Delivered and read notices: not to a number in a 1-1 text. Groups keep them (the group bridge answers them).
+	static func sendsReadNotices(isBasicOneToOne: Bool, peerUsername: String?) -> Bool {
+		return !(isBasicOneToOne && isNumber(peerUsername))
+	}
+}

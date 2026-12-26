@@ -373,6 +373,20 @@ class LinphoneUtils: NSObject {
 		return params
 	}
 
+	/// Whether typing notices go to this conversation: not when its peer, or every other member of a group, is a
+	/// phone number. Core queue.
+	public class func sendsTypingNotices(_ room: ChatRoom) -> Bool {
+		let basic = room.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue)
+		return PhoneNumberPeer.sendsTypingNotices(isBasicOneToOne: basic, peerUsername: room.peerAddress?.username,
+												  memberUsernames: basic ? [] : room.participants.map { $0.address?.username })
+	}
+
+	/// Whether delivered and read notices go to this conversation: not in a 1-1 text with a phone number. Core queue.
+	public class func sendsReadNotices(_ room: ChatRoom) -> Bool {
+		return PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: room.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
+												peerUsername: room.peerAddress?.username)
+	}
+
 	/// A 1-1 conversation an older version opened on the conference server instead of the PBX: what it sends reaches
 	/// nobody (the server's bridge only carries groups).
 	public class func isOneToOneOnConferenceServer(_ room: ChatRoom) -> Bool {

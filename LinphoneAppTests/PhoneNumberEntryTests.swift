@@ -111,3 +111,32 @@ final class GroupTitleTests: XCTestCase {
 		}
 	}
 }
+
+/// Typing, delivered and read notices are not sent where a phone (SMS/MMS) is on the other end.
+final class PhoneNumberPeerTests: XCTestCase {
+
+	func testNumbers() {
+		for user in ["12065551234", "+12065551234", "2065551234"] {
+			XCTAssertTrue(PhoneNumberPeer.isNumber(user), user)
+		}
+		for user in ["101", "9998", "alice", "12345", "1062098768", "+442079460958", "", nil] as [String?] {
+			XCTAssertFalse(PhoneNumberPeer.isNumber(user), user ?? "nil")
+		}
+	}
+
+	func testTypingNotices() {
+		XCTAssertFalse(PhoneNumberPeer.sendsTypingNotices(isBasicOneToOne: true, peerUsername: "12065551234", memberUsernames: []))
+		XCTAssertTrue(PhoneNumberPeer.sendsTypingNotices(isBasicOneToOne: true, peerUsername: "101", memberUsernames: []))
+		XCTAssertFalse(PhoneNumberPeer.sendsTypingNotices(isBasicOneToOne: false, peerUsername: "conf",
+														  memberUsernames: ["12065551234", "14255559876"]))
+		XCTAssertTrue(PhoneNumberPeer.sendsTypingNotices(isBasicOneToOne: false, peerUsername: "conf",
+														 memberUsernames: ["12065551234", "101"]))
+		XCTAssertTrue(PhoneNumberPeer.sendsTypingNotices(isBasicOneToOne: false, peerUsername: "conf", memberUsernames: []))
+	}
+
+	func testReadNotices() {
+		XCTAssertFalse(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: true, peerUsername: "12065551234"))
+		XCTAssertTrue(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: true, peerUsername: "101"))
+		XCTAssertTrue(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: false, peerUsername: "conf"))
+	}
+}
