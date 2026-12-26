@@ -142,10 +142,30 @@ class ConversationViewModel: ObservableObject {
 				  let displayed = self.sharedMainViewModel.displayedConversation, rooms.contains(displayed.id) else { return }
 			self.getMessages()
 		}
+		// A message the SDK never finishes sending turns into a failed one that can be sent again (MessageSendWatchdog)
+		sendStuckObserver = NotificationCenter.default.addObserver(forName: MessageSendWatchdog.stuckNotification, object: nil, queue: .main) { [weak self] note in
+			guard let self, let id = note.userInfo?["id"] as? String else { return }
+			// A message that never left Idle has no state change, so its row may still have an empty eventLogId
+			self.coreContext.doOnCoreQueue { _ in
+				guard !self.conversationMessagesSection.isEmpty,
+					  let index = self.conversationMessagesSection[0].rows.firstIndex(where: {
+						$0.eventModel.eventLogId == id
+						|| ($0.eventModel.eventLogId.isEmpty && $0.eventModel.eventLog.chatMessage?.messageId == id)
+					  }) else { return }
+				DispatchQueue.main.async {
+					guard index < self.conversationMessagesSection[0].rows.count else { return }
+					self.conversationMessagesSection[0].rows[index].eventModel.eventLogId = id
+					self.conversationMessagesSection[0].rows[index].message.status = .error
+				}
+			}
+		}
 	}
+	
+	private var sendStuckObserver: NSObjectProtocol?
 	
 	deinit {
 		if let historyImportObserver { NotificationCenter.default.removeObserver(historyImportObserver) }
+		if let sendStuckObserver { NotificationCenter.default.removeObserver(sendStuckObserver) }
 	}
 	
 	func addConversationDelegate(chatRoom: ChatRoom) {
@@ -349,7 +369,7 @@ class ConversationViewModel: ObservableObject {
 			var statusTmp: Message.Status? = .sending
 			switch message.state {
 			case .InProgress:
-				statusTmp = .sending
+				statusTmp = MessageSendWatchdog.shared.isStuck(message) ? .error : .sending
 			case .Delivered:
 				statusTmp = .sent
 			case .DeliveredToUser:
@@ -359,7 +379,7 @@ class ConversationViewModel: ObservableObject {
 			case .NotDelivered:
 				statusTmp = .error
 			default:
-				statusTmp = .sending
+				statusTmp = MessageSendWatchdog.shared.isStuck(message) ? .error : .sending
 			}
 			
 			let ephemeralExpireTimeTmp = message.ephemeralExpireTime
@@ -398,7 +418,7 @@ class ConversationViewModel: ObservableObject {
 					var statusTmp: Message.Status?
 					switch message.state {
 					case .InProgress:
-						statusTmp = .sending
+						statusTmp = MessageSendWatchdog.shared.isStuck(message) ? .error : .sending
 					case .Delivered:
 						statusTmp = .sent
 					case .DeliveredToUser:
@@ -408,7 +428,7 @@ class ConversationViewModel: ObservableObject {
 					case .NotDelivered:
 						statusTmp = .error
 					default:
-						statusTmp = .sending
+						statusTmp = MessageSendWatchdog.shared.isStuck(message) ? .error : .sending
 					}
 					if msgState == .FileTransferDone {
 						message.contents.filter({ $0.type != "text" }).enumerated().forEach { (contentIndex, content) in
@@ -863,7 +883,7 @@ class ConversationViewModel: ObservableObject {
 					var statusTmp: Message.Status? = .sending
 					switch chatMessage.state {
 					case .InProgress:
-						statusTmp = .sending
+						statusTmp = MessageSendWatchdog.shared.isStuck(chatMessage) ? .error : .sending
 					case .Delivered:
 						statusTmp = .sent
 					case .DeliveredToUser:
@@ -873,7 +893,7 @@ class ConversationViewModel: ObservableObject {
 					case .NotDelivered:
 						statusTmp = .error
 					default:
-						statusTmp = .sending
+						statusTmp = MessageSendWatchdog.shared.isStuck(chatMessage) ? .error : .sending
 					}
 					
 					var reactionsTmp: [String] = []
@@ -1124,7 +1144,7 @@ class ConversationViewModel: ObservableObject {
 					var statusTmp: Message.Status? = .sending
 					switch chatMessage.state {
 					case .InProgress:
-						statusTmp = .sending
+						statusTmp = MessageSendWatchdog.shared.isStuck(chatMessage) ? .error : .sending
 					case .Delivered:
 						statusTmp = .sent
 					case .DeliveredToUser:
@@ -1134,7 +1154,7 @@ class ConversationViewModel: ObservableObject {
 					case .NotDelivered:
 						statusTmp = .error
 					default:
-						statusTmp = .sending
+						statusTmp = MessageSendWatchdog.shared.isStuck(chatMessage) ? .error : .sending
 					}
 					
 					var reactionsTmp: [String] = []
@@ -1414,7 +1434,7 @@ class ConversationViewModel: ObservableObject {
 				var statusTmp: Message.Status? = .sending
 				switch chatMessage.state {
 				case .InProgress:
-					statusTmp = .sending
+					statusTmp = MessageSendWatchdog.shared.isStuck(chatMessage) ? .error : .sending
 				case .Delivered:
 					statusTmp = .sent
 				case .DeliveredToUser:
@@ -1424,7 +1444,7 @@ class ConversationViewModel: ObservableObject {
 				case .NotDelivered:
 					statusTmp = .error
 				default:
-					statusTmp = .sending
+					statusTmp = MessageSendWatchdog.shared.isStuck(chatMessage) ? .error : .sending
 				}
 				
 				var reactionsTmp: [String] = []
@@ -1660,7 +1680,7 @@ class ConversationViewModel: ObservableObject {
 		var statusTmp: Message.Status? = .sending
 		switch chatMessage.state {
 		case .InProgress:
-			statusTmp = .sending
+			statusTmp = MessageSendWatchdog.shared.isStuck(chatMessage) ? .error : .sending
 		case .Delivered:
 			statusTmp = .sent
 		case .DeliveredToUser:
@@ -1670,7 +1690,7 @@ class ConversationViewModel: ObservableObject {
 		case .NotDelivered:
 			statusTmp = .error
 		default:
-			statusTmp = .sending
+			statusTmp = MessageSendWatchdog.shared.isStuck(chatMessage) ? .error : .sending
 		}
 		
 		var reactionsTmp: [String] = []
@@ -1847,6 +1867,18 @@ class ConversationViewModel: ObservableObject {
 			if let message = chatMessage.eventModel.eventLog.chatMessage {
 				if message.state == .NotDelivered {
 					message.send()
+				} else if MessageSendWatchdog.shared.isStuck(message), let chatRoom = message.chatRoom {
+					// The SDK refuses to send again a message it still has in progress: send a copy, drop the stuck one
+					guard MessageSendWatchdog.shared.sendCopy(of: message, in: chatRoom) else { return }
+					let oldId = message.messageId
+					DispatchQueue.main.async {
+						if !self.conversationMessagesSection.isEmpty,
+						   let index = self.conversationMessagesSection[0].rows.firstIndex(where: {
+							   $0.eventModel.eventLogId == oldId || $0.eventModel === chatMessage.eventModel
+						   }) {
+							self.conversationMessagesSection[0].rows.remove(at: index)
+						}
+					}
 				}
 			}
 		}
@@ -2029,7 +2061,7 @@ class ConversationViewModel: ObservableObject {
 							var statusTmp: Message.Status? = .sending
 							switch chatMessage.state {
 							case .InProgress:
-								statusTmp = .sending
+								statusTmp = MessageSendWatchdog.shared.isStuck(chatMessage) ? .error : .sending
 							case .Delivered:
 								statusTmp = .sent
 							case .DeliveredToUser:
@@ -2039,7 +2071,7 @@ class ConversationViewModel: ObservableObject {
 							case .NotDelivered:
 								statusTmp = .error
 							default:
-								statusTmp = .sending
+								statusTmp = MessageSendWatchdog.shared.isStuck(chatMessage) ? .error : .sending
 							}
 							
 							var reactionsTmp: [String] = []
@@ -3331,7 +3363,7 @@ class ConversationViewModel: ObservableObject {
 					var statusTmp: Message.Status? = .sending
 					switch chatMessage.state {
 					case .InProgress:
-						statusTmp = .sending
+						statusTmp = MessageSendWatchdog.shared.isStuck(chatMessage) ? .error : .sending
 					case .Delivered:
 						statusTmp = .sent
 					case .DeliveredToUser:
@@ -3341,7 +3373,7 @@ class ConversationViewModel: ObservableObject {
 					case .NotDelivered:
 						statusTmp = .error
 					default:
-						statusTmp = .sending
+						statusTmp = MessageSendWatchdog.shared.isStuck(chatMessage) ? .error : .sending
 					}
 					
 					var reactionsTmp: [String] = []

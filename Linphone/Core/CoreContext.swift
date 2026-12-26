@@ -452,6 +452,7 @@ class CoreContext: ObservableObject {
 					}
 					
 					self.coreStartCount += 1
+					MessageSendWatchdog.shared.attach(core: core)
 					self.runMigration()
 					// Also the daily catch-up: background refresh tasks are not guaranteed to run
 					AutoLogUploader.shared.onCoreStarted(core: core)
@@ -1385,5 +1386,88 @@ extension CoreContext {
 		core.clearProvisioningHeaders()
 		core.addProvisioningHeader(headerName: "X-AN-Instance", value: own)
 		_ = try? config.sync()
+	}
+}
+
+/// A chat message the SDK never finishes sending stayed "sending" until the app restarted: a MESSAGE answered 401
+/// without a challenge (the PBX's answer to a stale nonce after a few idle minutes) or with one no stored credentials
+/// match is parked as waiting for authentication, with no timeout, and the SDK refuses to send a message again
+/// while it is in progress. A message still Idle or InProgress `timeout` seconds after it was sent (longer than the
+/// 32 s SIP transaction timeout) is shown as failed, and resending it sends a copy and deletes the stuck one.
+final class MessageSendWatchdog {
+	static let shared = MessageSendWatchdog()
+	static let timeout: TimeInterval = 45
+	/// Posted on the main queue; userInfo["id"]: the message id
+	static let stuckNotification = Notification.Name("anMessageSendStuck")
+	private static let TAG = "[MessageSendWatchdog]"
+
+	private let lock = NSLock()
+	private var stuckIds = Set<String>()
+	private var delegate: CoreDelegate?
+
+	/// Once, on the core queue.
+	func attach(core: Core) {
+		guard delegate == nil else { return }
+		let stub = CoreDelegateStub(onMessageSent: { (_: Core, _: ChatRoom, message: ChatMessage) in
+			self.watch(message)
+		})
+		core.addDelegate(delegate: stub)
+		delegate = stub
+	}
+
+	/// True for a message still Idle or InProgress after the timeout. Any queue.
+	func isStuck(_ message: ChatMessage) -> Bool {
+		let state = message.state
+		guard state == .InProgress || state == .Idle else { return false }
+		lock.lock()
+		defer { lock.unlock() }
+		return stuckIds.contains(message.messageId)
+	}
+
+	private func watch(_ message: ChatMessage) {
+		let id = message.messageId
+		guard !id.isEmpty else { return }
+		lock.lock()
+		stuckIds.remove(id)
+		lock.unlock()
+		coreQueue.asyncAfter(deadline: .now() + MessageSendWatchdog.timeout) {
+			let state = message.state
+			guard state == .InProgress || state == .Idle else { return }
+			self.lock.lock()
+			self.stuckIds.insert(id)
+			self.lock.unlock()
+			Log.warn("\(MessageSendWatchdog.TAG) Message still \(state) after \(Int(MessageSendWatchdog.timeout)) s, showing it as not delivered")
+			DispatchQueue.main.async {
+				NotificationCenter.default.post(name: MessageSendWatchdog.stuckNotification, object: nil, userInfo: ["id": id])
+			}
+		}
+	}
+
+	/// Sends a new message with the text and files of a stuck one, then deletes the stuck one. False (and nothing
+	/// changed) when a part of it cannot be copied. Core queue.
+	func sendCopy(of message: ChatMessage, in chatRoom: ChatRoom) -> Bool {
+		guard let copy = try? chatRoom.createEmptyMessage() else { return false }
+		for content in message.contents {
+			if content.isText {
+				copy.addUtf8TextContent(text: content.utf8Text ?? "")
+			} else if let path = content.filePath, !path.isEmpty, FileManager.default.fileExists(atPath: path),
+					  let fileContent = try? Factory.Instance.createContent() {
+				fileContent.type = content.type
+				fileContent.subtype = content.subtype
+				fileContent.name = content.name
+				fileContent.filePath = path
+				copy.addFileContent(content: fileContent)
+			} else {
+				Log.warn("\(MessageSendWatchdog.TAG) A part of the stuck message cannot be copied, not sending it again")
+				return false
+			}
+		}
+		lock.lock()
+		stuckIds.remove(message.messageId)
+		lock.unlock()
+		copy.send()
+		chatRoom.deleteMessage(message: message)
+		Log.info("\(MessageSendWatchdog.TAG) Stuck message sent again as a new message")
+		return true
 	}
 }
