@@ -27,6 +27,12 @@ class HistoryListViewModel: ObservableObject {
 	
 	@Published var callLogs: [HistoryModel] = []
 	var callLogsTmp: [HistoryModel] = []
+	/// Call-ID of each entry of callLogsTmp, same order, read on the core queue when the entry was built (main thread)
+	private var callLogsTmpIds: [String] = []
+	/// Start date of the newest entry of callLogsTmp (main thread)
+	private var newestStartDate: time_t = 0
+	/// Full rebuilds requested and not yet published (main thread): one-log updates wait for them
+	private var rebuildsPending = 0
 	
 	var callLogsAddressToDelete = ""
 	var callLogCoreDelegate: CoreDelegate?
@@ -60,55 +66,70 @@ class HistoryListViewModel: ObservableObject {
 	
 	/// Rebuilds the list from the core without adding another core delegate.
 	func reloadCallLogs() {
+		DispatchQueue.main.async { self.rebuildsPending += 1 }
 		coreContext.doOnCoreQueue { core in
-			let account = core.defaultAccount
-			let logs = (core.accountList.count > 1)
-				? (account?.callLogs ?? core.callLogs)
-				: core.callLogs
-			let models = logs.map { HistoryModel(callLog: $0) }
-			DispatchQueue.main.async {
-				self.callLogsTmp = models
-				self.applyCallLogsFilters()
+			self.rebuildCallLogs(core: core)
+		}
+	}
+
+	/// Builds a model for every call log and publishes the list. Core queue; the caller counted it in rebuildsPending.
+	private func rebuildCallLogs(core: Core) {
+		let account = core.defaultAccount
+		// Fetch all call logs if only one account to workaround no history issue
+		// TODO FIXME: remove workaround later
+		let logs = (core.accountList.count > 1)
+			? (account?.callLogs ?? core.callLogs)
+			: core.callLogs
+		let models = logs.map { HistoryModel(callLog: $0) }
+		let ids = logs.map { $0.callId ?? "" }
+		let newest = logs.first?.startDate ?? 0
+		DispatchQueue.main.async {
+			self.rebuildsPending -= 1
+			self.callLogsTmp = models
+			self.callLogsTmpIds = ids
+			self.newestStartDate = newest
+			self.applyCallLogsFilters()
+		}
+	}
+
+	/// A call started or ended: only its own log changed. Replaces that entry, or adds it first when it is the newest,
+	/// instead of building a model for every log (twice per call, up to the whole history). Anything else rebuilds as
+	/// before: several accounts, a log without a Call-ID, an older log, or a rebuild still on its way. Core queue.
+	private func onCallLogUpdated(core: Core, callLog: CallLog) {
+		let callId = callLog.callId ?? ""
+		guard core.accountList.count <= 1, !callId.isEmpty else {
+			DispatchQueue.main.async { self.rebuildsPending += 1 }
+			rebuildCallLogs(core: core)
+			return
+		}
+		let model = HistoryModel(callLog: callLog)
+		let startDate = callLog.startDate
+		DispatchQueue.main.async {
+			if self.rebuildsPending == 0 {
+				if let index = self.callLogsTmpIds.firstIndex(of: callId) {
+					self.callLogsTmp[index] = model
+					self.applyCallLogsFilters()
+					return
+				}
+				if startDate >= self.newestStartDate {
+					self.callLogsTmp.insert(model, at: 0)
+					self.callLogsTmpIds.insert(callId, at: 0)
+					self.newestStartDate = startDate
+					self.applyCallLogsFilters()
+					return
+				}
 			}
+			self.reloadCallLogs()
 		}
 	}
 	
 	func computeCallLogsList() {
+		rebuildsPending += 1
 		coreContext.doOnCoreQueue { core in
-			let account = core.defaultAccount
+			self.rebuildCallLogs(core: core)
 			
-			// Fetch all call logs if only one account to workaround no history issue
-			// TODO FIXME: remove workaround later
-			let logs = (core.accountList.count > 1)
-				? (account?.callLogs ?? core.callLogs)
-				: core.callLogs
-			
-			var callLogsTmpBis: [HistoryModel] = []
-			
-			logs.forEach { log in
-				callLogsTmpBis.append(HistoryModel(callLog: log))
-			}
-			
-			DispatchQueue.main.async {
-				self.callLogsTmp = callLogsTmpBis
-				self.applyCallLogsFilters()
-			}
-			
-			self.callLogCoreDelegate = CoreDelegateStub(onCallLogUpdated: { (_: Core, _: CallLog) in
-				let account = core.defaultAccount
-				let logs = account?.callLogs != nil ? account!.callLogs : core.callLogs
-				
-				var callLogsTmpBis: [HistoryModel] = []
-				
-				logs.forEach { log in
-					callLogsTmpBis.append(HistoryModel(callLog: log))
-				}
-				
-				DispatchQueue.main.async {
-					self.callLogsTmp = callLogsTmpBis
-					self.applyCallLogsFilters()
-				}
-				
+			self.callLogCoreDelegate = CoreDelegateStub(onCallLogUpdated: { (core: Core, callLog: CallLog) in
+				self.onCallLogUpdated(core: core, callLog: callLog)
                 SharedMainViewModel.shared.updateMissedCallsCount()
 			})
 			core.addDelegate(delegate: self.callLogCoreDelegate!)
@@ -235,6 +256,7 @@ class HistoryListViewModel: ObservableObject {
 				DispatchQueue.main.async {
 					self.callLogs.removeAll()
 					self.callLogsTmp.removeAll()
+					self.callLogsTmpIds.removeAll()
 				}
 			}
 		} else {
@@ -250,7 +272,12 @@ class HistoryListViewModel: ObservableObject {
 	}
 	
 	func removeCallLog(historyModel: HistoryModel) {
-		self.callLogsTmp.removeAll(where: { $0.id == historyModel.id })
+		if let index = self.callLogsTmp.firstIndex(where: { $0.id == historyModel.id }) {
+			self.callLogsTmp.remove(at: index)
+			if index < self.callLogsTmpIds.count {
+				self.callLogsTmpIds.remove(at: index)
+			}
+		}
 		self.callLogs.removeAll(where: { $0.id == historyModel.id })
 		
 		coreContext.doOnCoreQueue { core in
