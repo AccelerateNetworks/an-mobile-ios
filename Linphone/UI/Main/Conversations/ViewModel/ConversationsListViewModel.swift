@@ -369,6 +369,7 @@ class ConversationsListViewModel: ObservableObject {
 								self.addChatRoom(chatRoom: chatroom, core: core)
 							case .Deleted:
 								self.removeChatRoom(chatRoom: chatroom)
+								SharedMainViewModel.shared.updateUnreadMessagesCount()
 							default:
 								break
 							}

@@ -463,6 +463,8 @@ class ConversationModel: ObservableObject, Identifiable {
 		CoreContext.shared.doOnCoreQueue { core in
 			Log.info("\(ConversationModel.TAG) Deleting conversation \(LinphoneUtils.getConversationId(chatRoom: self.chatRoom))")
 			core.deleteChatRoom(chatRoom: self.chatRoom)
+			// its unread messages went with it: the tab and app icon badges count them no more
+			SharedMainViewModel.shared.updateUnreadMessagesCount()
 			
 			DispatchQueue.main.async {
 				ToastViewModel.shared.show("Success_chatroom_deleted")
