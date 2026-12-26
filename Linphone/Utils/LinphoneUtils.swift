@@ -383,8 +383,7 @@ class LinphoneUtils: NSObject {
 
 	/// Whether delivered and read notices go to this conversation: not in a 1-1 text with a phone number. Core queue.
 	public class func sendsReadNotices(_ room: ChatRoom) -> Bool {
-		return PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: room.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
-												peerUsername: room.peerAddress?.username)
+		return PhoneReadNotices.sendsReadNotices(room)
 	}
 
 	/// A 1-1 conversation an older version opened on the conference server instead of the PBX: what it sends reaches

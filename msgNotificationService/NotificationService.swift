@@ -83,6 +83,7 @@ class NotificationService: UNNotificationServiceExtension {
     
     var lc: Core?
     var coreDelegate: CoreDelegate?
+    var phoneNoticesDelegate: CoreDelegate?
     var iterateTimer: DispatchSourceTimer?
     private var mergeDbLockFd: Int32 = -1
 
@@ -203,6 +204,7 @@ class NotificationService: UNNotificationServiceExtension {
                 } else if let callId = bestAttemptContent.userInfo["call-id"] as? String {
                     Log.info("fetch msg for callid ["+callId+"]")
                     let message = lc!.getNewMessageFromCallid(callId: callId)
+                    PhoneReadNotices.afterDeliveredNotices(core: lc!)
                     
                     if let message = message {
                         
@@ -380,10 +382,23 @@ class NotificationService: UNNotificationServiceExtension {
 		let factoryPath = FileUtil.bundleFilePath("linphonerc-factory")!
 		if let config = Config.newForSharedCore(appGroupId: appGroupName, configFilename: "linphonerc", factoryConfigFilename: factoryPath) {
 			lc = try? Factory.Instance.createSharedCoreWithConfig(config: config, systemContext: nil, appGroupId: appGroupName, mainCore: false)
-			if lc == nil {
+			guard let lc else {
 				releaseMergeDbLock()
 				return false
 			}
+			// No delivered notice to a phone number, from this core either (it starts inside getNewMessageFromCallid)
+			PhoneReadNotices.recover(core: lc)
+			if let dbPath = PhoneReadNotices.databasePath(appGroupId: appGroupName) {
+				let cleared = PhoneReadNotices.clearOwed(dbPath: dbPath)
+				if cleared > 0 { Log.info("[msgNotificationService] cleared \(cleared) notice(s) owed to phone numbers") }
+			}
+			let phoneNotices = CoreDelegateStub(onMessageReceived: { (core: Core, room: ChatRoom, _: ChatMessage) in
+				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room)
+			}, onMessagesReceived: { (core: Core, room: ChatRoom, _: [ChatMessage]) in
+				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room)
+			})
+			phoneNoticesDelegate = phoneNotices
+			lc.addDelegate(delegate: phoneNotices)
 			return true
 		} else {
 			releaseMergeDbLock()
@@ -394,6 +409,7 @@ class NotificationService: UNNotificationServiceExtension {
     func stopCore() {
         Log.info("stop core")
         if let lc = lc {
+            PhoneReadNotices.afterDeliveredNotices(core: lc)
             lc.stop()
         }
         releaseMergeDbLock()
@@ -426,6 +442,7 @@ class NotificationService: UNNotificationServiceExtension {
             }
         })
         lc.addDelegate(delegate: coreDelegate!)
+        PhoneReadNotices.afterDeliveredNotices(core: lc)
         lc.stopAsync()
 
         // Auto iterate does not work for app extension, so we manualy loop.

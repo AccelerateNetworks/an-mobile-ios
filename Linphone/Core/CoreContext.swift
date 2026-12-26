@@ -135,6 +135,8 @@ class CoreContext: ObservableObject {
 	var networkStatusIsConnected: Bool = true // updated on core queue
 	
 	private var mCoreDelegate: CoreDelegate!
+	
+	private var phoneNoticesDelegate: CoreDelegate?
 	// Open once the core has started and callers dispatch directly; closed (deferring) otherwise.
 	private let dispatchGate = DeferredDispatchGate<Core>()
 	/// Verifies registered `pn-prid` syntax after `.Ok` and performs bounded self-healing (#54). Must run on coreQueue.
@@ -196,6 +198,7 @@ class CoreContext: ObservableObject {
 			}
 			AppServices.resetConfig()
 			if startCore {
+				CoreContext.clearOwedPhoneNotices()
 				try?core.start()
 			}
 			self.handleConfigurationChanged(status: .Successful)
@@ -768,6 +771,18 @@ class CoreContext: ObservableObject {
 			})
 			
 			self.mCore.addDelegate(delegate: self.mCoreDelegate)
+
+			// No delivered notice to a phone number: the SDK decides right after these callbacks
+			PhoneReadNotices.recover(core: self.mCore)
+			let phoneNotices = CoreDelegateStub(onMessageReceived: { (core: Core, room: ChatRoom, _: ChatMessage) in
+				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room)
+				coreQueue.async { PhoneReadNotices.afterDeliveredNotices(core: core) }
+			}, onMessagesReceived: { (core: Core, room: ChatRoom, _: [ChatMessage]) in
+				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room)
+				coreQueue.async { PhoneReadNotices.afterDeliveredNotices(core: core) }
+			})
+			self.phoneNoticesDelegate = phoneNotices
+			self.mCore.addDelegate(delegate: phoneNotices)
 			
 			self.mCore.autoIterateEnabled = true
 
@@ -787,6 +802,7 @@ class CoreContext: ObservableObject {
 			}
 
 			CoreContext.clearStaleMainCoreState(appGroup: SharedMainViewModel.appGroupName)
+			CoreContext.clearOwedPhoneNotices()
 			try? self.mCore.start()
 		}
 	}
@@ -852,6 +868,16 @@ class CoreContext: ObservableObject {
 		var ts = timespec()
 		clock_gettime(CLOCK_MONOTONIC, &ts)
 		return Int(ts.tv_sec) * 1000 + (Int(ts.tv_nsec) + 500_000) / 1_000_000
+	}
+
+	/// Every core start sends the delivered notices the database still owes, whatever the conversation: texts from
+	/// phone numbers owe none (PhoneReadNotices). Before each start.
+	static func clearOwedPhoneNotices() {
+		guard let dbPath = PhoneReadNotices.databasePath(appGroupId: SharedMainViewModel.appGroupName) else { return }
+		let cleared = PhoneReadNotices.clearOwed(dbPath: dbPath)
+		if cleared > 0 {
+			Log.info("[CoreContext] Cleared \(cleared) delivered/read notice(s) owed to phone numbers")
+		}
 	}
 
 	private static func clearStaleMainCoreState(appGroup: String) {
@@ -978,6 +1004,7 @@ class CoreContext: ObservableObject {
 	private func restartCoreForProvisioning(core: Core) -> Bool {
 		core.stop()
 		do {
+			CoreContext.clearOwedPhoneNotices()
 			try core.start()
 			return true
 		} catch {
@@ -1101,6 +1128,7 @@ class CoreContext: ObservableObject {
 			self.foregroundGeneration += 1
 
 			let wasOn = self.mCore.globalState == .On
+			if !wasOn { CoreContext.clearOwedPhoneNotices() }
 			try? self.mCore.start()
 			if wasOn {
 				// The core was not stopped in the background: the notification extension may have registered in its

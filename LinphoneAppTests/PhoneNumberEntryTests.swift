@@ -1,4 +1,5 @@
 import XCTest
+import SQLite3
 @testable import LinphoneApp
 
 /// Every row of the shared phone number entry table, plus the cases around it that must keep today's behaviour.
@@ -138,5 +139,48 @@ final class PhoneNumberPeerTests: XCTestCase {
 		XCTAssertFalse(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: true, peerUsername: "12065551234"))
 		XCTAssertTrue(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: true, peerUsername: "101"))
 		XCTAssertTrue(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: false, peerUsername: "conf"))
+	}
+}
+
+/// The delivered/read notices the database owes to phone numbers are cleared before a core start; others are kept.
+final class PhoneReadNoticesDatabaseTests: XCTestCase {
+
+	func testUserPart() {
+		XCTAssertEqual(PhoneReadNotices.userPart("sip:12065551234@example.com;transport=tls"), "12065551234")
+		XCTAssertEqual(PhoneReadNotices.userPart("sips:101@example.com"), "101")
+	}
+
+	func testClearOwedKeepsExtensionsAndGroups() throws {
+		let path = FileManager.default.temporaryDirectory.appendingPathComponent("notices-\(UUID().uuidString).db").path
+		defer { try? FileManager.default.removeItem(atPath: path) }
+		var db: OpaquePointer?
+		XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+		let setup = """
+		CREATE TABLE sip_address (id INTEGER PRIMARY KEY, value TEXT);
+		CREATE TABLE chat_room (id INTEGER PRIMARY KEY, peer_sip_address_id INTEGER, capabilities INTEGER);
+		CREATE TABLE conference_event (event_id INTEGER PRIMARY KEY, chat_room_id INTEGER);
+		CREATE TABLE conference_chat_message_event (event_id INTEGER PRIMARY KEY, direction INTEGER,
+		  delivery_notification_required INTEGER, display_notification_required INTEGER);
+		INSERT INTO sip_address VALUES (1, 'sip:12065551234@example.com'), (2, 'sip:101@example.com'),
+		  (3, 'sip:conference-factory@example.com');
+		INSERT INTO chat_room VALUES (10, 1, 1), (20, 2, 1), (30, 1, 36), (40, 3, 36);
+		INSERT INTO conference_event VALUES (100, 10), (101, 10), (102, 10), (200, 20), (300, 30), (400, 40);
+		INSERT INTO conference_chat_message_event VALUES
+		  (100, 0, 1, 1), (101, 0, 0, 1), (102, 1, 1, 1), (200, 0, 1, 1), (300, 0, 1, 1), (400, 0, 1, 1);
+		"""
+		XCTAssertEqual(sqlite3_exec(db, setup, nil, nil, nil), SQLITE_OK)
+		sqlite3_close(db)
+
+		XCTAssertEqual(PhoneReadNotices.clearOwed(dbPath: path), 2)
+
+		XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+		defer { sqlite3_close(db) }
+		var stmt: OpaquePointer?
+		XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT event_id, delivery_notification_required + display_notification_required FROM conference_chat_message_event ORDER BY event_id", -1, &stmt, nil), SQLITE_OK)
+		var owed: [Int64: Int32] = [:]
+		while sqlite3_step(stmt) == SQLITE_ROW { owed[sqlite3_column_int64(stmt, 0)] = sqlite3_column_int(stmt, 1) }
+		sqlite3_finalize(stmt)
+		// phone 1-1 incoming cleared; its outgoing, the extension, and groups untouched
+		XCTAssertEqual(owed, [100: 0, 101: 0, 102: 2, 200: 2, 300: 2, 400: 2])
 	}
 }

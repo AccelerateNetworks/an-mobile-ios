@@ -547,11 +547,11 @@ class ConversationsListViewModel: ObservableObject {
 	}
 	
 	func markAsReadSelectedConversation() {
-		coreContext.doOnCoreQueue { _ in
+		coreContext.doOnCoreQueue { core in
 			let unreadMessagesCount = self.selectedConversation!.chatRoom.unreadMessagesCount
 			
 			if unreadMessagesCount > 0 {
-				self.selectedConversation!.chatRoom.markAsRead()
+				PhoneReadNotices.markAsRead(core: core, room: self.selectedConversation!.chatRoom)
 				SharedMainViewModel.shared.updateUnreadMessagesCount()
                 DispatchQueue.main.async {
                     self.selectedConversation!.unreadMessagesCount = 0
