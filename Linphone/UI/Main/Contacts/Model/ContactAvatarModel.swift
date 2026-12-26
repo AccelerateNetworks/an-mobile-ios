@@ -73,6 +73,12 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 		self.resetContactAvatarModel(friend: friend, name: name, address: address, withPresence: withPresence)
 	}
 	
+	/// Whether any account has an end-to-end encryption (LIME) server: only then can friends have devices with a
+	/// security level. Core queue.
+	static func endToEndEncryptionInUse(core: Core) -> Bool {
+		return core.accountList.contains { !($0.params?.limeServerUrl ?? "").isEmpty }
+	}
+
 	func resetContactAvatarModel(friend: Friend?, name: String, address: String, withPresence: Bool?) {
 		CoreContext.shared.doOnCoreQueue { core in
 			self.friend = friend
@@ -125,8 +131,12 @@ class ContactAvatarModel: ObservableObject, Identifiable {
 			var lastPresenceInfoTmp = ""
 			var presenceStatusTmp: ConsolidatedPresence = .Offline
 			
-			let unsafeFriendTmp = (friend?.securityLevel ?? .None) == .Unsafe
-			let trustedFriendTmp = (friend?.securityLevel ?? .None) == .EndToEndEncryptedAndVerified
+			// The level comes from the devices end-to-end encryption recorded (one database query per address of the
+			// friend, twice per contact before): without an account using it there are none, so it is None. About
+			// 250 ms of core queue per contacts refresh with a 1,000-entry directory.
+			let securityLevel = ContactAvatarModel.endToEndEncryptionInUse(core: core) ? (friend?.securityLevel ?? .None) : .None
+			let unsafeFriendTmp = securityLevel == .Unsafe
+			let trustedFriendTmp = securityLevel == .EndToEndEncryptedAndVerified
 			
 			if let friend = friend, withPresence == true {
                 
