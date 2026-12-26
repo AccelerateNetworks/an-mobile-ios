@@ -348,10 +348,14 @@ struct ConversationRow: View {
 		.listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
 		.listRowSeparator(.hidden)
 		.background(.white)
+		// The whole row takes taps, gaps between the texts and spacers included
+		.contentShape(Rectangle())
 		.onTapGesture {
 			conversationsListViewModel.changeDisplayedChatRoom(conversationModel: conversation)
 		}
-		.onLongPressGesture(minimumDuration: 0.2) {
+		// 0.2 s turned an ordinary unhurried tap into a long press, so the row did not open; 0.5 s is the
+		// usual iOS long press
+		.onLongPressGesture(minimumDuration: 0.5) {
 			conversationsListViewModel.selectedConversation = conversation
 			showingSheet.toggle()
 		}
