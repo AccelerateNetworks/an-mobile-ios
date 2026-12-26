@@ -88,9 +88,12 @@ struct ContactRow: View {
 						.frame(maxWidth: .infinity, alignment: .leading)
 						.foregroundStyle(Color.orangeMain500)
 						.lineLimit(1)
+					// a contact with numbers only (company contact of the directory) shows its first number
 					if let subtitle = PhoneNumberDisplayFormatter.subtitleUnderName(
 						displayName: contactAvatarModel.name,
-						rawNumber: contactAvatarModel.address
+						rawNumber: contactAvatarModel.address.isEmpty
+							? contactAvatarModel.phoneNumbersWithLabel.first?.phoneNumber
+							: contactAvatarModel.address
 					), !subtitle.isEmpty {
 						Text(subtitle)
 							.foregroundStyle(Color.grayMain2c500)

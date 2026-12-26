@@ -97,8 +97,24 @@ final class MagicSearchSingleton: ObservableObject {
 			// with thousands of results)
 			var keptKeys = Set<String>()
 			var keptFriends = Set<ObjectIdentifier>()
+			// A directory entry is shown once, as itself (its own name, presence): not again as its local copy, and not
+			// once per address or number. Without its entry in the results, the copy stands in.
+			let results = magicSearch.lastSearch
+			var directoryInResults = Set<OpaquePointer>()
+			for result in results where result.friend?.friendList?.type == .VCard4 {
+				if let pointer = result.friend?.getCobject { directoryInResults.insert(pointer) }
+			}
+			var keptDirectory = Set<OpaquePointer>()
 			
-			magicSearch.lastSearch.forEach { searchResult in
+			results.forEach { searchResult in
+				if let friend = searchResult.friend, let original = self.contactsManager.directoryOriginal(of: friend),
+				   let pointer = original.getCobject, directoryInResults.contains(pointer) {
+					return
+				}
+				if let friend = searchResult.friend, friend.friendList?.type == .VCard4, let pointer = friend.getCobject,
+				   !keptDirectory.insert(pointer).inserted {
+					return
+				}
                     if let friend = searchResult.friend, (friend.friendList?.displayName == self.nativeAddressBookFriendList || friend.friendList?.displayName == self.linphoneAddressBookFriendList || friend.friendList?.displayName == self.tempRemoteAddressBookFriendList) {
 					// Deduplicate per friend, not per address: distinct friends
 					// may share the same SIP address and must all be visible.
