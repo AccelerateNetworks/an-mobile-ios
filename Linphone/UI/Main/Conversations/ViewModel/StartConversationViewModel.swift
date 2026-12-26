@@ -38,6 +38,10 @@ class StartConversationViewModel: ObservableObject {
 	
 	@Published var hideGroupChatButton: Bool = false
 	@Published var operationGroupInProgress: Bool = false
+	/// Why the last group creation failed, shown in the subject popup; the subject and members stay for a retry
+	@Published var groupCreationError: String?
+	/// The group room being created (core queue only)
+	private var pendingGroupRoom: ChatRoom?
 	@Published var operationOneToOneInProgress: Bool = false
 	@Published var displayedConversation: ConversationModel?
 	
@@ -85,6 +89,7 @@ class StartConversationViewModel: ObservableObject {
 			}
 			
 			DispatchQueue.main.async {
+				self.groupCreationError = nil
 				self.operationGroupInProgress = true
 			}
 			
@@ -119,10 +124,6 @@ class StartConversationViewModel: ObservableObject {
 				}
 				Log.info("\(StartConversationViewModel.TAG) Group members: \(participantsTmp.map { $0.asStringUriOnly() })")
 				
-				DispatchQueue.main.async {
-					self.participants.removeAll()
-				}
-				
 				if account!.params != nil {
 					let chatRoom = try core.createChatRoom(params: chatRoomParams, participants: participantsTmp)
 					
@@ -135,13 +136,18 @@ class StartConversationViewModel: ObservableObject {
 							
 							let model = ConversationModel(chatRoom: chatRoom)
 							DispatchQueue.main.async {
+								self.participants.removeAll()
 								self.displayedConversation = model
 								self.operationGroupInProgress = false
 							}
+						} else if chatRoom.state == ChatRoom.State.CreationFailed {
+							Log.error("\(StartConversationViewModel.TAG) Conversation \(groupChatRoomSubject) creation failed at once")
+							self.groupCreationFailed(core: core, chatRoom: chatRoom, reason: .refused)
 						} else {
 							Log.info(
 								"\(StartConversationViewModel.TAG) Conversation \(groupChatRoomSubject) isn't in Created state yet, wait for it"
 							)
+							self.pendingGroupRoom = chatRoom
 							self.chatRoomAddDelegate(core: core, chatRoom: chatRoom)
 						}
 					} else {
@@ -150,6 +156,7 @@ class StartConversationViewModel: ObservableObject {
 						
 						let model = ConversationModel(chatRoom: chatRoom)
 						DispatchQueue.main.async {
+							self.participants.removeAll()
 							self.displayedConversation = model
 							self.operationGroupInProgress = false
 						}
@@ -158,11 +165,7 @@ class StartConversationViewModel: ObservableObject {
 			} catch let error {
 				Log.error("\(StartConversationViewModel.TAG) Failed to create group conversation \(groupChatRoomSubject)!")
 				Log.error("\(StartConversationViewModel.TAG) \(error)")
-				
-				DispatchQueue.main.async {
-					self.operationGroupInProgress = false
-					ToastViewModel.shared.show("Failed_to_create_conversation_error")
-				}
+				self.groupCreationFailed(core: core, chatRoom: nil, reason: .refused)
 			}
 		}
 	}
@@ -265,11 +268,8 @@ class StartConversationViewModel: ObservableObject {
 					chatRoom.removeDelegate(delegate: chatRoomDelegate)
 				}
 				self.chatRoomDelegate = nil
-				DispatchQueue.main.async {
-					self.operationOneToOneInProgress = false
-					self.operationGroupInProgress = false
-					ToastViewModel.shared.show("Failed_to_create_conversation_error")
-				}
+				self.creationFailed(core: core, chatRoom: chatRoom,
+									reason: state == ChatRoom.State.CreationFailed ? .refused : .closed)
 			}
 		}, onConferenceJoined: { (chatRoom: ChatRoom, _: EventLog) in
 			let state = chatRoom.state
@@ -282,8 +282,12 @@ class StartConversationViewModel: ObservableObject {
 				}
 				self.chatRoomDelegate = nil
 				
+				self.pendingGroupRoom = nil
 				let model = ConversationModel(chatRoom: chatRoom)
 				DispatchQueue.main.async {
+					if self.operationGroupInProgress {
+						self.participants.removeAll()
+					}
 					self.displayedConversation = model
 					self.operationOneToOneInProgress = false
 					self.operationGroupInProgress = false
@@ -294,29 +298,74 @@ class StartConversationViewModel: ObservableObject {
 					chatRoom.removeDelegate(delegate: chatRoomDelegate)
 				}
 				self.chatRoomDelegate = nil
-				DispatchQueue.main.async {
-					self.operationOneToOneInProgress = false
-					self.operationGroupInProgress = false
-					ToastViewModel.shared.show("Failed_to_create_conversation_error")
-				}
+				self.creationFailed(core: core, chatRoom: chatRoom, reason: .refused)
 			}
 		})
 		chatRoom.addDelegate(delegate: self.chatRoomDelegate!)
 		// Give up after 30 s if the server never answers, so the overlay cannot hang forever
 		let waitingDelegate = self.chatRoomDelegate
 		DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
-			CoreContext.shared.doOnCoreQueue { _ in
+			CoreContext.shared.doOnCoreQueue { core in
 				guard let waitingDelegate = waitingDelegate, (self.chatRoomDelegate as AnyObject?) === (waitingDelegate as AnyObject),
 					  chatRoom.state != ChatRoom.State.Created else { return }
 				Log.error("\(StartConversationViewModel.TAG) Conversation still not created after 30 s (state \(chatRoom.state)), giving up")
 				chatRoom.removeDelegate(delegate: waitingDelegate)
 				self.chatRoomDelegate = nil
-				DispatchQueue.main.async {
-					self.operationOneToOneInProgress = false
-					self.operationGroupInProgress = false
-					ToastViewModel.shared.show("Failed_to_create_conversation_error")
-				}
+				self.creationFailed(core: core, chatRoom: chatRoom, reason: .noAnswer)
 			}
+		}
+	}
+	
+	enum GroupCreationFailure {
+		/// the server answered the creation request with an error (488 "less than 2 participants" when it cannot reach the members)
+		case refused
+		/// the server ended the new room before it was set up
+		case closed
+		/// no answer within 30 s
+		case noAnswer
+	}
+	
+	/// A room the server did not create is deleted here so no dead group stays in the list. Core queue only.
+	private func creationFailed(core: Core?, chatRoom: ChatRoom, reason: GroupCreationFailure) {
+		guard chatRoom === pendingGroupRoom else {
+			// 1-1 conversation: keep the old behaviour (toast only)
+			DispatchQueue.main.async {
+				self.operationOneToOneInProgress = false
+				self.operationGroupInProgress = false
+				ToastViewModel.shared.show("Failed_to_create_conversation_error")
+			}
+			return
+		}
+		pendingGroupRoom = nil
+		groupCreationFailed(core: core, chatRoom: chatRoom, reason: reason)
+	}
+	
+	/// Core queue only. The subject and members are kept so the user can try again from the same popup.
+	private func groupCreationFailed(core: Core?, chatRoom: ChatRoom?, reason: GroupCreationFailure) {
+		if let chatRoom, let core, chatRoom.state != ChatRoom.State.Deleted {
+			let id = LinphoneUtils.getChatRoomId(room: chatRoom)
+			// Not from inside the room's own state callback: the SDK is still using the room there
+			coreContext.doOnCoreQueue { _ in
+				Log.info("\(StartConversationViewModel.TAG) Deleting group \(id) the server did not create")
+				core.deleteChatRoom(chatRoom: chatRoom)
+			}
+		}
+		let message: String
+		switch reason {
+		case .refused:
+			message = String(localized: "conversation_group_creation_refused",
+							 defaultValue: "Could not create the group: the server refused it. Check the members' numbers and try again.")
+		case .closed:
+			message = String(localized: "conversation_group_creation_closed",
+							 defaultValue: "Could not create the group: the server closed it. Try again.")
+		case .noAnswer:
+			message = String(localized: "conversation_group_creation_no_answer",
+							 defaultValue: "Could not create the group: no answer from the server. Try again.")
+		}
+		DispatchQueue.main.async {
+			self.groupCreationError = message
+			self.operationOneToOneInProgress = false
+			self.operationGroupInProgress = false
 		}
 	}
 	

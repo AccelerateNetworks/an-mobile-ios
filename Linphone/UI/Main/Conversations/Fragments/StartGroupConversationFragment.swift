@@ -52,6 +52,8 @@ struct StartGroupConversationFragment: View {
 				PopupLoadingView()
 					.background(.black.opacity(0.65))
 					.onDisappear {
+						// Failed: stay on the subject popup with the error, the subject and the members for a retry
+						guard let displayedConversation = startConversationViewModel.displayedConversation else { return }
 						startConversationViewModel.searchField = ""
 						MagicSearchSingleton.shared.currentFilter = ""
 						MagicSearchSingleton.shared.searchForContacts()
@@ -59,10 +61,8 @@ struct StartGroupConversationFragment: View {
 						
 						isShowStartConversationFragment = false
 						
-						if let displayedConversation = startConversationViewModel.displayedConversation {
-							self.conversationsListViewModel.changeDisplayedChatRoom(conversationModel: displayedConversation)
-							startConversationViewModel.displayedConversation = nil
-						}
+						self.conversationsListViewModel.changeDisplayedChatRoom(conversationModel: displayedConversation)
+						startConversationViewModel.displayedConversation = nil
 					}
 			}
 		}
@@ -87,10 +87,23 @@ struct StartGroupConversationFragment: View {
 							.inset(by: 0.5)
 							.stroke(isMessageTextFocused ? Color.orangeMain500 : Color.gray200, lineWidth: 1)
 					)
-					.padding(.bottom)
+					.padding(.bottom, startConversationViewModel.groupCreationError == nil ? 16 : 6)
 					.focused($isMessageTextFocused)
+					.onChange(of: startConversationViewModel.messageText) { _ in
+						startConversationViewModel.groupCreationError = nil
+					}
+				
+				if let error = startConversationViewModel.groupCreationError {
+					Text(error)
+						.foregroundStyle(Color.redDanger500)
+						.default_text_style(styleSize: 14)
+						.fixedSize(horizontal: false, vertical: true)
+						.padding(.bottom, 10)
+						.accessibilityIdentifier("group_creation_error")
+				}
 				
 				Button(action: {
+					startConversationViewModel.groupCreationError = nil
 					startConversationViewModel.participants.removeAll()
 				}, label: {
 					Text("dialog_cancel")
