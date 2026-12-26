@@ -226,6 +226,7 @@ class ContactsListViewModel: ObservableObject {
 					}
 				}
 				self.selectedFriendToDelete!.friend!.remove()
+				ContactsManager.shared.invalidateFriendIndex()
 				
 				DispatchQueue.main.async {
 					ToastViewModel.shared.show("Success_remove_contact")
@@ -238,6 +239,7 @@ class ContactsListViewModel: ObservableObject {
 					ToastViewModel.shared.show("Success_remove_contact")
 				}
 				SharedMainViewModel.shared.displayedFriend!.friend!.remove()
+				ContactsManager.shared.invalidateFriendIndex()
 			}
 			
 			MagicSearchSingleton.shared.searchForContacts()

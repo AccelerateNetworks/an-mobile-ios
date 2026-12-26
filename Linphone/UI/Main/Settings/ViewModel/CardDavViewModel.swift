@@ -119,11 +119,13 @@ class CardDavViewModel: ObservableObject {
 						if let friendAddress = friend.address,
 						   friendList.friends.contains(where: { $0.address?.weakEqual(address2: friendAddress) == true }) {
 							_ = tempRemoteFriendList.removeFriend(linphoneFriend: friend)
+							ContactsManager.shared.invalidateFriendIndex()
 						}
 					}
 				}
 				
 				core.removeFriendList(list: friendList)
+				ContactsManager.shared.invalidateFriendIndex()
 				Log.info("\(CardDavViewModel.TAG) Removed friends list with display name \(name ?? "")")
 				
 				Log.info("\(CardDavViewModel.TAG) Notifying contacts manager that contacts have changed")
@@ -157,6 +159,7 @@ class CardDavViewModel: ObservableObject {
 				if let foundFriendList = foundFriendList {
 					Log.warn("\(CardDavViewModel.TAG) Friend list \(name) already exists, removing it first")
 					core.removeFriendList(list: foundFriendList)
+					ContactsManager.shared.invalidateFriendIndex()
 				}
 			}
 			
@@ -276,6 +279,7 @@ class CardDavViewModel: ObservableObject {
 								friendList.removeDelegate(delegate: friendListDelegate)
 							}
 							core.removeFriendList(list: friendList)
+							ContactsManager.shared.invalidateFriendIndex()
 						}
 					default: break
 					}

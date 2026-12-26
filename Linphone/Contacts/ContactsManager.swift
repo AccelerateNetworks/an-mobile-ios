@@ -138,6 +138,7 @@ final class ContactsManager: ObservableObject {
                     }
                 }
 				
+				self.invalidateFriendIndex()
 				self.refreshCardDavContacts()
 			}
 			
@@ -355,6 +356,7 @@ final class ContactsManager: ObservableObject {
 								}
 							}
 						}
+						self.invalidateFriendIndex()
 						
 						DispatchQueue.main.async {
 							completion()
@@ -439,6 +441,7 @@ final class ContactsManager: ObservableObject {
 		
 		// Commit changes
 		friend.done()
+		invalidateFriendIndex()
 
 		return friend
 	}
@@ -502,6 +505,14 @@ final class ContactsManager: ObservableObject {
 		}
 	}
 	
+	/// The contact of an address: the first friend, over the native, Linphone, temporary remote and CardDAV lists in
+	/// that order, that holds the address (same URI, or same username on the same domain, the username also in its
+	/// +1 / 1 / 10 digit spellings) or one of its phone numbers (the same rules: digits, NANP spellings, or the
+	/// account's normalized form). Calls arrive as +14253338358, texts as 14253338358 and contacts hold whatever was
+	/// typed (android #36).
+	/// Every list row asks this; walking all friends each time (with an SDK call per phone number) cost about 2 ms
+	/// per row with a 1,000 entry directory, so it reads a table of all friends' keys, built on first use and
+	/// dropped whenever contacts, friend lists or the default account change.
 	func getFriendWithAddress(address: Address?) -> Friend? {
 		guard let address = address, let clonedAddress = address.clone() else {
 			return nil
@@ -512,68 +523,92 @@ final class ContactsManager: ObservableObject {
 		
 		let core = CoreContext.shared.mCore
 		let account = core?.defaultAccount
-		
-		let normalizedIncoming = address.username.flatMap {
-			account?.normalizePhoneNumber(username: $0)
-		}
-		
-		// Calls arrive as +14253338358, texts as 14253338358 and contacts hold whatever was typed,
-		// so an exact match misses the contact for one of them (android #36)
+		let index = friendIndex(core: core, account: account)
+
 		let incomingUsername = address.username ?? ""
-		let incomingDomain = address.domain?.lowercased()
-		let incomingVariants = LinphoneUtils.nanpPhoneNumberVariants(incomingUsername)
+		let incomingDomain = address.domain?.lowercased() ?? ""
+		var keys = ["uri:" + sipUri]
+		if !incomingUsername.isEmpty {
+			keys.append("user:" + incomingUsername + "@" + incomingDomain)
+			for variant in LinphoneUtils.nanpPhoneNumberVariants(incomingUsername) {
+				keys.append("user:" + variant + "@" + incomingDomain)
+			}
+		}
+		if let digits = LinphoneUtils.phoneNumberFromSipEntry(incomingUsername) {
+			keys.append("tel:" + digits)
+		}
+		if let normalized = account?.normalizePhoneNumber(username: incomingUsername), !normalized.isEmpty {
+			keys.append("norm:" + normalized)
+		}
 
-		func matches(_ friend: Friend) -> Bool {
+		var best: (rank: Int, friend: Friend)?
+		for key in keys {
+			if let hit = index.byKey[key], best == nil || hit.rank < best!.rank {
+				best = hit
+			}
+		}
+		return best?.friend
+	}
 
-			// The username itself is compared too: a contact may hold the number under the other scheme (sips:)
-			let sipMatch = friend.addresses.contains {
-				$0.asStringUriOnly() == sipUri
-				|| (!incomingUsername.isEmpty && $0.domain?.lowercased() == incomingDomain
-					&& ($0.username == incomingUsername || incomingVariants.contains($0.username ?? "")))
-			}
-			
-			let phoneMatch = friend.phoneNumbers.contains { phone in
-				guard
-					let normalizedIncoming,
-					!normalizedIncoming.isEmpty,
-					let normalized = account?.normalizePhoneNumber(username: phone),
-					!normalized.isEmpty
-				else {
-					return LinphoneUtils.phoneNumbersMatch(phone, incomingUsername)
+	private struct FriendIndex {
+		let account: OpaquePointer?
+		/// key -> first friend holding it, with its place in the search order
+		let byKey: [String: (rank: Int, friend: Friend)]
+	}
+
+	private var friendIndexCache: FriendIndex?
+	private let friendIndexLock = NSLock()
+
+	/// Drops the lookup table; the next lookup builds it again. Any queue.
+	func invalidateFriendIndex() {
+		friendIndexLock.lock()
+		friendIndexCache = nil
+		friendIndexLock.unlock()
+	}
+
+	private func friendIndex(core: Core?, account: Account?) -> FriendIndex {
+		friendIndexLock.lock()
+		defer { friendIndexLock.unlock() }
+		if let cached = friendIndexCache, cached.account == account?.getCobject {
+			return cached
+		}
+		let started = CFAbsoluteTimeGetCurrent()
+		var lists: [FriendList] = [self.friendList, self.linphoneFriendList, self.tempRemoteFriendList].compactMap { $0 }
+		if let core {
+			lists += core.friendsLists.filter { $0.type == .CardDAV }
+		}
+		var byKey: [String: (rank: Int, friend: Friend)] = [:]
+		var rank = 0
+		func add(_ key: String, _ friend: Friend) {
+			if byKey[key] == nil { byKey[key] = (rank, friend) }
+		}
+		for list in lists {
+			for friend in list.friends {
+				for friendAddress in friend.addresses {
+					add("uri:" + friendAddress.asStringUriOnly(), friend)
+					// a username matches the incoming one or one of its NANP spellings (that relation goes both ways)
+					if let username = friendAddress.username, !username.isEmpty {
+						add("user:" + username + "@" + (friendAddress.domain?.lowercased() ?? ""), friend)
+					}
 				}
-				return normalized == normalizedIncoming || LinphoneUtils.phoneNumbersMatch(phone, incomingUsername)
-			}
-			return sipMatch || phoneMatch
-		}
-		
-		var friend: Friend?
-		
-		// Friend list
-		if let friendList = self.friendList {
-			friend = friendList.friends.first(where: matches)
-		}
-		
-		// Linphone friend list
-		if friend == nil, let linphoneFriendList = self.linphoneFriendList {
-			friend = linphoneFriendList.friends.first(where: matches)
-		}
-		
-		// Temp remote friend list
-		if friend == nil, let tempRemoteFriendList = self.tempRemoteFriendList {
-			friend = tempRemoteFriendList.friends.first(where: matches)
-		}
-		
-		// CardDAV lists
-		if friend == nil, let core {
-			for list in core.friendsLists where list.type == .CardDAV {
-				friend = list.friends.first(where: matches)
-				if friend != nil {
-					break
+				for phone in friend.phoneNumbers {
+					if let digits = LinphoneUtils.phoneNumberFromSipEntry(phone) {
+						add("tel:" + digits, friend)
+						for variant in LinphoneUtils.nanpPhoneNumberVariants(digits) {
+							add("tel:" + variant, friend)
+						}
+					}
+					if let normalized = account?.normalizePhoneNumber(username: phone), !normalized.isEmpty {
+						add("norm:" + normalized, friend)
+					}
 				}
+				rank += 1
 			}
 		}
-		
-		return friend
+		let index = FriendIndex(account: account?.getCobject, byKey: byKey)
+		friendIndexCache = index
+		Log.info("\(ContactsManager.TAG) Contact lookup table built: \(rank) contacts, \(byKey.count) keys, \(Int((CFAbsoluteTimeGetCurrent() - started) * 1000)) ms")
+		return index
 	}
 	
 	func getFriendWithAddressInCoreQueue(address: Address?, completion: @escaping (Friend?) -> Void) {
@@ -600,14 +635,18 @@ final class ContactsManager: ObservableObject {
 			let friendListDelegateTmp = FriendListDelegateStub(
 				onContactCreated: { (friendList: FriendList, linphoneFriend: Friend) in
 					Log.info("\(ContactsManager.TAG) FriendListDelegateStub onContactCreated")
+					self.invalidateFriendIndex()
 				},
 				onContactDeleted: { (friendList: FriendList, linphoneFriend: Friend) in
 					Log.info("\(ContactsManager.TAG) FriendListDelegateStub onContactDeleted")
+					self.invalidateFriendIndex()
 				},
 				onContactUpdated: { (friendList: FriendList, newFriend: Friend, oldFriend: Friend) in
 					Log.info("\(ContactsManager.TAG) FriendListDelegateStub onContactUpdated")
+					self.invalidateFriendIndex()
 				},
 				onSyncStatusChanged: { (friendList: FriendList, status: FriendList.SyncStatus?, message: String?) in
+					self.invalidateFriendIndex()
 					Log.info("\(ContactsManager.TAG) FriendListDelegateStub onSyncStatusChanged \(friendList.displayName ?? "No Display Name") -- Status: \(status != nil ? String(describing: status!) : "No Status")")
 					if status == .Successful {
 						if friendList.type == .VCard4 {
@@ -752,6 +791,7 @@ final class ContactsManager: ObservableObject {
 				},
 				onNewSipAddressDiscovered: { (friendList: FriendList, linphoneFriend: Friend, sipUri: String) in
 					Log.info("\(ContactsManager.TAG) FriendListDelegateStub onNewSipAddressDiscovered \(linphoneFriend.name ?? "")")
+					self.invalidateFriendIndex()
 					var addedAvatarListModel: [ContactAvatarModel] = []
 					if !self.avatarListModel.contains(where: {$0.friend?.name == linphoneFriend.name}) {
 						if let address = try? Factory.Instance.createAddress(addr: sipUri) {
@@ -812,16 +852,19 @@ final class ContactsManager: ObservableObject {
 			self.coreDelegate = CoreDelegateStub(
 				onFriendListCreated: { (_: Core, friendList: FriendList) in
 					Log.info("\(ContactsManager.TAG) Friend list \(friendList.displayName) created")
+					self.invalidateFriendIndex()
 					if self.friendListDelegate != nil {
 						friendList.addDelegate(delegate: self.friendListDelegate!)
 					}
 				}, onFriendListRemoved: { (_: Core, friendList: FriendList) in
 					Log.info("\(ContactsManager.TAG) Friend list \(friendList.displayName) removed")
+					self.invalidateFriendIndex()
 					if self.friendListDelegate != nil {
 						friendList.removeDelegate(delegate: self.friendListDelegate!)
 					}
 				}, onDefaultAccountChanged: { (delegateCore: Core, _: Account?) in
 					Log.info("\(ContactsManager.TAG) Default account changed, update all contacts' model showTrust value")
+					self.invalidateFriendIndex()
 					//updateContactsModelDependingOnDefaultAccountMode()
 					MagicSearchSingleton.shared.refreshLinphoneDomain(core: delegateCore)
 				}
@@ -1032,6 +1075,7 @@ final class ContactsManager: ObservableObject {
 				Log.error("\(ContactsManager.TAG) Directory copies: failed to save an entry: \(error)")
 			}
 		}
+		invalidateFriendIndex()
 		let totalMs = coreMs + Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
 		if end < toSave.count {
 			// behind whatever else waits for the core (doOnCoreQueue would run it inline from here)

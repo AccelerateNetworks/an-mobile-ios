@@ -476,8 +476,10 @@ class SettingsViewModel: ObservableObject {
 				Log.info("\(SettingsViewModel.TAG) Friend list to remove found with \(friends.count) friends")
 				for friend in friends {
 					_ = list.removeFriend(linphoneFriend: friend)
+					ContactsManager.shared.invalidateFriendIndex()
 				}
 				core.removeFriendList(list: list)
+				ContactsManager.shared.invalidateFriendIndex()
 				Log.info("\(SettingsViewModel.TAG) Friend list \(nativeAddressBookFriendList) removed")
 			}
 			
