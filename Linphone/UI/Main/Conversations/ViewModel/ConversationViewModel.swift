@@ -171,8 +171,16 @@ class ConversationViewModel: ObservableObject {
 	func addConversationDelegate(chatRoom: ChatRoom) {
 		let chatRoomDelegate = ChatRoomDelegateStub( onIsComposingReceived: { (_: ChatRoom, _: Address, _: Bool) in
 			self.computeComposingLabel()
-		}, onChatMessagesReceived: { (_: ChatRoom, eventLogs: [EventLog]) in
-			self.getNewMessages(eventLogs: eventLogs)
+		}, onChatMessagesReceived: { (chatRoom: ChatRoom, eventLogs: [EventLog]) in
+			if self.conversationMessagesSection.isEmpty || self.conversationMessagesSection[0].rows.isEmpty {
+				// The first texts of an open conversation that had none: getNewMessages needs a newest row to compare
+				// with, so they only showed once the conversation was opened again (and were not marked read)
+				let unreadMessagesCount = chatRoom.unreadMessagesCount
+				DispatchQueue.main.async { self.displayedConversationUnreadMessagesCount = unreadMessagesCount }
+				eventLogs.reversed().forEach { self.sendFirstMessage(eventLog: $0) }
+			} else {
+				self.getNewMessages(eventLogs: eventLogs)
+			}
 		}, onChatMessageSending: { (_: ChatRoom, eventLog: EventLog) in
 			if self.conversationMessagesSection.isEmpty || self.conversationMessagesSection[0].rows.isEmpty {
 				self.sendFirstMessage(eventLog: eventLog)
