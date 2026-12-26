@@ -404,6 +404,10 @@ class CoreContext: ObservableObject {
 					CoreContext.forgetSharedInstanceId(core: core)
 					CoreContext.renewInstanceIdAfterRestore(core: core, vendorId: UIDevice.current.identifierForVendor?.uuidString)
 					CoreContext.announceInstanceToProvisioning(core: core)
+					ContactsManager.shared.takeOverPresenceSwitch(core: core)
+					// A new start has no subscription left from the last one: its first registration is not a
+					// "registered again" that would start every presence subscription over a second time
+					self.hadRegistration.removeAll()
 				}
 				if state == GlobalState.On {
 					if let dbPath = ConversationAliasMerger.defaultDatabasePath(appGroupId: SharedMainViewModel.appGroupName) {
@@ -462,6 +466,9 @@ class CoreContext: ObservableObject {
 					self.dropForeignRlsUri(core: core)
 					self.coreStartCount += 1
 					self.startSharedCoreClaimGuard()
+					// remote provisioning (Configuring) may have set the SDK's presence switch again
+					ContactsManager.shared.takeOverPresenceSwitch(core: core)
+					ContactsManager.shared.applyPresenceSubscriptions(core: core, reason: "core started")
 					self.registerAgainAfterProvisioning(core: core)
 					MessageSendWatchdog.shared.attach(core: core)
 					self.runMigration()
@@ -649,11 +656,7 @@ class CoreContext: ObservableObject {
 					// send presence on the old subscriptions, which the SDK refuses, so busy lamps would stay stale.
 					// Start the presence subscriptions over.
 					if self.hadRegistration.contains(accountKey) && (previousState == .Failed || previousState == .Progress) {
-						for friendList in core.friendsLists where friendList.subscriptionsEnabled {
-							Log.info("[CoreContext] Registered again after a lost connection, refreshing friend list \(friendList.displayName ?? "") subscriptions")
-							friendList.subscriptionsEnabled = false
-							friendList.subscriptionsEnabled = true
-						}
+						ContactsManager.shared.restartPresenceSubscriptions(core: core, reason: "Registered again after a lost connection")
 					}
 					self.hadRegistration.insert(accountKey)
 					

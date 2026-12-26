@@ -349,16 +349,7 @@ class AccountModel: ObservableObject {
 			if core.defaultAccount?.displayName() != self.account.displayName() {
 				core.defaultAccount = self.account
 				
-				for friendList in core.friendsLists {
-					if (friendList.subscriptionsEnabled) {
-						Log.info(
-							"\(AccountModel.TAG) Default account has changed, refreshing friend list \(friendList.displayName ?? "") subscriptions"
-						)
-						// friendList.updateSubscriptions() won't trigger a refresh unless a friend has changed
-						friendList.subscriptionsEnabled = false
-						friendList.subscriptionsEnabled = true
-					}
-				}
+				ContactsManager.shared.restartPresenceSubscriptions(core: core, reason: "Default account has changed")
 			}
 		}
 		

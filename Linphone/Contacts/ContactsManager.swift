@@ -885,7 +885,9 @@ final class ContactsManager: ObservableObject {
 			}
 			
 			self.coreDelegate = CoreDelegateStub(
-				onFriendListCreated: { (_: Core, friendList: FriendList) in
+				onNetworkReachable: { (_: Core, reachable: Bool) in
+					if !reachable { self.onConnectionLost() }
+				}, onFriendListCreated: { (_: Core, friendList: FriendList) in
 					Log.info("\(ContactsManager.TAG) Friend list \(friendList.displayName) created")
 					self.invalidateFriendIndex()
 					if self.friendListDelegate != nil {
@@ -896,6 +898,12 @@ final class ContactsManager: ObservableObject {
 					self.invalidateFriendIndex()
 					if self.friendListDelegate != nil {
 						friendList.removeDelegate(delegate: self.friendListDelegate!)
+					}
+				}, onAccountRegistrationStateChanged: { (delegateCore: Core, account: Account, state: RegistrationState, _: String) in
+					// the default account lost its registration: hold the directory presence back until it is registered
+					// again (then CoreContext starts it over a few at a time)
+					if state == .Failed, account.getCobject == (delegateCore.defaultAccount ?? delegateCore.accountList.first)?.getCobject {
+						self.onConnectionLost()
 					}
 				}, onDefaultAccountChanged: { (delegateCore: Core, _: Account?) in
 					Log.info("\(ContactsManager.TAG) Default account changed, update all contacts' model showTrust value")
@@ -1290,27 +1298,138 @@ final class ContactsManager: ObservableObject {
 		// favourites first, then alphabetical. The core is stopped in the background, which ends every
 		// subscription until the next foreground.
 		let maxWatched = 100
-		var changed = false
-		var watched = 0
+		var watchedFriends: [Friend] = []
 		friendList.friends.sorted(by: {
 			if $0.starred != $1.starred { return $0.starred }
 			return ($0.name ?? "").lowercased() < ($1.name ?? "").lowercased()
 		}).forEach { friend in
-			let wanted = friend.addresses.contains(where: { $0.domain == homeDomain }) && watched < maxWatched
-			if wanted { watched += 1 }
-			if friend.subscribesEnabled != wanted {
-				friend.edit()
-				try? friend.setSubscribesenabled(newValue: wanted)
-				friend.done()
-				changed = true
+			let wanted = friend.addresses.contains(where: { $0.domain == homeDomain }) && watchedFriends.count < maxWatched
+			if wanted {
+				// the flag is set by the presence batcher, a few friends at a time
+				watchedFriends.append(friend)
+			} else if friend.subscribesEnabled {
+				ContactsManager.setSubscribes(friend: friend, enabled: false)
 			}
 		}
-		if changed {
-			friendList.subscriptionsEnabled = true
-			friendList.updateSubscriptions()
-			Log.info("\(ContactsManager.TAG) Directory presence on [\(homeDomain)]: \(watched) extension(s)")
+		if let previous = directoryWatchedList, previous.getCobject != friendList.getCobject {
+			directoryPresence.release(nil)
 		}
+		directoryWatchedList = friendList
+		directoryWatched = watchedFriends
+		let target = presenceTarget(list: friendList, core: core)
+		let queued = presenceWanted(core: core)
+			? directoryPresence.start(target, ordered: watchedFriends, restart: false)
+			: directoryPresence.stop(target, ordered: watchedFriends)
+		Log.info("\(ContactsManager.TAG) Directory presence on [\(homeDomain)]: \(watchedFriends.count) extension(s), \(queued) to change a few at a time")
 		refreshPbxStatus(core: core)
+	}
+
+	// MARK: Presence switch and batches (core queue)
+
+	/// [app] presence_subscriptions: the user's presence choice. The SDK's own switch ([net]
+	/// friendlist_subscription_enabled) stays off: with it on, the SDK turns every list off when the app goes to the
+	/// background and on again (all at once) when it comes back.
+	static let presenceSubscriptionsKey = "presence_subscriptions"
+
+	private lazy var directoryPresence = PresenceBatcher<Friend>(postDelayed: { delay, task in
+		coreQueue.asyncAfter(deadline: .now() + delay) { task() }
+	})
+	/// The directory list and its watched friends, favourites first
+	private var directoryWatchedList: FriendList?
+	private var directoryWatched: [Friend] = []
+	/// Set when the connection was lost: every directory flag was cleared then, so the next start already sends
+	/// each SUBSCRIBE again and a "registered again" restart must not send the first batches a second time
+	private var directoryHeldBack = false
+
+	private func presenceWanted(core: Core) -> Bool {
+		core.config?.getBool(section: "app", key: ContactsManager.presenceSubscriptionsKey, defaultValue: true) ?? true
+	}
+
+	private static func setSubscribes(friend: Friend, enabled: Bool) {
+		friend.edit()
+		try? friend.setSubscribesenabled(newValue: enabled)
+		friend.done()
+	}
+
+	private func presenceTarget(list: FriendList, core: Core) -> PresenceBatcher<Friend>.Target {
+		PresenceBatcher<Friend>.Target(
+			getSubscriptionsEnabled: { list.subscriptionsEnabled },
+			setSubscriptionsEnabled: { list.subscriptionsEnabled = $0 },
+			isSubscribed: { $0.subscribesEnabled },
+			setSubscribed: { friend, enabled in
+				if friend.subscribesEnabled != enabled { ContactsManager.setSubscribes(friend: friend, enabled: enabled) }
+			},
+			update: { list.updateSubscriptions() },
+			// the SDK only subscribes once the account is registered: flags set before that would all go out at once
+			isReady: { (core.defaultAccount ?? core.accountList.first)?.state == .Ok }
+		)
+	}
+
+	/// Before the core starts (Startup), and again after provisioning: the app takes the presence switch over from
+	/// the SDK and keeps the user's choice in [app] presence_subscriptions.
+	func takeOverPresenceSwitch(core: Core) {
+		guard let config = core.config else { return }
+		let sdkSwitch = config.getInt(section: "net", key: "friendlist_subscription_enabled", defaultValue: 1)
+		let taken = config.hasEntry(section: "app", key: ContactsManager.presenceSubscriptionsKey) != 0
+		if sdkSwitch == 0 && taken { return }
+		config.setBool(section: "app", key: ContactsManager.presenceSubscriptionsKey, value: sdkSwitch != 0)
+		config.setInt(section: "net", key: "friendlist_subscription_enabled", value: 0)
+		Log.info("\(ContactsManager.TAG) Presence subscriptions [\(sdkSwitch != 0 ? "on" : "off")] are now turned on and off by the app, not the SDK")
+		directoryPresence.release(nil)
+		directoryWatchedList = nil
+		directoryWatched = []
+		directoryHeldBack = false
+	}
+
+	/// Core On: lists start with their subscriptions off (the SDK's switch is off). Other lists are turned on as the
+	/// SDK did; the directory goes on a few at a time once its friends are known (enableDirectoryPresenceSubscriptions).
+	func applyPresenceSubscriptions(core: Core, reason: String) {
+		let wanted = presenceWanted(core: core)
+		for list in core.friendsLists {
+			if let watched = directoryWatchedList, watched.getCobject == list.getCobject {
+				let target = presenceTarget(list: list, core: core)
+				let queued = wanted ? directoryPresence.start(target, ordered: directoryWatched, restart: false)
+					: directoryPresence.stop(target, ordered: directoryWatched)
+				Log.info("\(ContactsManager.TAG) Directory presence \(wanted ? "on" : "off") (\(reason)), \(queued) a few at a time")
+				continue
+			}
+			if wanted && list.type == .VCard4 { continue }
+			if list.subscriptionsEnabled == wanted { continue }
+			list.subscriptionsEnabled = wanted
+			Log.info("\(ContactsManager.TAG) Friend list [\(list.displayName ?? "")] presence \(wanted ? "on" : "off") (\(reason))")
+		}
+	}
+
+	/// The network was lost, or the default account is no longer registered: the SDK would send every subscription
+	/// again at once when registered again. Holds the directory's back until then.
+	func onConnectionLost() {
+		guard let list = directoryWatchedList, let core = coreContext.mCore else {
+			directoryPresence.invalidated = true
+			return
+		}
+		directoryPresence.suspend(presenceTarget(list: list, core: core), ordered: directoryWatched)
+		directoryHeldBack = true
+	}
+
+	/// Starts the presence subscriptions over (registered again after a lost connection, or the default account
+	/// changed): the server may have lost them, and the SDK refuses NOTIFYs on dialogs it no longer knows. The
+	/// directory list does it a few extensions at a time, other lists all at once as before.
+	func restartPresenceSubscriptions(core: Core, reason: String) {
+		for friendList in core.friendsLists {
+			if let watched = directoryWatchedList, watched.getCobject == friendList.getCobject {
+				guard presenceWanted(core: core) else { continue }
+				let restart = !directoryHeldBack
+				directoryHeldBack = false
+				let queued = directoryPresence.start(presenceTarget(list: friendList, core: core), ordered: directoryWatched, restart: restart)
+				Log.info("\(ContactsManager.TAG) \(reason), directory presence starts over, \(queued) extension(s) a few at a time")
+				continue
+			}
+			guard friendList.subscriptionsEnabled else { continue }
+			Log.info("\(ContactsManager.TAG) \(reason), refreshing friend list \(friendList.displayName ?? "") subscriptions")
+			// friendList.updateSubscriptions() won't trigger a refresh unless a friend has changed
+			friendList.subscriptionsEnabled = false
+			friendList.subscriptionsEnabled = true
+		}
 	}
 
 	// Directory status feed (<contacts-vcard-list URL>&view=status): FusionPBX DND and registered extensions.
@@ -1439,5 +1558,190 @@ enum DirectoryChangeCheck {
 			default: completion(.failed)
 			}
 		}.resume()
+	}
+}
+
+// MARK: - Directory presence, a few extensions at a time
+
+/// Starts and stops the directory presence (busy lamp) subscriptions a few extensions at a time.
+///
+/// Every watched extension is its own SUBSCRIBE dialog, and the PBX answers each one with a NOTIFY that the SDK parses
+/// on the core queue. Turning the whole list on at once (core start, registered again after a lost connection, default
+/// account change) sent up to 100 of them in one go. Here each step sends at most `batch` of them, in the given order
+/// (favourites first), `stepSeconds` apart, and only once the account is registered.
+///
+/// How the SDK behaves, which this relies on: updating a list subscribes every friend whose subscribe flag is set and
+/// that has no live subscription, and unsubscribes every friend that has a live one but no flag. So friends still
+/// waiting for their step, or stopped, get their flag cleared (in memory only: the provisioned directory list is
+/// read-only, nothing is written to the database), and get it back at their step or on `release`.
+///
+/// Not thread safe: core queue only, like the SDK objects it drives. Same rules as the Android app's PresenceBatcher.
+final class PresenceBatcher<T: AnyObject> {
+	struct Target {
+		/// The list's own switch (FriendList.subscriptionsEnabled)
+		var getSubscriptionsEnabled: () -> Bool
+		var setSubscriptionsEnabled: (Bool) -> Void
+		/// A friend's subscribe flag (Friend.subscribesEnabled)
+		var isSubscribed: (T) -> Bool
+		var setSubscribed: (T, Bool) -> Void
+		/// Sends what the flags changed (FriendList.updateSubscriptions)
+		var update: () -> Void
+		/// Whether a SUBSCRIBE would go out now (the account is registered)
+		var isReady: () -> Bool
+	}
+
+	private let postDelayed: (TimeInterval, @escaping () -> Void) -> Void
+	private let batch: Int
+	private let stepSeconds: TimeInterval
+	private let notReadyRetrySeconds: TimeInterval
+
+	private var generation = 0
+	private var target: Target?
+	/// friends whose flag this cleared and that have no live subscription: their flag is given back at their step
+	private var held: [ObjectIdentifier: T] = [:]
+	private var queue: [(item: T, replace: Bool)] = []
+	private var stopping = false
+
+	/// Set when the SDK dropped every subscription without a SUBSCRIBE (network lost): nothing is live anymore even
+	/// where the flag is set. Cleared by the next `start`.
+	var invalidated = false
+
+	var isRunning: Bool { target != nil }
+
+	init(postDelayed: @escaping (TimeInterval, @escaping () -> Void) -> Void, batch: Int = 10,
+		 stepSeconds: TimeInterval = 0.25, notReadyRetrySeconds: TimeInterval = 1) {
+		self.postDelayed = postDelayed
+		self.batch = batch
+		self.stepSeconds = stepSeconds
+		self.notReadyRetrySeconds = notReadyRetrySeconds
+	}
+
+	/// Subscribes `ordered` (the wanted friends of the list) a batch at a time; the first batch right away.
+	/// `restart` also replaces live subscriptions (after a reconnect the server may have lost them), one batch at a
+	/// time as well; otherwise live ones are kept as they are. Returns how many will change.
+	@discardableResult
+	func start(_ list: Target, ordered: [T], restart: Bool) -> Int {
+		let knownDead = held
+		stopRun()
+		let nothingLive = invalidated || !list.getSubscriptionsEnabled()
+		invalidated = false
+		held.removeAll()
+		for item in ordered {
+			let live = !nothingLive && knownDead[ObjectIdentifier(item)] == nil && list.isSubscribed(item)
+			if live {
+				if restart { queue.append((item, true)) }
+			} else {
+				if list.isSubscribed(item) { list.setSubscribed(item, false) }
+				held[ObjectIdentifier(item)] = item
+				queue.append((item, false))
+			}
+		}
+		// held friends have no flag now, so turning the list on (or updating it for the caller's other flag changes)
+		// sends nothing for them
+		if !list.getSubscriptionsEnabled() {
+			list.setSubscriptionsEnabled(true)
+		} else {
+			list.update()
+		}
+		let count = queue.count
+		if queue.isEmpty { return 0 }
+		target = list
+		stopping = false
+		generation += 1
+		step(generation)
+		return count
+	}
+
+	/// Unsubscribes the live friends of `ordered` a batch at a time. Their flags stay held, so list updates send
+	/// nothing for them until the next `start`. The list itself stays on: turning it off would make the SDK send every
+	/// unsubscribe once more.
+	@discardableResult
+	func stop(_ list: Target, ordered: [T]) -> Int {
+		let knownDead = held
+		stopRun()
+		for item in ordered {
+			if !list.getSubscriptionsEnabled() || invalidated || knownDead[ObjectIdentifier(item)] != nil || !list.isSubscribed(item) {
+				// not live: nothing to send
+				if list.isSubscribed(item) { list.setSubscribed(item, false) }
+				held[ObjectIdentifier(item)] = item
+			} else {
+				queue.append((item, false))
+			}
+		}
+		let count = queue.count
+		if queue.isEmpty { return 0 }
+		target = list
+		stopping = true
+		generation += 1
+		step(generation)
+		return count
+	}
+
+	/// The account stopped being registered or the network was lost: the SDK no longer sends anything for the list,
+	/// and once registered again it would subscribe every flagged friend at once. Holds all of `ordered` back until
+	/// the next `start`.
+	func suspend(_ list: Target, ordered: [T]) {
+		stopRun()
+		invalidated = true
+		if !list.getSubscriptionsEnabled() { return }
+		for item in ordered {
+			if list.isSubscribed(item) { list.setSubscribed(item, false) }
+			held[ObjectIdentifier(item)] = item
+		}
+	}
+
+	/// Gives every held flag back and forgets the run, for code about to set the flags itself.
+	func release(_ list: Target?) {
+		stopRun()
+		if let list {
+			for item in held.values { list.setSubscribed(item, true) }
+		}
+		held.removeAll()
+	}
+
+	private func stopRun() {
+		generation += 1
+		queue.removeAll()
+		target = nil
+	}
+
+	private func step(_ gen: Int) {
+		guard gen == generation, let list = target else { return }
+		if stopping {
+			var n = 0
+			while n < batch && !queue.isEmpty {
+				let item = queue.removeFirst().item
+				list.setSubscribed(item, false)
+				held[ObjectIdentifier(item)] = item
+				n += 1
+			}
+			list.update()
+			if queue.isEmpty {
+				target = nil
+				return
+			}
+		} else {
+			if !list.isReady() {
+				postDelayed(notReadyRetrySeconds) { [weak self] in self?.step(gen) }
+				return
+			}
+			let current = Array(queue.prefix(batch))
+			queue.removeFirst(current.count)
+			let replaced = current.filter { $0.replace }
+			if !replaced.isEmpty {
+				for entry in replaced { list.setSubscribed(entry.item, false) }
+				list.update()
+			}
+			for entry in current {
+				list.setSubscribed(entry.item, true)
+				held[ObjectIdentifier(entry.item)] = nil
+			}
+			list.update()
+			if queue.isEmpty {
+				target = nil
+				return
+			}
+		}
+		postDelayed(stepSeconds) { [weak self] in self?.step(gen) }
 	}
 }
