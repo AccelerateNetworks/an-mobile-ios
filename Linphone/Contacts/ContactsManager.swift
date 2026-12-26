@@ -997,7 +997,7 @@ final class ContactsManager: ObservableObject {
 	}
 
 	/// The id of the entry a directory copy was made from, nil for any other friend
-	private static func directoryCopyId(_ copy: Friend) -> String? {
+	static func directoryCopyId(_ copy: Friend) -> String? {
 		guard let mark = copy.vcard?.uid, mark.hasPrefix(directoryCopyMark) else { return nil }
 		return String(mark.dropFirst(directoryCopyMark.count))
 	}
@@ -1021,7 +1021,59 @@ final class ContactsManager: ObservableObject {
 		}) {
 			return cardDav
 		}
-		return self.tempRemoteFriendList
+		return self.tempRemoteFriendList ?? tempCopyList(core: core)
+	}
+
+	/// The temporary list of copies, from the core when fetchContacts has not run yet in this start (it runs at the first
+	/// registration; a quick directory check came first and its copies were never made). Created when missing. Core queue.
+	private func tempCopyList(core: Core) -> FriendList? {
+		if let list = core.getFriendListByName(name: tempRemoteAddressBookFriendList) {
+			tempRemoteFriendList = list
+			return list
+		}
+		guard let list = try? core.createFriendList() else { return nil }
+		list.databaseStorageEnabled = true
+		list.displayName = tempRemoteAddressBookFriendList
+		core.addFriendList(list: list)
+		tempRemoteFriendList = list
+		return list
+	}
+
+	/// Directory lists of earlier provisioning links: each new link (another extension, a new token) added a list and
+	/// the old ones stayed in the database, so every entry showed once per list. Only the provisioned one
+	/// (misc/contacts-vcard-list) is kept. Never logs the URLs: they carry access tokens. Core queue.
+	func removeStaleDirectoryLists(core: Core) {
+		let uri = core.config?.getString(section: "misc", key: "contacts-vcard-list", defaultString: "") ?? ""
+		let stale = core.friendsLists.filter { $0.type == .VCard4 && ($0.uri ?? "") != uri }
+		guard !stale.isEmpty else { return }
+		var entries = 0
+		for list in stale {
+			entries += list.friends.count
+			core.removeFriendList(list: list)
+		}
+		invalidateFriendIndex()
+		Log.info("\(ContactsManager.TAG) Removed \(stale.count) directory list(s) of earlier provisioning links (\(entries) entries)")
+	}
+
+	/// [app] key: the one-time repair of contacts saved by older versions has run
+	static let contactsRepairKey = "contacts_repair_r5"
+
+	/// Once: the temporary list held every copy older versions saved (no entry id; a new set at each sync, some named by
+	/// their number), 2,000 on a phone with a 100-entry directory, and newer copies never replaced them. The list is
+	/// emptied; the directory copy run that follows saves one copy per entry. Core queue.
+	func repairContactsOnce(core: Core) {
+		guard let config = core.config,
+			  !config.getBool(section: "app", key: ContactsManager.contactsRepairKey, defaultValue: false) else { return }
+		config.setBool(section: "app", key: ContactsManager.contactsRepairKey, value: true)
+		guard let temp = core.getFriendListByName(name: tempRemoteAddressBookFriendList) else { return }
+		let count = temp.friends.count
+		// one statement for the whole list (its friends go with it), then an empty one in its place
+		core.removeFriendList(list: temp)
+		tempRemoteFriendList = nil
+		_ = tempCopyList(core: core)
+		directoryOriginalById = [:]
+		invalidateFriendIndex()
+		Log.info("\(ContactsManager.TAG) Contacts repair: emptied the copies list (\(count) copies left by older versions)")
 	}
 
 	/// Copies each entry of a synced directory into the list lookups and search use, as the sync handler did one friend
@@ -1228,6 +1280,8 @@ final class ContactsManager: ObservableObject {
 	/// syncs it only when it changed, when the stored list is empty, or when the check cannot tell (any answer but
 	/// 200 or 204), as it did before. Core queue.
 	func syncDirectoryIfChanged(core: Core) {
+		removeStaleDirectoryLists(core: core)
+		repairContactsOnce(core: core)
 		guard let uri = core.config?.getString(section: "misc", key: "contacts-vcard-list", defaultString: ""), !uri.isEmpty,
 			  let list = core.friendsLists.first(where: { $0.type == .VCard4 && $0.uri == uri }) else { return }
 		let storedHash = core.config?.getString(section: "app", key: ContactsManager.directoryHashKey, defaultString: "") ?? ""

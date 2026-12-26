@@ -100,20 +100,33 @@ final class MagicSearchSingleton: ObservableObject {
 			// A directory entry is shown once, as itself (its own name, presence): not again as its local copy, and not
 			// once per address or number. Without its entry in the results, the copy stands in.
 			let results = magicSearch.lastSearch
+			// Directory entries by id (vCard UID): the same entry may come from several directory lists, and as copies
 			var directoryInResults = Set<OpaquePointer>()
+			var directoryIdsInResults = Set<String>()
 			for result in results where result.friend?.friendList?.type == .VCard4 {
-				if let pointer = result.friend?.getCobject { directoryInResults.insert(pointer) }
+				if let friend = result.friend {
+					if let pointer = friend.getCobject { directoryInResults.insert(pointer) }
+					directoryIdsInResults.insert(ContactsManager.directoryEntryId(friend))
+				}
 			}
 			var keptDirectory = Set<OpaquePointer>()
+			var keptDirectoryIds = Set<String>()
+			var keptCopyIds = Set<String>()
 			
 			results.forEach { searchResult in
 				if let friend = searchResult.friend, let original = self.contactsManager.directoryOriginal(of: friend),
 				   let pointer = original.getCobject, directoryInResults.contains(pointer) {
 					return
 				}
-				if let friend = searchResult.friend, friend.friendList?.type == .VCard4, let pointer = friend.getCobject,
-				   !keptDirectory.insert(pointer).inserted {
+				if let friend = searchResult.friend, let copyId = ContactsManager.directoryCopyId(friend),
+				   directoryIdsInResults.contains(copyId) || !keptCopyIds.insert(copyId).inserted {
 					return
+				}
+				if let friend = searchResult.friend, friend.friendList?.type == .VCard4, let pointer = friend.getCobject {
+					if keptDirectory.contains(pointer) { return }
+					// one row per entry id, whichever list it came from
+					if !keptDirectoryIds.insert(ContactsManager.directoryEntryId(friend)).inserted { return }
+					keptDirectory.insert(pointer)
 				}
                     if let friend = searchResult.friend, (friend.friendList?.displayName == self.nativeAddressBookFriendList || friend.friendList?.displayName == self.linphoneAddressBookFriendList || friend.friendList?.displayName == self.tempRemoteAddressBookFriendList) {
 					// Deduplicate per friend, not per address: distinct friends
