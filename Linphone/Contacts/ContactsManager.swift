@@ -964,13 +964,41 @@ final class ContactsManager: ObservableObject {
 		let contact: Contact
 		/// what the initials picture is drawn from and named after
 		let pictureName: String
+		/// the entry's own name (vCard FN), kept as the copy's name
+		let name: String
+	}
+
+	/// Marks a directory copy: its vCard UID (stored with it, unlike nativeUri) is this prefix and the id of the entry
+	/// it copies
+	static let directoryCopyMark = "an-dir|"
+	/// Directory entries by id, filled by each copy run (core queue)
+	private(set) var directoryOriginalById: [String: Friend] = [:]
+
+	/// Stable id of a directory entry: its vCard UID, or the matching key for an entry without one
+	static func directoryEntryId(_ friend: Friend) -> String {
+		if let uid = friend.vcard?.uid, !uid.isEmpty {
+			return "uid:" + uid
+		}
+		return directoryKey(friend)
+	}
+
+	/// The directory entry a copy was made from, when the last copy run saw it. Core queue.
+	func directoryOriginal(of copy: Friend) -> Friend? {
+		guard let id = ContactsManager.directoryCopyId(copy) else { return nil }
+		return directoryOriginalById[id]
+	}
+
+	/// The id of the entry a directory copy was made from, nil for any other friend
+	private static func directoryCopyId(_ copy: Friend) -> String? {
+		guard let mark = copy.vcard?.uid, mark.hasPrefix(directoryCopyMark) else { return nil }
+		return String(mark.dropFirst(directoryCopyMark.count))
 	}
 
 	/// Matching key of a directory entry and of its copy: the SIP address as weakEqual compares it (user, host, port),
 	/// or for an entry without one, its name and numbers.
 	private static func directoryKey(_ friend: Friend) -> String {
 		if let address = friend.address {
-			return "\(address.username ?? "")@\(address.domain?.lowercased() ?? ""):\(address.port)"
+			return addressKey(address)
 		}
 		return "noaddress|\(friend.name ?? "")|" + friend.phoneNumbers.joined(separator: ",")
 	}
@@ -991,29 +1019,47 @@ final class ContactsManager: ObservableObject {
 	/// Copies each entry of a synced directory into the list lookups and search use, as the sync handler did one friend
 	/// at a time (draw, write a picture and save, all on the core queue: 8.6 s of core queue for 1,000 entries).
 	/// Copies already up to date are kept, missing initials pictures are written off the core queue, and the rest is saved
-	/// in chunks so calls and messages are not held back. Core queue.
+	/// in chunks so calls and messages are not held back.
+	/// Each copy carries the id of its entry (vCard UID) in its own vCard UID, so a re-sync leaves exactly one copy per entry:
+	/// copies of entries gone from the directory go, and so do copies an older version saved without the id (matched by
+	/// address, name and numbers, which left a new copy behind each time a name or number changed). Core queue.
 	func copyDirectoryEntries(friendList: FriendList, core: Core) {
 		let started = CFAbsoluteTimeGetCurrent()
 		directoryCopyRun += 1
 		let run = directoryCopyRun
 		let directoryName = friendList.displayName ?? "No Display Name"
 		guard let target = directoryCopyList(core: core, directoryName: directoryName) else { return }
+		// Only the temporary remote list holds nothing but copies: copies without an id are cleaned up there only
+		let copiesOnly = target.getCobject == tempRemoteFriendList?.getCobject
 
-		// Copies already in the target list, by key; the directory list itself is read once
-		var copies: [String: [Friend]] = [:]
+		// Copies already in the target list: by entry id when marked, else by matching key
+		var marked: [String: [Friend]] = [:]
+		var unmarked: [String: [Friend]] = [:]
 		for copy in target.friends {
-			copies[ContactsManager.directoryKey(copy), default: []].append(copy)
+			if let id = ContactsManager.directoryCopyId(copy) {
+				marked[id, default: []].append(copy)
+			} else {
+				unmarked[ContactsManager.directoryKey(copy), default: []].append(copy)
+			}
 		}
 		let usesFilePath = self.linphoneAddressBookFriendList == AppServices.corePreferences.friendListInWhichStoreNewlyCreatedFriends
 
 		var toSave: [DirectoryEntry] = []
 		var toRemove: [Friend] = []
 		var kept = 0
-		var seen = Set<String>()
+		var originals: [String: Friend] = [:]
+		// what the directory holds, to recognise copies an older version left behind
+		var names = Set<String>()
+		var numbers = Set<String>()
+		var addresses = Set<String>()
 		for friend in friendList.friends {
+			let id = ContactsManager.directoryEntryId(friend)
+			// the same entry twice in the directory: one copy
+			guard originals[id] == nil else { continue }
+			originals[id] = friend
 			let addressTmp = friend.address?.clone()?.asStringUriOnly() ?? ""
 			let contact = Contact(
-				identifier: UUID().uuidString,
+				identifier: ContactsManager.directoryCopyMark + id,
 				firstName: friend.firstName ?? addressTmp,
 				lastName: friend.lastName ?? "",
 				organizationName: friend.organization ?? "",
@@ -1023,19 +1069,42 @@ final class ContactsManager: ObservableObject {
 				phoneNumbers: friend.phoneNumbersWithLabel.map { PhoneNumber(numLabel: $0.label ?? "", num: $0.phoneNumber) },
 				imageData: ""
 			)
+			let name = (friend.name ?? "").trimmingCharacters(in: .whitespaces)
 			let pictureName = friend.name ?? addressTmp
 			let photo = usesFilePath ? "file:/" + ContactsManager.initialsFileName(pictureName) : ""
 			let key = ContactsManager.directoryKey(friend)
-			let existing = seen.insert(key).inserted ? (copies[key] ?? []) : []
-			if existing.count == 1, ContactsManager.copyIsCurrent(existing[0], contact: contact, photo: photo) {
+			if !name.isEmpty { names.insert(name.lowercased()) }
+			friend.phoneNumbers.forEach { numbers.insert(WireNumberCanonicalizer.canonicalWire($0)) }
+			friend.addresses.forEach { addresses.insert(ContactsManager.addressKey($0)) }
+
+			let existing = marked.removeValue(forKey: id) ?? []
+			let older = unmarked.removeValue(forKey: key) ?? []
+			if existing.count == 1, older.isEmpty, ContactsManager.copyIsCurrent(existing[0], contact: contact, name: name, photo: photo) {
 				kept += 1
 				continue
 			}
-			toRemove += existing
-			toSave.append(DirectoryEntry(key: key, contact: contact, pictureName: pictureName))
+			toRemove += existing + older
+			toSave.append(DirectoryEntry(key: key, contact: contact, pictureName: pictureName, name: name))
+		}
+		directoryOriginalById = originals
+		// Copies of entries no longer in the directory
+		let gone = marked.values.reduce(0) { $0 + $1.count }
+		toRemove += marked.values.flatMap { $0 }
+		// Copies an older version left behind when an entry's name, number or address changed
+		var stale = 0
+		if copiesOnly {
+			for copy in unmarked.values.flatMap({ $0 }) {
+				let name = (copy.name ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+				if names.contains(name)
+					|| copy.phoneNumbers.contains(where: { numbers.contains(WireNumberCanonicalizer.canonicalWire($0)) })
+					|| copy.addresses.contains(where: { addresses.contains(ContactsManager.addressKey($0)) }) {
+					toRemove.append(copy)
+					stale += 1
+				}
+			}
 		}
 		let readMs = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
-		Log.info("\(ContactsManager.TAG) Directory copies: \(kept) up to date, \(toSave.count) to save, \(toRemove.count) to replace (\(readMs) ms)")
+		Log.info("\(ContactsManager.TAG) Directory copies: \(kept) up to date, \(toSave.count) to save, \(toRemove.count) to remove (\(gone) of entries gone, \(stale) left by an older version) (\(readMs) ms)")
 
 		guard !toSave.isEmpty || !toRemove.isEmpty else {
 			MagicSearchSingleton.shared.searchForContacts()
@@ -1044,17 +1113,24 @@ final class ContactsManager: ObservableObject {
 		}
 
 		// The initials pictures need no core: draw and write the missing ones first, off the core queue
-		let names = toSave.map { $0.pictureName }
+		let pictureNames = toSave.map { $0.pictureName }
 		DispatchQueue.global(qos: .utility).async {
-			let results = names.map { self.writeInitialsImage(name: $0, usesFilePath: usesFilePath) }
+			let results = pictureNames.map { self.writeInitialsImage(name: $0, usesFilePath: usesFilePath) }
 			coreQueue.async {
 				self.saveDirectoryCopies(run: run, target: target, toSave: toSave, results: results, toRemove: toRemove, next: 0, coreMs: readMs)
 			}
 		}
 	}
 
-	private static func copyIsCurrent(_ copy: Friend, contact: Contact, photo: String) -> Bool {
-		let displayName = contactDisplayName(firstName: contact.firstName, lastName: contact.lastName, organization: contact.organizationName)
+	/// What weakEqual compares: user, host and port
+	private static func addressKey(_ address: Address) -> String {
+		return "\(address.username ?? "")@\(address.domain?.lowercased() ?? ""):\(address.port)"
+	}
+
+	private static func copyIsCurrent(_ copy: Friend, contact: Contact, name: String, photo: String) -> Bool {
+		let displayName = name.isEmpty
+			? contactDisplayName(firstName: contact.firstName, lastName: contact.lastName, organization: contact.organizationName)
+			: name
 		guard copy.name == (displayName.isEmpty ? " " : displayName),
 			  (copy.organization ?? "") == contact.organizationName,
 			  (copy.jobTitle ?? "") == contact.jobTitle,
@@ -1105,6 +1181,13 @@ final class ContactsManager: ObservableObject {
 		for index in next..<end {
 			do {
 				let friend = try writeFriend(core: core, result: results[index], contact: toSave[index].contact, existingFriend: nil)
+				friend.edit()
+				friend.vcard?.uid = toSave[index].contact.identifier
+				// the entry's own name (FN), not one made from its N and ORG fields
+				if !toSave[index].name.isEmpty, friend.name != toSave[index].name {
+					try? friend.setName(newValue: toSave[index].name)
+				}
+				friend.done()
 				_ = target.addFriend(linphoneFriend: friend)
 			} catch {
 				Log.error("\(ContactsManager.TAG) Directory copies: failed to save an entry: \(error)")
@@ -1119,7 +1202,7 @@ final class ContactsManager: ObservableObject {
 			}
 			return
 		}
-		Log.info("\(ContactsManager.TAG) Directory copies: \(toSave.count) saved, \(toRemove.count) replaced, \(totalMs) ms of core queue in \((toSave.count + ContactsManager.directoryCopyChunk - 1) / ContactsManager.directoryCopyChunk) chunk(s)")
+		Log.info("\(ContactsManager.TAG) Directory copies: \(toSave.count) saved, \(toRemove.count) removed, \(totalMs) ms of core queue in \((toSave.count + ContactsManager.directoryCopyChunk - 1) / ContactsManager.directoryCopyChunk) chunk(s)")
 		MagicSearchSingleton.shared.searchForContacts()
 		target.updateSubscriptions()
 	}
@@ -1159,6 +1242,8 @@ final class ContactsManager: ObservableObject {
 				if unchanged {
 					Log.info("\(ContactsManager.TAG) Directory unchanged, keeping the stored list (\(list.friends.count) entries)")
 					self.enableDirectoryPresenceSubscriptions(friendList: list, core: core)
+					// a few ms when the copies are up to date; cleans up copies an older version left behind
+					self.copyDirectoryEntries(friendList: list, core: core)
 				} else {
 					Log.info("\(ContactsManager.TAG) Directory changed or not checked, synchronizing it")
 					var hash: String?
