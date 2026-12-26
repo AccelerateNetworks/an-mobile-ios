@@ -76,6 +76,7 @@ final class MagicSearchSingleton: ObservableObject {
 		self.refreshLinphoneDomain(core: core)
 		
 		self.magicSearch = try? core.createMagicSearch()
+		self.searchRunning = false
 		
 		guard let magicSearch = self.magicSearch else {
 			return
@@ -87,23 +88,38 @@ final class MagicSearchSingleton: ObservableObject {
 			print("[MagicSearchSingleton] [onSearchResultsReceived] Received search results")
 			self.needUpdateLastSearchContacts = true
 			
+			self.searchRunning = false
+			self.lastSearchDone = CFAbsoluteTimeGetCurrent()
+			
 			var lastSearchFriend: [SearchResult] = []
 			var lastSearchSuggestions: [SearchResult] = []
+			// Keys of the local results already kept, instead of scanning the kept list for each result (quadratic
+			// with thousands of results)
+			var keptKeys = Set<String>()
+			var keptFriends = Set<ObjectIdentifier>()
 			
 			magicSearch.lastSearch.forEach { searchResult in
-                    if searchResult.friend != nil && (searchResult.friend?.friendList?.displayName == self.nativeAddressBookFriendList || searchResult.friend?.friendList?.displayName == self.linphoneAddressBookFriendList || searchResult.friend?.friendList?.displayName == self.tempRemoteAddressBookFriendList) {
+                    if let friend = searchResult.friend, (friend.friendList?.displayName == self.nativeAddressBookFriendList || friend.friendList?.displayName == self.linphoneAddressBookFriendList || friend.friendList?.displayName == self.tempRemoteAddressBookFriendList) {
 					// Deduplicate per friend, not per address: distinct friends
 					// may share the same SIP address and must all be visible.
-					if let address = searchResult.address,
-					   !lastSearchFriend.contains(where: { $0.friend === searchResult.friend
-						&& ($0.address?.weakEqual(address2: address) ?? false) }) {
-						lastSearchFriend.append(searchResult)
-					} else if let phoneNumber = searchResult.phoneNumber,
-							  !lastSearchFriend.contains(where: { $0.friend === searchResult.friend
-								&& $0.phoneNumber == phoneNumber }) {
-						lastSearchFriend.append(searchResult)
-					} else if searchResult.address == nil && searchResult.phoneNumber == nil
-						&& !lastSearchFriend.contains(where: { $0.friend === searchResult.friend }) {
+					let friendId = ObjectIdentifier(friend)
+					if let address = searchResult.address {
+						// what weakEqual compares: user, domain and port (no parameters, no display name)
+						let key = "\(friendId.hashValue)|a|\(address.username ?? "")@\(address.domain ?? ""):\(address.port)"
+						if keptKeys.insert(key).inserted {
+							keptFriends.insert(friendId)
+							lastSearchFriend.append(searchResult)
+						} else if let phoneNumber = searchResult.phoneNumber,
+								  keptKeys.insert("\(friendId.hashValue)|p|\(phoneNumber)").inserted {
+							keptFriends.insert(friendId)
+							lastSearchFriend.append(searchResult)
+						}
+					} else if let phoneNumber = searchResult.phoneNumber {
+						if keptKeys.insert("\(friendId.hashValue)|p|\(phoneNumber)").inserted {
+							keptFriends.insert(friendId)
+							lastSearchFriend.append(searchResult)
+						}
+					} else if keptFriends.insert(friendId).inserted {
 						// Friend matching the filter but without any address or phone
 						// number: keep it so it is still visible in the contacts list.
 						lastSearchFriend.append(searchResult)
@@ -266,9 +282,36 @@ final class MagicSearchSingleton: ObservableObject {
         }
     }
 	
+	// Core queue only: coalescing of refreshes, see searchForContacts()
+	private var searchRunning = false
+	private var searchStarted: CFAbsoluteTime = 0
+	private var lastSearchDone: CFAbsoluteTime = 0
+	private var refreshScheduled = false
+	private static let refreshInterval: CFAbsoluteTime = 1.0
+	
 	func searchForContacts() {
 		let filter = self.currentFilter
 		coreContext.doOnCoreQueue { core in
+			// A refresh of the list shown (same filter: contacts, directory, presence or history changed) is a full
+			// search plus a model per result, up to a second of core queue with a large directory, and several come
+			// together after an import or a foreground. Run at most one per second, plus one later that shows the
+			// newest data. A new filter (typing) still searches at once.
+			if let previous = self.previousFilter, previous == filter {
+				let now = CFAbsoluteTimeGetCurrent()
+				let running = self.searchRunning && now - self.searchStarted < 10
+				let wait = self.lastSearchDone + MagicSearchSingleton.refreshInterval - now
+				if running || wait > 0 {
+					if !self.refreshScheduled {
+						self.refreshScheduled = true
+						coreQueue.asyncAfter(deadline: .now() + (running ? MagicSearchSingleton.refreshInterval : wait)) {
+							self.refreshScheduled = false
+							self.searchForContacts()
+						}
+					}
+					return
+				}
+			}
+			
 			DispatchQueue.main.async {
 				self.isLoading = true
 			}
@@ -292,6 +335,8 @@ final class MagicSearchSingleton: ObservableObject {
 				magicSearch.resetSearchCache()
 			}
 			
+			self.searchRunning = true
+			self.searchStarted = CFAbsoluteTimeGetCurrent()
 			magicSearch.getContactsListAsync(
 				filter: filter,
 				domain: self.filterDomain(core: core),
