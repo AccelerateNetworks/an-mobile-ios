@@ -349,6 +349,7 @@
 "Error" = "Erreur";
 "failed_meeting_ics_invitation_not_sent_toast" = "Echec de l’envoi des invitations ICS de la réunion aux participants";
 "GC_MSG" = "Vous avez été ajouté à une conversation";
+"MWI_NOTIFY_STR" = "Nouveau message vocal";
 "generic_address_picker_suggestions_list_title" = "Suggestions";
 "help_about_advanced_title" = "Avancé";
 "help_about_check_for_update" = "Vérifier les mises à jour";

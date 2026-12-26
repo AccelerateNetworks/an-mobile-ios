@@ -367,6 +367,7 @@
 "Error" = "Error";
 "failed_meeting_ics_invitation_not_sent_toast" = "Could not send ICS invitations to meeting to any participant";
 "GC_MSG" = "You were added to a group conversation";
+"MWI_NOTIFY_STR" = "New voicemail";
 "generic_address_picker_suggestions_list_title" = "Suggestions";
 "help_about_advanced_title" = "Advanced";
 "help_about_check_for_update" = "Check update";

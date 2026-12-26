@@ -179,7 +179,16 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 	func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
 		let userInfo = notification.request.content.userInfo
 		Log.info("Received push notification in foreground, payload= \(userInfo)")
-		
+
+		// Voicemail pushes come with every voicemail subscription refresh (app launch, reconnect); with the app open
+		// the voicemail list is right there, so no banner.
+		if let aps = userInfo["aps"] as? [String: Any], let alert = aps["alert"] as? [String: Any],
+		   (alert["loc-key"] as? String) == "MWI_NOTIFY_STR" {
+			Log.info("Voicemail push while the app is open, not showing a banner")
+			completionHandler([])
+			return
+		}
+
 		let rawPeerAddr = userInfo["peer_addr"] as? String
 		let strPeerAddr = rawPeerAddr.map { ConversationAliasMerger.resolvePeerAlias($0) }
 		if strPeerAddr == nil {
@@ -206,6 +215,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 								, let chatroom = core.chatRooms.first(where: { $0.peerAddress?.weakEqual(address2: peerAddr) == true && $0.peerAddress?.secure == peerAddr.secure })
 								, chatroom.muted {
 							Log.info("message comes from a muted chatroom, ignore it")
+							completionHandler([])
 							return
 						}
 						// Do not disturb (#22): show the message, without its sound.
