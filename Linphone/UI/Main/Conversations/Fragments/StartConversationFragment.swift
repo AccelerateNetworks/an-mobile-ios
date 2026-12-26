@@ -39,6 +39,8 @@ struct StartConversationFragment: View {
 	@State private var delayedColor = Color.white
 	
 	@State var operationInProgress: Bool = false
+	/// The group with the typed numbers is being created from this screen (not from the group picker)
+	@State private var groupFromTypedNumbers = false
 	
 	var body: some View {
 		NavigationView {
@@ -93,6 +95,7 @@ struct StartConversationFragment: View {
 								.focused($isSearchFieldFocused)
 								.padding(.horizontal, 30)
 								.onChange(of: startConversationViewModel.searchField) { newValue in
+									startConversationViewModel.groupCreationError = nil
 									magicSearch.currentFilter = newValue
 									magicSearch.searchForContacts()
 								}
@@ -226,6 +229,14 @@ struct StartConversationFragment: View {
 									.padding(.vertical, 10)
 									.padding(.horizontal, 16)
 									
+									if let message = contactsManager.typedEntryRejectMessage {
+										TypedEntryHintView(message: message)
+									}
+									
+									if contactsManager.typedEntryNumbers.count > 1 && !startConversationViewModel.hideGroupChatButton {
+										startGroupWithNumbersRow
+									}
+									
 									suggestionsList
 								}
 							}
@@ -336,6 +347,23 @@ struct StartConversationFragment: View {
 					}
 				}
 				
+				if groupFromTypedNumbers && startConversationViewModel.operationGroupInProgress {
+					PopupLoadingView()
+						.background(.black.opacity(0.65))
+						.onDisappear {
+							groupFromTypedNumbers = false
+							// Failed: the error shows under the group row
+							guard let displayedConversation = startConversationViewModel.displayedConversation else { return }
+							startConversationViewModel.searchField = ""
+							MagicSearchSingleton.shared.currentFilter = ""
+							MagicSearchSingleton.shared.searchForContacts()
+							delayColorDismiss()
+							isShowStartConversationFragment = false
+							self.conversationsListViewModel.changeDisplayedChatRoom(conversationModel: displayedConversation)
+							startConversationViewModel.displayedConversation = nil
+						}
+				}
+				
 				if startConversationViewModel.operationOneToOneInProgress {
 					PopupLoadingView()
 						.background(.black.opacity(0.65))
@@ -378,8 +406,49 @@ struct StartConversationFragment: View {
 		}
 	}
 	
+	/// Several numbers typed or pasted: one group with all of them, titled by their numbers
+	var startGroupWithNumbersRow: some View {
+		Button {
+			groupFromTypedNumbers = true
+			startConversationViewModel.createGroupChatRoom(members: contactsManager.typedEntryNumbers)
+		} label: {
+			HStack {
+				HStack(alignment: .center) {
+					Image("users-three")
+						.renderingMode(.template)
+						.resizable()
+						.foregroundStyle(.white)
+						.frame(width: 28, height: 28)
+				}
+				.padding(8)
+				.background(Color.orangeMain500)
+				.cornerRadius(40)
+				
+				VStack(alignment: .leading, spacing: 2) {
+					Text(String(format: NSLocalizedString("phone_number_entry_start_group", comment: ""), contactsManager.typedEntryNumbers.count))
+						.default_text_style_800(styleSize: 16)
+						.lineLimit(1)
+					Text(contactsManager.typedEntryNumbers.map { LinphoneUtils.pickerSuggestionTitle(address: $0) }.joined(separator: ", "))
+						.default_text_style(styleSize: 14)
+						.lineLimit(2)
+					if let error = startConversationViewModel.groupCreationError {
+						Text(error)
+							.foregroundStyle(Color.redDanger500)
+							.default_text_style(styleSize: 14)
+							.fixedSize(horizontal: false, vertical: true)
+					}
+				}
+				.frame(maxWidth: .infinity, alignment: .leading)
+			}
+			.padding(.horizontal)
+		}
+		.buttonStyle(.borderless)
+		.accessibilityIdentifier("start_group_with_numbers")
+	}
+	
 	var suggestionsList: some View {
 		ForEach(0..<contactsManager.lastSearchSuggestions.count, id: \.self) { index in
+			if contactsManager.showsSuggestionForTexting(index) {
 			Button {
 				if let address = contactsManager.suggestionAddress(index) {
 					startConversationViewModel.createOneToOneChatRoomWith(remote: address)
@@ -435,7 +504,30 @@ struct StartConversationFragment: View {
 			}
 			.buttonStyle(.borderless)
 			.listRowSeparator(.hidden)
+			}
 		}
+	}
+}
+
+/// In place of the typed text when it is not a number that can be texted ("Add the area code")
+struct TypedEntryHintView: View {
+	let message: String
+	
+	var body: some View {
+		HStack {
+			Image("warning-circle")
+				.renderingMode(.template)
+				.resizable()
+				.foregroundStyle(Color.grayMain2c500)
+				.frame(width: 22, height: 22)
+			Text(message)
+				.default_text_style(styleSize: 15)
+				.foregroundStyle(Color.grayMain2c600)
+				.frame(maxWidth: .infinity, alignment: .leading)
+		}
+		.padding(.horizontal, 20)
+		.padding(.vertical, 6)
+		.accessibilityIdentifier("typed_entry_hint")
 	}
 }
 

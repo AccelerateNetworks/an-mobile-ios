@@ -32,7 +32,7 @@ struct StartGroupConversationFragment: View {
 	
 	var body: some View {
 		ZStack {
-			AddParticipantsFragment(addParticipantsViewModel: addParticipantsViewModel, confirmAddParticipantsFunc: startConversationViewModel.addParticipants, dismissOnCheckClick: false)
+			AddParticipantsFragment(addParticipantsViewModel: addParticipantsViewModel, confirmAddParticipantsFunc: startConversationViewModel.addParticipants, dismissOnCheckClick: false, textingEntry: true)
 				.onAppear {
 					addParticipantsViewModel.participantsToAdd = startConversationViewModel.participants
 				}

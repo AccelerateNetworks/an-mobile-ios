@@ -157,8 +157,14 @@ class StartCallViewModel: ObservableObject {
 	
 	func interpretAndStartCall() {
 		let numberToCall = self.searchField
+		// "call Dan (206) 715-5700 thx", "tel:...": the one number in it. Anything else (an extension, a short code,
+		// 7 digits, +44...) is dialled as typed: the PBX decides.
+		var target = numberToCall
+		if case .numbers(let numbers) = PhoneNumberEntry.parse(numberToCall), numbers.count == 1 {
+			target = numbers[0]
+		}
 		CoreContext.shared.doOnCoreQueue { core in
-			let address = LinphoneUtils.interpretUrl(core: core, url: numberToCall)
+			let address = LinphoneUtils.interpretUrl(core: core, url: target)
 			if address != nil {
 				AppServices.corePreferences.lastManuallyDialedNumber = numberToCall
 				TelecomManager.shared.doCallOrJoinConf(address: address!)

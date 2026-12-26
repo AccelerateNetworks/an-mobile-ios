@@ -1,0 +1,260 @@
+import Foundation
+
+/// A number typed, pasted or shared to start a conversation, in any form: "call Dan (206) 715-5700 thx",
+/// "+1 206.555.1234", "tel:+1-206-555-1234", "sms:+12065551234,+14255559876". Pure: no core, no account.
+///
+/// US and Canada numbers come back in the PBX's form, 1NXXNXXXXXX. Extensions, short codes, SIP user names
+/// and anything else that holds no full number come back as `.unchanged`, so the caller keeps its usual path.
+enum PhoneNumberEntry {
+
+	enum Reject: Equatable {
+		/// 7 digits: a local number without its area code
+		case missingAreaCode
+		/// +44…, 011…: texting reaches US and Canada numbers only
+		case notNorthAmerica
+		/// Area code or exchange starting with 0 or 1, or a digit count no US/Canada number has
+		case invalidNumber
+	}
+
+	enum Result: Equatable {
+		/// One or more numbers, 1NXXNXXXXXX, in the order typed, without repeats
+		case numbers([String])
+		case reject(Reject)
+		/// Not a phone number entry: keep today's behaviour (extension, short code, SIP user, name, vanity number)
+		case unchanged
+	}
+
+	/// The message shown in place of a suggestion when the entry is refused.
+	static func message(for reject: Reject) -> String {
+		switch reject {
+		case .missingAreaCode:
+			return NSLocalizedString("phone_number_entry_add_area_code", comment: "")
+		case .notNorthAmerica:
+			return NSLocalizedString("phone_number_entry_us_canada_only", comment: "")
+		case .invalidNumber:
+			return NSLocalizedString("phone_number_entry_invalid", comment: "")
+		}
+	}
+
+	/// (206) 555-1234 for 12065551234; anything else as given.
+	static func display(_ wire: String) -> String {
+		let chars = Array(wire)
+		guard chars.count == 11, chars[0] == "1", chars.allSatisfy({ $0.isASCII && $0.isNumber }) else { return wire }
+		return "(\(String(chars[1...3]))) \(String(chars[4...6]))-\(String(chars[7...10]))"
+	}
+
+	static func parse(_ input: String) -> Result {
+		let text = clean(input)
+		if text.isEmpty { return .unchanged }
+		if let recipients = uriRecipients(text) {
+			if recipients.isEmpty { return .unchanged }
+			return combine(recipients.flatMap { candidates(in: $0) })
+		}
+		// a SIP address typed (alice@pbx, conf@206.209.87.68): not a number, even with digits in it
+		if text.contains("@") { return .unchanged }
+		return combine(candidates(in: text))
+	}
+
+	/// The single number a text holds when the text is nothing but that number ("+1 206-209-8768"), else nil.
+	/// Used for titles made of numbers, where words around a number mean it is a real subject.
+	static func bareNumber(_ input: String) -> String? {
+		let text = clean(input)
+		guard !text.isEmpty, text.unicodeScalars.allSatisfy({ bareNumberChars.contains($0) }) else { return nil }
+		if case .numbers(let numbers) = parse(text), numbers.count == 1 {
+			return numbers[0]
+		}
+		return nil
+	}
+
+	// MARK: - Clean-up
+
+	private static let invisible: Set<UInt32> = Set(Array(0x200B...0x200F) + Array(0x202A...0x202E) + Array(0x2066...0x2069) + [0xFEFF])
+	private static let dashes: Set<UInt32> = Set(Array(0x2010...0x2015) + [0x2212])
+	private static let spaces: Set<UInt32> = Set([0x00A0, 0x202F, 0x205F, 0x3000] + Array(0x2000...0x200A))
+	private static let bareNumberChars = CharacterSet(charactersIn: "0123456789+-.() ")
+
+	/// NFKC (full-width digits and plus), no zero-width or direction marks, one kind of dash and space.
+	static func clean(_ input: String) -> String {
+		var out = String.UnicodeScalarView()
+		for scalar in input.precomposedStringWithCompatibilityMapping.unicodeScalars {
+			if invisible.contains(scalar.value) { continue }
+			if dashes.contains(scalar.value) {
+				out.append("-")
+			} else if spaces.contains(scalar.value) {
+				out.append(" ")
+			} else {
+				out.append(scalar)
+			}
+		}
+		return String(out).trimmingCharacters(in: .whitespacesAndNewlines)
+	}
+
+	// MARK: - URIs
+
+	private static let numberSchemes: Set<String> = ["tel", "callto"]
+	private static let messageSchemes: Set<String> = ["sms", "smsto", "mms", "mmsto"]
+	private static let sipSchemes: Set<String> = ["sip", "sips"]
+
+	/// The recipients of a tel:, sms:, smsto:, mms:, mmsto:, callto: or numeric sip:/sips: URI; nil when the text is
+	/// not one of those; empty for a sip: URI whose user part is not a number (a SIP address: today's path).
+	private static func uriRecipients(_ text: String) -> [String]? {
+		guard let colon = text.firstIndex(of: ":") else { return nil }
+		let scheme = text[..<colon].lowercased()
+		guard numberSchemes.contains(scheme) || messageSchemes.contains(scheme) || sipSchemes.contains(scheme) else {
+			return nil
+		}
+		var rest = String(text[text.index(after: colon)...])
+		if rest.hasPrefix("//") { rest = String(rest.dropFirst(2)) }
+		if sipSchemes.contains(scheme) {
+			// sip:+12065551234@host;params: the user part only, and only when it is a number
+			guard let at = rest.firstIndex(of: "@") else { return [] }
+			var user = String(rest[..<at])
+			if let semicolon = user.firstIndex(of: ";") { user = String(user[..<semicolon]) }
+			user = user.removingPercentEncoding ?? user
+			let digitsOnly = user.filter { !"-.() ".contains($0) }
+			guard !digitsOnly.isEmpty, digitsOnly.dropFirst(digitsOnly.hasPrefix("+") ? 1 : 0).allSatisfy({ $0.isASCII && $0.isNumber }) else {
+				return []
+			}
+			return [user]
+		}
+		// the query (sms body, ...) is not part of the recipients
+		if let query = rest.firstIndex(of: "?") { rest = String(rest[..<query]) }
+		rest = rest.removingPercentEncoding ?? rest
+		let recipients = messageSchemes.contains(scheme) ? rest.components(separatedBy: ",") : [rest]
+		return recipients.map { recipient in
+			// tel:2065551234;ext=12, ;phone-context=...: parameters dropped
+			if let semicolon = recipient.firstIndex(of: ";") { return String(recipient[..<semicolon]) }
+			return recipient
+		}
+	}
+
+	// MARK: - Numbers in free text
+
+	private enum Candidate {
+		case number(String)
+		case reject(Reject)
+		/// fewer than 7 digits: an extension, a short code, an extension number after "x", a date part...
+		case short
+	}
+
+	/// Characters that join the digit groups of one number: "(206) 555-1234", "206.555.1234", "1/206/555/1234"
+	private static let joiners: Set<Character> = [" ", ".", "-", "/", "(", ")"]
+
+	/// Digit groups joined by at most 3 joiners make one run; a "+" (one space allowed after it) may lead a run.
+	private struct Run {
+		var groups: [String] = []
+		var plus = false
+	}
+
+	private static func runs(in text: String) -> [Run] {
+		let chars = Array(text)
+		var result: [Run] = []
+		var index = 0
+		while index < chars.count {
+			guard chars[index].isASCII && chars[index].isNumber else {
+				index += 1
+				continue
+			}
+			var run = Run()
+			// "+1 206", "+ 1 206": the plus belongs to this run
+			if index >= 1 && chars[index - 1] == "+" {
+				run.plus = true
+			} else if index >= 2 && chars[index - 1] == " " && chars[index - 2] == "+" {
+				run.plus = true
+			}
+			while index < chars.count {
+				var group = ""
+				while index < chars.count && chars[index].isASCII && chars[index].isNumber {
+					group.append(chars[index])
+					index += 1
+				}
+				run.groups.append(group)
+				var next = index
+				while next < chars.count && next - index < 3 && joiners.contains(chars[next]) {
+					next += 1
+				}
+				if next > index && next < chars.count && chars[next].isASCII && chars[next].isNumber {
+					index = next
+				} else {
+					break
+				}
+			}
+			result.append(run)
+		}
+		return result
+	}
+
+	private static func isNanp10(_ digits: [Character]) -> Bool {
+		guard digits.count == 10 else { return false }
+		return digits[0] >= "2" && digits[3] >= "2"
+	}
+
+	private static func classify(_ digits: String, plus: Bool) -> Candidate {
+		let chars = Array(digits)
+		if chars.count < 7 { return .short }
+		if plus && chars.first != "1" { return .reject(.notNorthAmerica) }
+		if !plus && digits.hasPrefix("011") && chars.count > 10 { return .reject(.notNorthAmerica) }
+		if chars.count == 10 {
+			return isNanp10(chars) ? .number("1" + digits) : .reject(.invalidNumber)
+		}
+		if chars.count == 11 && chars[0] == "1" {
+			return isNanp10(Array(chars.dropFirst())) ? .number(digits) : .reject(.invalidNumber)
+		}
+		if chars.count == 7 && !plus { return .reject(.missingAreaCode) }
+		return .reject(.invalidNumber)
+	}
+
+	/// The usual shapes of a number written in groups: 206 555 1234, 1 206 555 1234, 206 5551234, 1 2065551234...
+	private static let groupShapes: Set<[Int]> = [[10], [11], [3, 3, 4], [1, 3, 3, 4], [3, 7], [1, 3, 7], [6, 4], [1, 10]]
+
+	private static func candidates(in text: String) -> [Candidate] {
+		var result: [Candidate] = []
+		for run in runs(in: text) {
+			let whole = classify(run.groups.joined(), plus: run.plus)
+			if case .reject(.invalidNumber) = whole, run.groups.count > 1 {
+				// several numbers or a number next to other digits ("12/26 206 555 1234", "206 555 1234 425 555 9876"):
+				// numbers written in their usual groups, left to right
+				var found: [Candidate] = []
+				var start = 0
+				while start < run.groups.count {
+					var matched = false
+					for end in start..<run.groups.count {
+						let groups = Array(run.groups[start...end])
+						let length = groups.reduce(0) { $0 + $1.count }
+						if length > 11 { break }
+						guard groupShapes.contains(groups.map { $0.count }) else { continue }
+						if case .number(let number) = classify(groups.joined(), plus: run.plus && start == 0) {
+							found.append(.number(number))
+							start = end + 1
+							matched = true
+							break
+						}
+					}
+					if !matched { start += 1 }
+				}
+				result.append(contentsOf: found.isEmpty ? [whole] : found)
+			} else {
+				result.append(whole)
+			}
+		}
+		return result
+	}
+
+	private static func combine(_ candidates: [Candidate]) -> Result {
+		var numbers: [String] = []
+		var firstReject: Reject?
+		for candidate in candidates {
+			switch candidate {
+			case .number(let number):
+				if !numbers.contains(number) { numbers.append(number) }
+			case .reject(let reject):
+				if firstReject == nil { firstReject = reject }
+			case .short:
+				break
+			}
+		}
+		if !numbers.isEmpty { return .numbers(numbers) }
+		if let firstReject { return .reject(firstReject) }
+		return .unchanged
+	}
+}

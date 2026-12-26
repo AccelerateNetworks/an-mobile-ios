@@ -54,6 +54,18 @@ final class ContactsManager: ObservableObject {
 		}
 		return index < lastSearchSuggestions.count ? lastSearchSuggestions[index].address : nil
 	}
+
+	/// The typed text was refused as a number to text ("555-1234": "Add the area code"): the message to show, and the
+	/// row of the suggestions that holds the text as typed, which texting screens leave out. Call screens keep it.
+	@Published var typedEntryRejectMessage: String?
+	@Published var typedEntryRejectIndex: Int?
+	/// The numbers found in the typed text when there are several (one suggestion each): one group can start with them.
+	@Published var typedEntryNumbers: [Address] = []
+
+	/// A suggestion row to show on a texting screen: not the typed text when it was refused.
+	func showsSuggestionForTexting(_ index: Int) -> Bool {
+		return typedEntryRejectIndex != index
+	}
 	@Published var avatarListModel: [ContactAvatarModel] = [] {
 		didSet {
 			setupSubscriptions()

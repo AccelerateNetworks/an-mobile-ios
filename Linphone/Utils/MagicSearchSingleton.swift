@@ -49,6 +49,8 @@ final class MagicSearchSingleton: ObservableObject {
 	/// The filter of the search in progress. Only read and written on the core queue:
 	/// currentFilter is written on the main thread on every keystroke.
 	private var activeFilter: String = ""
+	/// activeFilter read as a phone number entry. Core queue.
+	private var activeEntry: PhoneNumberEntry.Result = .unchanged
 	
 	var needUpdateLastSearchContacts = false
 	
@@ -206,11 +208,33 @@ final class MagicSearchSingleton: ObservableObject {
 			var keptNumberKeys = Set<String>()
 			let ordered = lastSearchSuggestions.filter { $0.hasSourceFlag(source: .Request) }
 				+ lastSearchSuggestions.filter { !$0.hasSourceFlag(source: .Request) }
+			// Numbers found in the typed text ("call Dan (206) 715-5700 thx", "tel:...", several numbers): one row each in
+			// place of the text as typed. A text refused as a number keeps its row for calls, texting screens hide it.
+			let entry = self.activeEntry
+			var entryNumbers: [Address] = []
+			if case .numbers(let numbers) = entry {
+				entryNumbers = numbers.compactMap { number in
+					LinphoneUtils.interpretUrl(core: core, url: number).map { LinphoneUtils.pbxNumberAddress(address: $0) }
+				}
+			}
+			var rejectIndex: Int?
 			for searchResult in ordered {
+				if searchResult.hasSourceFlag(source: .Request), !entryNumbers.isEmpty {
+					for number in entryNumbers {
+						let key = "\(number.username ?? "")@\(number.domain?.lowercased() ?? "")"
+						guard keptNumberKeys.insert(key).inserted else { continue }
+						keptSuggestions.append(searchResult)
+						lastSearchSuggestionAddresses.append(number)
+					}
+					continue
+				}
 				var address = searchResult.address
 				if searchResult.hasSourceFlag(source: .Request),
 				   let typed = LinphoneUtils.interpretUrl(core: core, url: self.activeFilter) {
 					address = typed
+				}
+				if searchResult.hasSourceFlag(source: .Request), case .reject = entry, rejectIndex == nil {
+					rejectIndex = keptSuggestions.count
 				}
 				if let found = address {
 					address = LinphoneUtils.pbxNumberAddress(address: found)
@@ -281,7 +305,15 @@ final class MagicSearchSingleton: ObservableObject {
 				contactAvatarModel.removeFriendDelegate()
 			}
                 
-                self.updateContacts(sortedLastSearch: sortedLastSearch, lastSearchSuggestions: lastSearchSuggestions, lastSearchSuggestionAddresses: lastSearchSuggestionAddresses, addedAvatarListModel: addedAvatarListModel)
+			var rejectMessage: String?
+			if case .reject(let reject) = entry {
+				rejectMessage = PhoneNumberEntry.message(for: reject)
+			}
+			if let index = rejectIndex, index >= lastSearchSuggestions.count {
+				rejectIndex = nil
+			}
+                self.updateContacts(sortedLastSearch: sortedLastSearch, lastSearchSuggestions: lastSearchSuggestions, lastSearchSuggestionAddresses: lastSearchSuggestionAddresses, addedAvatarListModel: addedAvatarListModel,
+								typedEntry: (rejectMessage, rejectIndex, entryNumbers.count > 1 ? entryNumbers : []))
 		})
 		
 		magicSearch.addDelegate(delegate: self.searchDelegate!)
@@ -337,9 +369,14 @@ final class MagicSearchSingleton: ObservableObject {
         sortedLastSearch: [SearchResult],
         lastSearchSuggestions: [SearchResult],
         lastSearchSuggestionAddresses: [Address?],
-        addedAvatarListModel: [ContactAvatarModel]
+        addedAvatarListModel: [ContactAvatarModel],
+        typedEntry: (rejectMessage: String?, rejectIndex: Int?, numbers: [Address]) = (nil, nil, [])
     ) {
-        DispatchQueue.main.async {			
+        DispatchQueue.main.async {
+			self.contactsManager.typedEntryRejectMessage = typedEntry.rejectMessage
+			self.contactsManager.typedEntryRejectIndex = typedEntry.rejectIndex
+			self.contactsManager.typedEntryNumbers = typedEntry.numbers
+
 			if SharedMainViewModel.shared.displayedFriend != nil {
 				if let avatarModel = addedAvatarListModel.first(where: { $0.address == SharedMainViewModel.shared.displayedFriend?.address }) {
 					SharedMainViewModel.shared.displayedFriend = avatarModel
@@ -454,6 +491,12 @@ final class MagicSearchSingleton: ObservableObject {
 		
 		self.previousFilter = filter
 		self.activeFilter = filter
+		self.activeEntry = PhoneNumberEntry.parse(filter)
+		// "call Dan (206) 715-5700 thx" matches no contact and no history as typed: search for its number instead
+		var sdkFilter = filter
+		if case .numbers(let numbers) = self.activeEntry, !MagicSearchSingleton.isDigitsFilter(filter), let first = numbers.first {
+			sdkFilter = String(first.dropFirst())
+		}
 		
 		guard let magicSearch = self.magicSearch else {
 			return
@@ -466,7 +509,7 @@ final class MagicSearchSingleton: ObservableObject {
 		self.searchRunning = true
 		self.searchStarted = CFAbsoluteTimeGetCurrent()
 		magicSearch.getContactsListAsync(
-			filter: filter,
+			filter: sdkFilter,
 			domain: self.filterDomain(core: core),
 			sourceFlags: MagicSearch.Source.All.rawValue, //MagicSearch.Source.Friends.rawValue | MagicSearch.Source.LdapServers.rawValue | MagicSearch.Source.RemoteCardDAV.rawValue,
 			aggregation: MagicSearch.Aggregation.Friend

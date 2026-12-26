@@ -39,6 +39,8 @@ struct AddParticipantsFragment: View {
 	@State private var contactAvatarModel: ContactAvatarModel? = nil
 	
 	var dismissOnCheckClick: Bool
+	/// Members of a conversation: a typed text refused as a number to text shows why instead of a row for it
+	var textingEntry: Bool = false
 	
 	var body: some View {
 		ZStack(alignment: .bottomTrailing) {
@@ -262,6 +264,10 @@ struct AddParticipantsFragment: View {
 						.padding(.vertical, 10)
 						.padding(.horizontal, 16)
 						
+						if textingEntry, let message = contactsManager.typedEntryRejectMessage {
+							TypedEntryHintView(message: message)
+						}
+						
 						suggestionsList
 					}
 					
@@ -402,6 +408,7 @@ struct AddParticipantsFragment: View {
 	
 	var suggestionsList: some View {
 		ForEach(0..<contactsManager.lastSearchSuggestions.count, id: \.self) { index in
+			if !textingEntry || contactsManager.showsSuggestionForTexting(index) {
 			Button {
 				if let addr = contactsManager.suggestionAddress(index) {
 					addParticipantsViewModel.selectParticipant(addr: addr)
@@ -470,6 +477,7 @@ struct AddParticipantsFragment: View {
 			}
 			.buttonStyle(.borderless)
 			.listRowSeparator(.hidden)
+			}
 		}
 	}
 	

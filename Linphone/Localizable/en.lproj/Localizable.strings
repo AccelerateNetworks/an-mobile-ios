@@ -735,3 +735,7 @@
 "help_troubleshooting_sync_history_not_done" = "History sync is not set up, or a sync is already running.";
 "message_delivery_sending" = "Sending";
 "message_delivery_failed_tap_to_retry" = "Not sent, tap to retry";
+"phone_number_entry_add_area_code" = "Add the area code";
+"phone_number_entry_us_canada_only" = "Texting reaches US and Canada numbers only";
+"phone_number_entry_invalid" = "Not a valid US or Canada number";
+"phone_number_entry_start_group" = "Start a group with these %d numbers";

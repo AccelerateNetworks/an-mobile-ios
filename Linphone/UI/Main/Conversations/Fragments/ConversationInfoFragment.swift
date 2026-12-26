@@ -572,7 +572,7 @@ struct ConversationInfoFragment: View {
 												
 												if conversationViewModel.isUserAdmin {
 													NavigationLink(destination: {
-														AddParticipantsFragment(addParticipantsViewModel: addParticipantsViewModel, confirmAddParticipantsFunc: conversationViewModel.addParticipants, dismissOnCheckClick: true)
+														AddParticipantsFragment(addParticipantsViewModel: addParticipantsViewModel, confirmAddParticipantsFunc: conversationViewModel.addParticipants, dismissOnCheckClick: true, textingEntry: true)
 															.onAppear {
 																conversationViewModel.getParticipants()
 																addParticipantsViewModel.participantsToAdd = conversationViewModel.participants

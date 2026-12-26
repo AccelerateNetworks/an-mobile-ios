@@ -189,6 +189,10 @@ struct ConversationForwardMessageFragment: View {
 									.padding(.vertical, 10)
 									.padding(.horizontal, 16)
 									
+									if let message = contactsManager.typedEntryRejectMessage {
+										TypedEntryHintView(message: message)
+									}
+									
 									suggestionsList
 								}
 							}
@@ -287,6 +291,7 @@ struct ConversationForwardMessageFragment: View {
 	
 	var suggestionsList: some View {
 		ForEach(0..<contactsManager.lastSearchSuggestions.count, id: \.self) { index in
+			if contactsManager.showsSuggestionForTexting(index) {
 			Button {
 				withAnimation {
 					if contactsManager.suggestionAddress(index) != nil {
@@ -346,6 +351,7 @@ struct ConversationForwardMessageFragment: View {
 			}
 			.buttonStyle(.borderless)
 			.listRowSeparator(.hidden)
+			}
 		}
 	}
 }

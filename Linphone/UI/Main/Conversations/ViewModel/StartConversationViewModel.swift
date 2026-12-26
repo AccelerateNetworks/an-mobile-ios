@@ -78,7 +78,11 @@ class StartConversationViewModel: ObservableObject {
 		participants = list
 	}
 	
-	func createGroupChatRoom() {
+	/// - Parameter members: the members, titled by their numbers, in place of the picked participants and the typed
+	///   subject (several numbers typed or pasted in the search)
+	func createGroupChatRoom(members: [Address]? = nil) {
+		let pickedParticipants = members == nil ? self.participants.map { $0.address } : []
+		let typedSubject = self.messageText
 		coreContext.doOnCoreQueue { core in
 			let account = core.defaultAccount
 			if account == nil {
@@ -93,7 +97,9 @@ class StartConversationViewModel: ObservableObject {
 				self.operationGroupInProgress = true
 			}
 			
-			let groupChatRoomSubject = self.messageText
+			let groupChatRoomSubject = members.map { list in
+				list.map { LinphoneUtils.pickerSuggestionTitle(address: $0) }.joined(separator: ", ")
+			} ?? typedSubject
 			do {
 				let chatRoomParams = try core.createConferenceParams(conference: nil)
 				chatRoomParams.chatEnabled = true
@@ -116,8 +122,8 @@ class StartConversationViewModel: ObservableObject {
 				// The group server matches members against the PBX's registrations, which have no plus: a member
 				// sent as +1XXXXXXXXXX is unknown to it and the group is refused for want of members
 				var participantsTmp: [Address] = []
-				self.participants.forEach { participant in
-					let address = LinphoneUtils.pbxNumberAddress(address: participant.address, account: account)
+				(members ?? pickedParticipants).forEach { member in
+					let address = LinphoneUtils.pbxNumberAddress(address: member, account: account)
 					if !participantsTmp.contains(where: { $0.weakEqual(address2: address) }) {
 						participantsTmp.append(address)
 					}
