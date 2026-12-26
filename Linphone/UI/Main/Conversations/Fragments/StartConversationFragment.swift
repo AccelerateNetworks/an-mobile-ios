@@ -390,22 +390,20 @@ struct StartConversationFragment: View {
 						&& contactsManager.suggestionAddress(index) != nil {
 						if contactsManager.suggestionAddress(index)!.domain != AppServices.corePreferences.defaultDomain {
 							Image(uiImage: contactsManager.textToImage(
-								firstName: LinphoneUtils.stripSipScheme(contactsManager.suggestionAddress(index)!.asStringUriOnly()),
+								firstName: LinphoneUtils.pickerSuggestionTitle(address: contactsManager.suggestionAddress(index)!),
 								lastName: ""))
 							.resizable()
 							.frame(width: 45, height: 45)
 							.clipShape(Circle())
 							
-							Text(LinphoneUtils.stripSipScheme(contactsManager.suggestionAddress(index)!.asStringUriOnly()))
+							Text(LinphoneUtils.pickerSuggestionTitle(address: contactsManager.suggestionAddress(index)!))
 								.default_text_style(styleSize: 16)
 								.lineLimit(1)
 								.frame(maxWidth: .infinity, alignment: .leading)
 								.foregroundStyle(Color.orangeMain500)
 						} else {
 							if let address = contactsManager.suggestionAddress(index) {
-								let nameTmp = address.displayName
-								?? address.username
-								?? LinphoneUtils.stripSipScheme(address.asStringUriOnly())
+								let nameTmp = LinphoneUtils.pickerSuggestionTitle(address: address)
 								
 								Image(uiImage: contactsManager.textToImage(
 									firstName: nameTmp,

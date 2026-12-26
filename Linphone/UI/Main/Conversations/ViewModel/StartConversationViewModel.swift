@@ -108,10 +108,16 @@ class StartConversationViewModel: ObservableObject {
 					
 				}
 				
+				// The group server matches members against the PBX's registrations, which have no plus: a member
+				// sent as +1XXXXXXXXXX is unknown to it and the group is refused for want of members
 				var participantsTmp: [Address] = []
 				self.participants.forEach { participant in
-					participantsTmp.append(participant.address)
+					let address = LinphoneUtils.pbxNumberAddress(address: participant.address, account: account)
+					if !participantsTmp.contains(where: { $0.weakEqual(address2: address) }) {
+						participantsTmp.append(address)
+					}
 				}
+				Log.info("\(StartConversationViewModel.TAG) Group members: \(participantsTmp.map { $0.asStringUriOnly() })")
 				
 				DispatchQueue.main.async {
 					self.participants.removeAll()

@@ -194,6 +194,8 @@ class TelecomManager: ObservableObject {
 	
 	func doCallOrJoinConf(address: Address, isVideo: Bool = false, isConference: Bool = false) {
         CoreContext.shared.doOnCoreQueue { core in
+            // A typed or picked number goes out in the PBX's form (12062098768); extensions and SIP names as they are
+            let address = LinphoneUtils.pbxNumberAddress(address: address)
             if let _ = core.findConferenceInformationFromUri(uri: address) {
                 do {
                     let meetingAddress = try Factory.Instance.createAddress(addr: address.asStringUriOnly())

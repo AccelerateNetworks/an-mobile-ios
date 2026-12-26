@@ -3040,45 +3040,46 @@ class ConversationViewModel: ObservableObject {
 	}
 	
 	func addParticipants(participantsToAdd: [SelectedAddressModel]) {
-		var list: [SelectedAddressModel] = []
-		for selectedAddr in participantsToAdd {
-			if let found = list.first(where: { $0.address.weakEqual(address2: selectedAddr.address) }) {
-				Log.info("\(ConversationViewModel.TAG) Participant \(found.address.asStringUriOnly()) already in list, skipping")
-				continue
+		coreContext.doOnCoreQueue { _ in
+			guard let chatRoom = self.sharedMainViewModel.displayedConversation?.chatRoom else { return }
+			// Members in the PBX's form (12062098768, no plus), as the group server knows them: a +1 form is
+			// another, unknown member, and the same number in both forms would be both kept and removed below
+			var list: [Address] = []
+			for selectedAddr in participantsToAdd {
+				let address = LinphoneUtils.pbxNumberAddress(address: selectedAddr.address)
+				if let found = list.first(where: { $0.weakEqual(address2: address) }) {
+					Log.info("\(ConversationViewModel.TAG) Participant \(found.asStringUriOnly()) already in list, skipping")
+					continue
+				}
+				list.append(address)
+				Log.info("\(ConversationViewModel.TAG) Added participant \(address.asStringUriOnly())")
 			}
 			
-			list.append(selectedAddr)
-			Log.info("\(ConversationViewModel.TAG) Added participant \(selectedAddr.address.asStringUriOnly())")
-		}
-		
-		let participantsAddress = self.sharedMainViewModel.displayedConversation!.chatRoom.participants.map { $0.address?.asStringUriOnly() }
-		let listAddress = list.map { $0.address.asStringUriOnly() }
-		
-		let differences = participantsAddress.difference(from: listAddress)
-		
-		if !differences.isEmpty {
-			let differenceAddresses = differences.compactMap { change -> String? in
-				switch change {
-				case .insert(_, let element, _), .remove(_, let element, _):
-					return element
+			let participantsAddress = chatRoom.participants.map { $0.address?.asStringUriOnly() }
+			let listAddress = list.map { $0.asStringUriOnly() }
+			
+			let differences = participantsAddress.difference(from: listAddress)
+			
+			var filteredParticipants: [Participant] = []
+			if !differences.isEmpty {
+				let differenceAddresses = differences.compactMap { change -> String? in
+					switch change {
+					case .insert(_, let element, _), .remove(_, let element, _):
+						return element
+					}
+				}
+				
+				filteredParticipants = chatRoom.participants.filter { participant in
+					differenceAddresses.contains(participant.address!.asStringUriOnly())
 				}
 			}
-			
-			let filteredParticipants = self.sharedMainViewModel.displayedConversation!.chatRoom.participants.filter { participant in
-				differenceAddresses.contains(participant.address!.asStringUriOnly())
+			_ = chatRoom.addParticipants(addresses: list)
+			if !filteredParticipants.isEmpty {
+				chatRoom.removeParticipants(participants: filteredParticipants)
 			}
 			
-			coreContext.doOnCoreQueue { _ in
-				_ = self.sharedMainViewModel.displayedConversation!.chatRoom.addParticipants(addresses: list.map { $0.address })
-				self.sharedMainViewModel.displayedConversation!.chatRoom.removeParticipants(participants: filteredParticipants)
-			}
-		} else {
-			coreContext.doOnCoreQueue { _ in
-				_ = self.sharedMainViewModel.displayedConversation!.chatRoom.addParticipants(addresses: list.map { $0.address })
-			}
+			Log.info("\(ConversationViewModel.TAG) \(list.count) participants added to chat room")
 		}
-		
-		Log.info("\(ConversationViewModel.TAG) \(list.count) participants added to chat room")
 	}
 	
 	func toggleAdminRights(address: String) {

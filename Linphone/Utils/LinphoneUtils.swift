@@ -158,6 +158,43 @@ class LinphoneUtils: NSObject {
 		return peer
 	}
 
+	/// The PBX's form of a number picked or typed for a call, a conversation or a group member. A US/NANP number
+	/// on the account's domain (+1 206 209 8768, 1-206-209-8768, (206) 209-8768, 2062098768) becomes its 11 digits
+	/// without the plus (12062098768), the form the PBX and the group bridge register. The scheme, the domain, the
+	/// display name and anything else (extensions, SIP names, other countries' numbers) are kept as they are.
+	/// Same rules as WireNumberCanonicalizer (and Android's). Core queue only.
+	public class func pbxNumberAddress(address: Address, account: Account? = nil) -> Address {
+		guard let account = account ?? getDefaultAccount(),
+			  let username = address.username,
+			  address.domain?.caseInsensitiveCompare(account.params?.domain ?? "") == .orderedSame else {
+			return address
+		}
+		let wire = WireNumberCanonicalizer.canonicalWire(username)
+		guard wire != username, wire.count == 11, wire.hasPrefix("1"), wire.allSatisfy({ $0.isASCII && $0.isNumber }),
+			  let normalized = address.clone(),
+			  (try? normalized.setUsername(newValue: wire)) != nil else {
+			return address
+		}
+		return normalized
+	}
+
+	/// The title of a picker suggestion: its display name, else a US/NANP number as (206) 209-8768 without any
+	/// prefix, else the user part (on the default domain) or the address without its scheme.
+	public class func pickerSuggestionTitle(address: Address) -> String {
+		if let name = address.displayName, !name.isEmpty {
+			return name
+		}
+		let user = address.username ?? ""
+		let wire = WireNumberCanonicalizer.canonicalWire(user)
+		if wire.count == 11, wire.hasPrefix("1"), wire.allSatisfy({ $0.isASCII && $0.isNumber }) {
+			return PhoneNumberDisplayFormatter.formatForDisplay(wire)
+		}
+		if address.domain == AppServices.corePreferences.defaultDomain, !user.isEmpty {
+			return user
+		}
+		return stripSipScheme(address.asStringUriOnly())
+	}
+
 	/// Use instead of Core.searchChatRoom to find a 1-on-1 conversation with a participant from
 	/// getChatPeerAddress. The search matches participants ignoring the scheme, but incoming messages
 	/// are filed by exact scheme, so a basic conversation found under the other scheme is treated as

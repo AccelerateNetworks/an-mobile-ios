@@ -92,7 +92,8 @@ class StartCallViewModel: ObservableObject {
 			do {
 				var participantsList: [Address] = []
 				self.participants.forEach { participant in
-					participantsList.append(participant.address)
+					// members in the PBX's form (12062098768), as for group conversations
+					participantsList.append(LinphoneUtils.pbxNumberAddress(address: participant.address, account: account))
 				}
 				
 				DispatchQueue.main.async {

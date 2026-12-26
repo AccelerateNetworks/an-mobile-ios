@@ -177,13 +177,31 @@ final class MagicSearchSingleton: ObservableObject {
 				}
 			}
 			
-			let lastSearchSuggestionAddresses: [Address?] = lastSearchSuggestions.map { searchResult in
+			// One row per number, in the PBX's form: the typed text comes back as +1XXXXXXXXXX while call logs and
+			// conversations hold 1XXXXXXXXXX, which showed the same number twice. The typed row comes first and wins.
+			var keptSuggestions: [SearchResult] = []
+			var lastSearchSuggestionAddresses: [Address?] = []
+			var keptNumberKeys = Set<String>()
+			let ordered = lastSearchSuggestions.filter { $0.hasSourceFlag(source: .Request) }
+				+ lastSearchSuggestions.filter { !$0.hasSourceFlag(source: .Request) }
+			for searchResult in ordered {
+				var address = searchResult.address
 				if searchResult.hasSourceFlag(source: .Request),
-				   let address = LinphoneUtils.interpretUrl(core: core, url: self.activeFilter) {
-					return address
+				   let typed = LinphoneUtils.interpretUrl(core: core, url: self.activeFilter) {
+					address = typed
 				}
-				return searchResult.address
+				if let found = address {
+					address = LinphoneUtils.pbxNumberAddress(address: found)
+				}
+				if let address {
+					// sip: and sips: forms of one number are one row as well
+					let key = "\(address.username ?? "")@\(address.domain?.lowercased() ?? "")"
+					guard keptNumberKeys.insert(key).inserted else { continue }
+				}
+				keptSuggestions.append(searchResult)
+				lastSearchSuggestionAddresses.append(address)
 			}
+			lastSearchSuggestions = keptSuggestions
 
 			let sortedLastSearch = lastSearchFriend.sorted {
 				let name1 = $0.friend?.name?.lowercased()
