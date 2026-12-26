@@ -423,6 +423,9 @@ class LinphoneUtils: NSObject {
 		guard rooms.contains(where: { isOneToOneOnConferenceServer($0) }) else { return rooms }
 		return rooms.filter { room in
 			guard isOneToOneOnConferenceServer(room) else { return true }
+			// texts moved to the PBX conversation at start, waiting to be ended on the server
+			if let confId = ConversationAliasMerger.confId(of: room),
+			   ConversationAliasMerger.toEndConfIds.contains(confId) { return false }
 			guard let pbx = pbxConversation(for: room, core: core, create: false) else { return true }
 			return pbx.lastMessageInHistory == nil
 		}

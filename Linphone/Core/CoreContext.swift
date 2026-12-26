@@ -651,6 +651,7 @@ class CoreContext: ObservableObject {
 						NotificationCenter.default.post(name: NSNotification.Name("CoreStarted"), object: nil)
 					}
 					ContactsManager.shared.fetchContacts()
+					self.leaveMovedConferenceRooms(core: core)
 
 					// Registered again after the connection was lost (proxy restart, network change): the server may still
 					// send presence on the old subscriptions, which the SDK refuses, so busy lamps would stay stale.
@@ -775,6 +776,7 @@ class CoreContext: ObservableObject {
 				} catch {
 					Log.error("[CoreContext] ConversationAliasMerger failed (rolled back cleanly): \(error)")
 				}
+				self.repairGroupServerRooms(dbPath: dbPath, scheme: scheme)
 			}
 
 			CoreContext.clearStaleMainCoreState(appGroup: SharedMainViewModel.appGroupName)
@@ -1358,6 +1360,67 @@ class CoreContext: ObservableObject {
 		}
 	}
 	
+	/// [app] key: the one-time removal of groups the server never confirmed has run
+	static let groupRepairKey = "group_repair_r5"
+	/// [app] key: conf-ids of moved group-server 1-1 conversations the app ended on the server (space separated)
+	static let movedRoomsLeftKey = "moved_rooms_left"
+	private var movedRoomsLeaving = Set<String>()
+
+	/// Before the core starts: texts of 1-1 conversations on the group server go to the PBX conversation of the same
+	/// number, and groups the server never confirmed are removed, once (ConversationAliasMerger.repairGroupServerRooms).
+	private func repairGroupServerRooms(dbPath: String, scheme: String) {
+		guard let config = mCore.config else { return }
+		let left = Set(config.getString(section: "app", key: CoreContext.movedRoomsLeftKey, defaultString: "")
+			.split(separator: " ").map(String.init))
+		let removeGroups = !config.getBool(section: "app", key: CoreContext.groupRepairKey, defaultValue: false)
+		do {
+			let result = try ConversationAliasMerger.repairGroupServerRooms(
+				dbPath: dbPath, preferredScheme: scheme, leftConfIds: left, removeUnconfirmedGroups: removeGroups)
+			if let skip = result.skipReason {
+				Log.info("[CoreContext] Group server repair skipped (\(skip))")
+				return
+			}
+			if removeGroups { config.setBool(section: "app", key: CoreContext.groupRepairKey, value: true) }
+			ConversationAliasMerger.toEnd = result.toEnd
+			// the ones ended before are gone now
+			config.setString(section: "app", key: CoreContext.movedRoomsLeftKey, value: "")
+			if result.markedRooms + result.removedMovedRooms + result.removedUnconfirmedGroups > 0 {
+				Log.info("[CoreContext] Group server repair: \(result.movedMessages) text(s) of \(result.movedRooms) 1-1 conversation(s) "
+						 + "moved to the PBX (\(result.createdPbxRooms) created), \(result.markedRooms) to end on the server, "
+						 + "\(result.removedMovedRooms) ended ones removed, \(result.removedUnconfirmedGroups) never confirmed group(s) removed")
+			}
+		} catch {
+			Log.error("[CoreContext] Group server repair failed (rolled back): \(error)")
+		}
+	}
+
+	/// Registered: ends on the group server the 1-1 conversations whose texts moved to the PBX conversation (the
+	/// bridge holds texts for them) and deletes them. A room whose leave does not complete stays in the database
+	/// (the SDK deletes it only when the leave session ends); its conf-id is kept, so the repair at the next start
+	/// removes it. Core queue.
+	func leaveMovedConferenceRooms(core: Core) {
+		let toEnd = ConversationAliasMerger.toEnd
+		guard !toEnd.isEmpty, let config = core.config else { return }
+		var left = config.getString(section: "app", key: CoreContext.movedRoomsLeftKey, defaultString: "")
+			.split(separator: " ").map(String.init)
+		var ended = 0
+		for (confId, addresses) in toEnd where !movedRoomsLeaving.contains(confId) {
+			guard let peer = try? Factory.Instance.createAddress(addr: addresses.peer),
+				  let local = try? Factory.Instance.createAddress(addr: addresses.local),
+				  let room = core.searchChatRoom(params: nil as ConferenceParams?, localAddr: local, remoteAddr: peer, participants: nil),
+				  LinphoneUtils.isOneToOneOnConferenceServer(room) else { continue }
+			// a room of an account that is not registered cannot be left now: at its registration
+			if let account = room.account, account.state != .Ok { continue }
+			movedRoomsLeaving.insert(confId)
+			if !left.contains(confId) { left.append(confId) }
+			core.deleteChatRoom(chatRoom: room)
+			ended += 1
+		}
+		guard ended > 0 else { return }
+		config.setString(section: "app", key: CoreContext.movedRoomsLeftKey, value: left.suffix(100).joined(separator: " "))
+		Log.info("[CoreContext] Ending \(ended) 1-1 conversation(s) on the group server, their texts are in the PBX conversations")
+	}
+
 	func runMigration() {
 		// Migration
 		let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"

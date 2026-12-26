@@ -677,3 +677,202 @@ enum ConversationAliasMerger {
 		return out
 	}
 }
+
+extension ConversationAliasMerger {
+	/// conf-ids of the 1-1 conversations on the group server whose texts are in the PBX conversation: the app ends
+	/// them on the server and the conversation list never shows them. Set before the core starts.
+	private static let toEndLock = NSLock()
+	private static var _toEnd = [String: (peer: String, local: String)]()
+	/// conf-id: the room's peer and local addresses as stored (the SDK leaves an empty 1-1 room out of
+	/// Core.chatRooms, so the app looks it up by these)
+	static var toEnd: [String: (peer: String, local: String)] {
+		get { toEndLock.lock(); defer { toEndLock.unlock() }; return _toEnd }
+		set { toEndLock.lock(); _toEnd = newValue; toEndLock.unlock() }
+	}
+	static var toEndConfIds: Set<String> { Set(toEnd.keys) }
+
+	struct GroupServerRepair {
+		var movedMessages = 0
+		var movedRooms = 0
+		var markedRooms = 0
+		var toEnd = [String: (peer: String, local: String)]()
+		var createdPbxRooms = 0
+		var removedMovedRooms = 0
+		var removedUnconfirmedGroups = 0
+		var skipReason: String?
+	}
+
+	/// Before the core starts, in one transaction:
+	/// - texts of 1-1 conversations an older version opened on the group server go to the PBX (SIP MESSAGE)
+	///   conversation with the same number, created when missing, at their original times; outgoing ones become
+	///   "not delivered" (they never reached anyone and can be sent again), incoming ones stay as they are;
+	/// - such a conversation left over from an earlier repair (the app could not end it on the server) is removed;
+	/// - groups the server never confirmed (not one NOTIFY, created over an hour ago) are removed: refused groups
+	///   from before the app deleted them itself.
+	/// - Parameters:
+	///   - leftConfIds: conf-ids of moved conversations the app already ended on the server (the SDK keeps a room
+	///     whose leave never completed); only those are removed here, the others wait for the app to end them.
+	///   - removeUnconfirmedGroups: run the one-time removal of never confirmed groups.
+	static func repairGroupServerRooms(dbPath: String, preferredScheme: String = "sip", leftConfIds: Set<String> = [],
+									   removeUnconfirmedGroups: Bool = false,
+									   supportedEventsVersions: Set<Int64> = [supportedEventsSchemaVersion]) throws -> GroupServerRepair {
+		var result = GroupServerRepair()
+		guard FileManager.default.fileExists(atPath: dbPath) else {
+			result.skipReason = "db_missing"
+			return result
+		}
+		let lockFd = open(dbPath + lockSuffix, O_CREAT | O_RDWR, 0o600)
+		guard lockFd >= 0 else { throw MergerError.lockUnavailable }
+		defer { close(lockFd) }
+		guard flock(lockFd, LOCK_EX | LOCK_NB) == 0 else {
+			result.skipReason = "lock_busy"
+			return result
+		}
+		defer { _ = flock(lockFd, LOCK_UN) }
+		var db: OpaquePointer?
+		guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let handle = db else {
+			let msg = db.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "open failed"
+			if let db = db { sqlite3_close(db) }
+			throw MergerError.sqliteError(msg)
+		}
+		defer { sqlite3_close(handle) }
+		try exec(handle, "PRAGMA foreign_keys = ON;")
+		guard (try queryInt64(handle, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='db_module_version';") ?? 0) > 0,
+			  let version = try queryInt64(handle, "SELECT version FROM db_module_version WHERE name = 'events';"),
+			  supportedEventsVersions.contains(version) else {
+			result.skipReason = "unsupported_events_version"
+			return result
+		}
+		let conf = capConference, one = capOneToOne, basic = capBasic
+		// ChatMessage.State.NotDelivered, ChatMessage.Direction.Outgoing, EventLog.Type.ConferenceChatMessage
+		let notDelivered = 3, outgoing = 1, chatMessageType = 5
+
+		try exec(handle, "BEGIN IMMEDIATE;")
+		do {
+			if removeUnconfirmedGroups {
+				// not one NOTIFY, created over an hour ago, and nothing ever came in from it
+				let unconfirmed = """
+					FROM chat_room c WHERE (c.capabilities & \(conf)) != 0 AND (c.capabilities & \(one)) = 0
+					AND c.last_notify_id = 0 AND c.creation_time < datetime('now', '-3600 seconds')
+					AND NOT EXISTS (SELECT 1 FROM conference_event ce
+						JOIN conference_chat_message_event m ON m.event_id = ce.event_id
+						WHERE ce.chat_room_id = c.id AND m.direction != \(outgoing))
+					"""
+				result.removedUnconfirmedGroups = Int(try queryInt64(handle, "SELECT COUNT(*) \(unconfirmed);") ?? 0)
+				try exec(handle, "DELETE FROM chat_room WHERE id IN (SELECT c.id \(unconfirmed));")
+			}
+
+			let rooms = try queryRows(handle, """
+				SELECT c.id, l.value, p.value FROM chat_room c
+				JOIN sip_address l ON l.id = c.local_sip_address_id
+				JOIN sip_address p ON p.id = c.peer_sip_address_id
+				WHERE (c.capabilities & \(conf)) != 0 AND (c.capabilities & \(one)) != 0 AND (c.capabilities & \(basic)) = 0;
+				""")
+			for row in rooms {
+				guard row.count == 3, let roomIdText = row[0], let roomId = Int64(roomIdText), let localValue = row[1],
+					  let peerValue = row[2], let confId = confIdOf(peerValue) else { continue }
+				// every one is ended on the server by the app (the bridge holds texts for it), with or without texts,
+				// but only once its texts are in the PBX conversation; one the app ended before is removed here (the
+				// SDK keeps a room whose leave did not complete)
+				func mark() throws {
+					if leftConfIds.contains(confId) {
+						try exec(handle, "DELETE FROM chat_room WHERE id = \(roomId);")
+						result.removedMovedRooms += 1
+					} else {
+						result.toEnd[confId] = (peerValue, localValue)
+						result.markedRooms += 1
+					}
+				}
+				let events = try queryRows(handle, """
+					SELECT ce.event_id FROM conference_event ce JOIN event e ON e.id = ce.event_id
+					WHERE ce.chat_room_id = \(roomId) AND e.type = \(chatMessageType);
+					""").compactMap { $0.first ?? nil }
+				guard !events.isEmpty else {
+					try mark()
+					continue
+				}
+				let local = String(localValue.prefix { $0 != ";" })
+				let localUser = userPart(local)
+				// the other participant: the one that is not this account
+				let others = try queryRows(handle, """
+					SELECT s.value FROM chat_room_participant p JOIN sip_address s ON s.id = p.participant_sip_address_id
+					WHERE p.chat_room_id = \(roomId);
+					""").compactMap { $0.first ?? nil }.map { String($0.prefix { $0 != ";" }) }.filter { userPart($0) != localUser }
+				guard let remote = others.first else { continue }
+				let peer = canonicalPeerUri(remote, preferredScheme: preferredScheme) ?? remote
+				let localId = try addressId(handle, local)
+				let peerId = try addressId(handle, peer)
+				var target = try queryInt64(handle, """
+					SELECT id FROM chat_room WHERE (capabilities & \(basic)) != 0 AND (capabilities & \(one)) != 0
+					AND peer_sip_address_id = \(peerId) AND local_sip_address_id = \(localId) LIMIT 1;
+					""")
+				if target == nil {
+					try exec(handle, """
+						INSERT INTO chat_room (peer_sip_address_id, local_sip_address_id, creation_time, last_update_time, capabilities, subject, last_notify_id, flags)
+						SELECT \(peerId), \(localId), creation_time, last_update_time, \(basic | one), '', 0, 0 FROM chat_room WHERE id = \(roomId);
+						""")
+					let created = sqlite3_last_insert_rowid(handle)
+					try exec(handle, "INSERT OR IGNORE INTO chat_room_participant (chat_room_id, participant_sip_address_id, is_admin) VALUES (\(created), \(peerId), 0);")
+					try exec(handle, "INSERT OR IGNORE INTO chat_room_participant (chat_room_id, participant_sip_address_id, is_admin) VALUES (\(created), \(localId), 0);")
+					target = created
+					result.createdPbxRooms += 1
+				}
+				guard let pbxRoom = target else { continue }
+				let ids = events.joined(separator: ",")
+				try exec(handle, """
+					UPDATE conference_chat_message_event SET from_sip_address_id = \(localId), to_sip_address_id = \(peerId),
+					state = \(notDelivered) WHERE event_id IN (\(ids)) AND direction = \(outgoing);
+					""")
+				try exec(handle, """
+					UPDATE conference_chat_message_event SET from_sip_address_id = \(peerId), to_sip_address_id = \(localId)
+					WHERE event_id IN (\(ids)) AND direction != \(outgoing);
+					""")
+				try exec(handle, "DELETE FROM chat_message_participant WHERE event_id IN (\(ids));")
+				try exec(handle, "UPDATE conference_event SET chat_room_id = \(pbxRoom) WHERE event_id IN (\(ids));")
+				try exec(handle, """
+					UPDATE chat_room SET
+					last_update_time = MAX(last_update_time, (SELECT last_update_time FROM chat_room WHERE id = \(roomId))),
+					last_message_id = COALESCE((SELECT ce.event_id FROM conference_event ce JOIN event e ON e.id = ce.event_id
+						WHERE ce.chat_room_id = \(pbxRoom) AND e.type = \(chatMessageType) ORDER BY e.creation_time DESC, e.id DESC LIMIT 1), last_message_id)
+					WHERE id = \(pbxRoom);
+					""")
+				try exec(handle, "UPDATE chat_room SET last_message_id = 0 WHERE id = \(roomId);")
+				try mark()
+				result.movedMessages += events.count
+				result.movedRooms += 1
+			}
+			try exec(handle, "COMMIT;")
+		} catch {
+			try? exec(handle, "ROLLBACK;")
+			throw error
+		}
+		return result
+	}
+
+	/// The conf-id of a conversation on the group server, as stored. Core queue.
+	static func confId(of room: ChatRoom) -> String? {
+		guard let peer = room.peerAddress, peer.hasUriParam(uriParamName: "conf-id") else { return nil }
+		let id = peer.getUriParam(uriParamName: "conf-id")
+		return id.isEmpty ? nil : id
+	}
+
+	static func confIdOf(_ uri: String) -> String? {
+		guard let range = uri.range(of: "conf-id=") else { return nil }
+		let id = uri[range.upperBound...].prefix { $0 != ";" && $0 != ">" }
+		return id.isEmpty ? nil : String(id)
+	}
+
+	private static func userPart(_ uri: String) -> String {
+		guard let colon = uri.firstIndex(of: ":") else { return uri }
+		let rest = uri[uri.index(after: colon)...]
+		return String(rest.prefix { $0 != "@" })
+	}
+
+	private static func addressId(_ db: OpaquePointer, _ value: String) throws -> Int64 {
+		if let id = try queryInt64BindText(db, "SELECT id FROM sip_address WHERE value = ?;", value) {
+			return id
+		}
+		try execBindText(db, "INSERT INTO sip_address (value) VALUES (?);", value)
+		return sqlite3_last_insert_rowid(db)
+	}
+}
