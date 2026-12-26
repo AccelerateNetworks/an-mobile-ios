@@ -394,6 +394,10 @@ class CoreContext: ObservableObject {
 			
 			self.mCoreDelegate = CoreDelegateStub(onGlobalStateChanged: { (core: Core, state: GlobalState, _: String) in
 				if state == GlobalState.Startup {
+					// The provisioned directory is checked off the core queue once the Core is On and synced only when
+					// it changed (ContactsManager.syncDirectoryIfChanged): the SDK's own download at every start parsed
+					// every vCard on the core queue. Startup comes before the SDK reads this flag.
+					core.config?.setBool(section: "misc", key: "fetch_contacts_vcard_list_at_startup", value: false)
 					CoreContext.forgetSharedInstanceId(core: core)
 					CoreContext.renewInstanceIdAfterRestore(core: core, vendorId: UIDevice.current.identifierForVendor?.uuidString)
 					CoreContext.announceInstanceToProvisioning(core: core)
@@ -461,6 +465,7 @@ class CoreContext: ObservableObject {
 					VoicemailService.shared.updateConfigured(core: core)
 					// Every foreground start (and the start after provisioning): fill history gaps from the PBX
 					HistorySync.shared.onCoreStarted(core: core)
+					ContactsManager.shared.syncDirectoryIfChanged(core: core)
 					
 					DispatchQueue.main.async {
 						self.coreHasStartedOnce = true

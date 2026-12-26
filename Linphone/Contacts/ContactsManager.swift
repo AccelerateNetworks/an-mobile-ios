@@ -25,6 +25,7 @@ import Contacts
 import SwiftUI
 import ContactsUI
 import Combine
+import CryptoKit
 
 final class ContactsManager: ObservableObject {
 	
@@ -1089,6 +1090,74 @@ final class ContactsManager: ObservableObject {
 		target.updateSubscriptions()
 	}
 
+	// [app] key: content hash of the directory list the SDK last imported (see syncDirectoryIfChanged)
+	private static let directoryHashKey = "directory_list_hash"
+	// Core queue only: a newer check makes an older one's answer stale
+	private var directoryCheckGeneration = 0
+	// Watches the sync this check started: the contacts delegate may not be attached yet when it ends
+	private var directorySyncWatcher: (list: FriendList, delegate: FriendListDelegate)?
+
+	/// The SDK no longer downloads the directory on every Core start (CoreContext turns off
+	/// misc/fetch_contacts_vcard_list_at_startup at Startup): parsing and storing 1,000 vCards held the core queue for
+	/// over a second at every launch and every foreground. The list is fetched here off the core queue, and the SDK
+	/// syncs it only when it changed, when the stored list is empty, or when the check cannot tell (any answer but
+	/// 200 or 204), as it did before. Core queue.
+	func syncDirectoryIfChanged(core: Core) {
+		guard let uri = core.config?.getString(section: "misc", key: "contacts-vcard-list", defaultString: ""), !uri.isEmpty,
+			  let list = core.friendsLists.first(where: { $0.type == .VCard4 && $0.uri == uri }) else { return }
+		let storedHash = core.config?.getString(section: "app", key: ContactsManager.directoryHashKey, defaultString: "") ?? ""
+		let isEmpty = list.friends.isEmpty
+		let from = core.defaultAccount?.params?.identityAddress?.asStringUriOnly()
+		let userAgent = core.userAgent
+		directoryCheckGeneration += 1
+		let generation = directoryCheckGeneration
+		DirectoryChangeCheck.fetch(uri: uri, from: from, userAgent: userAgent) { outcome in
+			self.coreContext.doOnCoreQueue { core in
+				guard generation == self.directoryCheckGeneration, core.globalState == .On,
+					  core.friendsLists.contains(where: { $0.getCobject == list.getCobject }) else { return }
+				let unchanged: Bool
+				switch outcome {
+				case .fetched(let hash): unchanged = !isEmpty && hash == storedHash
+				case .noContent: unchanged = !isEmpty
+				case .failed: unchanged = false
+				}
+				// never log the URL: it carries the device token
+				if unchanged {
+					Log.info("\(ContactsManager.TAG) Directory unchanged, keeping the stored list (\(list.friends.count) entries)")
+					self.enableDirectoryPresenceSubscriptions(friendList: list, core: core)
+				} else {
+					Log.info("\(ContactsManager.TAG) Directory changed or not checked, synchronizing it")
+					var hash: String?
+					if case .fetched(let fetched) = outcome { hash = fetched }
+					self.watchDirectorySync(list: list, hash: hash)
+					list.synchronizeFriendsFromServer()
+				}
+			}
+		}
+	}
+
+	/// Remembers the hash once the SDK sync it started succeeds; a failed sync stores nothing, so the next start
+	/// syncs again. Core queue.
+	private func watchDirectorySync(list: FriendList, hash: String?) {
+		if let old = directorySyncWatcher {
+			old.list.removeDelegate(delegate: old.delegate)
+			directorySyncWatcher = nil
+		}
+		guard let hash = hash else { return }
+		let delegate = FriendListDelegateStub(onSyncStatusChanged: { [weak self] (friendList: FriendList, status: FriendList.SyncStatus, _: String) in
+			guard let self = self, status != .Started else { return }
+			if status == .Successful {
+				friendList.core?.config?.setString(section: "app", key: ContactsManager.directoryHashKey, value: hash)
+			}
+			if let watcher = self.directorySyncWatcher, watcher.list.getCobject == friendList.getCobject {
+				friendList.removeDelegate(delegate: watcher.delegate)
+				self.directorySyncWatcher = nil
+			}
+		})
+		list.addDelegate(delegate: delegate)
+		directorySyncWatcher = (list, delegate)
+	}
+
 	func enableDirectoryPresenceSubscriptions(friendList: FriendList, core: Core) {
 		guard let homeDomain = (core.defaultAccount ?? core.accountList.first)?.params?.domain else { return }
 		let favourites = directoryFavourites(core: core)
@@ -1196,3 +1265,60 @@ struct Contact: Identifiable {
 
 // swiftlint:enable line_length
 // swiftlint:enable function_parameter_count
+
+/// Tells whether the provisioned directory (misc/contacts-vcard-list) changed since the SDK last imported it, without
+/// the core queue: the SDK parses and stores every vCard of the list on each sync, which holds the core queue for over
+/// a second with a large directory, so it only syncs when this says the list changed.
+enum DirectoryChangeCheck {
+	enum Outcome {
+		/// HTTP 200: hash of what the server sends now
+		case fetched(String)
+		/// HTTP 204: the server has nothing to show and the SDK keeps what it has
+		case noContent
+		/// Anything else (network error, auth, redirect...): let the SDK sync as before
+		case failed
+	}
+
+	/// Keyed to the URL too, so a new URL (new domain or token) always syncs.
+	static func hash(uri: String, body: Data) -> String {
+		var digest = SHA256()
+		digest.update(data: Data(uri.utf8))
+		digest.update(data: Data([0]))
+		digest.update(data: body)
+		return digest.finalize().map { String(format: "%02x", $0) }.joined()
+	}
+
+	private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+		func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+						newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+			completionHandler(nil)
+		}
+	}
+
+	/// Same request as the SDK's vCard 4 list download (Accept, From, User-Agent). The completion runs off the core queue.
+	static func fetch(uri: String, from: String?, userAgent: String?, completion: @escaping (Outcome) -> Void) {
+		guard let url = URL(string: uri) else {
+			completion(.failed)
+			return
+		}
+		var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+		request.setValue("text/vcard", forHTTPHeaderField: "Accept")
+		if let from = from, !from.isEmpty { request.setValue(from, forHTTPHeaderField: "From") }
+		if let userAgent = userAgent, !userAgent.isEmpty { request.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
+		let configuration = URLSessionConfiguration.ephemeral
+		configuration.urlCache = nil
+		let session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+		session.dataTask(with: request) { data, response, error in
+			defer { session.finishTasksAndInvalidate() }
+			guard error == nil, let http = response as? HTTPURLResponse else {
+				completion(.failed)
+				return
+			}
+			switch http.statusCode {
+			case 200: completion(.fetched(hash(uri: uri, body: data ?? Data())))
+			case 204: completion(.noContent)
+			default: completion(.failed)
+			}
+		}.resume()
+	}
+}
