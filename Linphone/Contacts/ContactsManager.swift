@@ -373,69 +373,74 @@ final class ContactsManager: ObservableObject {
 	func saveFriend(result: String, contact: Contact, existingFriend: Friend?, completion: @escaping (Friend?) -> Void) {
 		self.coreContext.doOnCoreQueue { core in
 			do {
-				// Create or use existing friend
-				let friend = try existingFriend ?? core.createFriend()
-				
-				// Strong capture in closure to avoid threading issues
-				friend.edit()
-				
-				friend.nativeUri = contact.identifier
-				let displayName = ContactsManager.contactDisplayName(
-					firstName: contact.firstName,
-					lastName: contact.lastName,
-					organization: contact.organizationName
-				)
-				try friend.setName(newValue: displayName.isEmpty ? " " : displayName)
-				
-				// Safely update vCard
-				if let vcard = friend.vcard {
-					vcard.givenName = contact.firstName
-					vcard.familyName = contact.lastName
-				}
-				
-				friend.organization = contact.organizationName
-				friend.jobTitle = contact.jobTitle
-				
-				// Clear existing addresses and add new ones
-				friend.addresses.forEach { friend.removeAddress(address: $0) }
-				for sipAddress in contact.sipAddresses where !sipAddress.isEmpty {
-					if let address = LinphoneUtils.interpretUrl(core: core, url: sipAddress),
-					   !friend.addresses.contains(where: { $0.asString() == address.asString() }) {
-						friend.addAddress(address: address)
-					}
-				}
-				
-				// Clear existing phone numbers and add new ones
-				friend.phoneNumbersWithLabel.forEach { friend.removePhoneNumberWithLabel(phoneNumber: $0) }
-				for phone in contact.phoneNumbers {
-					do {
-						// system labels come wrapped as "_$!<Mobile>!$_"; a custom label like "Front Desk" is used as is
-						let labelDrop = phone.numLabel.hasPrefix("_$!<") && phone.numLabel.hasSuffix(">!$_")
-							? String(phone.numLabel.dropFirst(4).dropLast(4)) : phone.numLabel
-						let phoneNumber = try Factory.Instance.createFriendPhoneNumber(phoneNumber: phone.num, label: labelDrop)
-						friend.addPhoneNumberWithLabel(phoneNumber: phoneNumber)
-					} catch {
-						print("saveFriend - Failed to create friend phone number for \(phone.numLabel):", error)
-					}
-				}
-				
-				// Set photo
-				friend.photo = (friend.friendList?.type != .CardDAV && self.linphoneAddressBookFriendList == AppServices.corePreferences.friendListInWhichStoreNewlyCreatedFriends ? "file:/" : "") + result
-				
-				// Linphone subscription settings
-				try friend.setSubscribesenabled(newValue: false)
-				try friend.setIncsubscribepolicy(newValue: .SPDeny)
-				
-				// Commit changes
-				friend.done()
-				
-				// Notify completion safely
+				let friend = try self.writeFriend(core: core, result: result, contact: contact, existingFriend: existingFriend)
 				completion(friend)
 			} catch {
 				print("saveFriend - Failed to save friend:", error)
 				completion(nil)
 			}
 		}
+	}
+
+	/// saveFriend's work, done in place. Core queue.
+	private func writeFriend(core: Core, result: String, contact: Contact, existingFriend: Friend?) throws -> Friend {
+		// Create or use existing friend
+		let friend = try existingFriend ?? core.createFriend()
+		
+		// Strong capture in closure to avoid threading issues
+		friend.edit()
+		
+		friend.nativeUri = contact.identifier
+		let displayName = ContactsManager.contactDisplayName(
+			firstName: contact.firstName,
+			lastName: contact.lastName,
+			organization: contact.organizationName
+		)
+		try friend.setName(newValue: displayName.isEmpty ? " " : displayName)
+		
+		// Safely update vCard
+		if let vcard = friend.vcard {
+			vcard.givenName = contact.firstName
+			vcard.familyName = contact.lastName
+		}
+		
+		friend.organization = contact.organizationName
+		friend.jobTitle = contact.jobTitle
+		
+		// Clear existing addresses and add new ones
+		friend.addresses.forEach { friend.removeAddress(address: $0) }
+		for sipAddress in contact.sipAddresses where !sipAddress.isEmpty {
+			if let address = LinphoneUtils.interpretUrl(core: core, url: sipAddress),
+			   !friend.addresses.contains(where: { $0.asString() == address.asString() }) {
+				friend.addAddress(address: address)
+			}
+		}
+		
+		// Clear existing phone numbers and add new ones
+		friend.phoneNumbersWithLabel.forEach { friend.removePhoneNumberWithLabel(phoneNumber: $0) }
+		for phone in contact.phoneNumbers {
+			do {
+				// system labels come wrapped as "_$!<Mobile>!$_"; a custom label like "Front Desk" is used as is
+				let labelDrop = phone.numLabel.hasPrefix("_$!<") && phone.numLabel.hasSuffix(">!$_")
+					? String(phone.numLabel.dropFirst(4).dropLast(4)) : phone.numLabel
+				let phoneNumber = try Factory.Instance.createFriendPhoneNumber(phoneNumber: phone.num, label: labelDrop)
+				friend.addPhoneNumberWithLabel(phoneNumber: phoneNumber)
+			} catch {
+				print("saveFriend - Failed to create friend phone number for \(phone.numLabel):", error)
+			}
+		}
+		
+		// Set photo
+		friend.photo = (friend.friendList?.type != .CardDAV && self.linphoneAddressBookFriendList == AppServices.corePreferences.friendListInWhichStoreNewlyCreatedFriends ? "file:/" : "") + result
+		
+		// Linphone subscription settings
+		try friend.setSubscribesenabled(newValue: false)
+		try friend.setIncsubscribepolicy(newValue: .SPDeny)
+		
+		// Commit changes
+		friend.done()
+
+		return friend
 	}
 
 	
@@ -607,6 +612,8 @@ final class ContactsManager: ObservableObject {
 					if status == .Successful {
 						if friendList.type == .VCard4 {
 							self.enableDirectoryPresenceSubscriptions(friendList: friendList, core: core)
+							self.copyDirectoryEntries(friendList: friendList, core: core)
+							return
 						}
                         if friendList.displayName != self.nativeAddressBookFriendList && friendList.displayName != self.linphoneAddressBookFriendList {
                             if let tempRemoteFriendList = self.tempRemoteFriendList {
@@ -866,6 +873,176 @@ final class ContactsManager: ObservableObject {
 		}
 		core.config?.setString(section: "app", key: "directory_favourites", value: favourites.sorted().joined(separator: ","))
 		enableDirectoryPresenceSubscriptions(friendList: list, core: core)
+	}
+
+	// MARK: Directory copies
+
+	/// Bumped by every directory copy run: an older run still in chunks stops. Core queue only.
+	private var directoryCopyRun = 0
+	private static let directoryCopyChunk = 50
+
+	private struct DirectoryEntry {
+		let key: String
+		let contact: Contact
+		/// what the initials picture is drawn from and named after
+		let pictureName: String
+	}
+
+	/// Matching key of a directory entry and of its copy: the SIP address as weakEqual compares it (user, host, port),
+	/// or for an entry without one, its name and numbers.
+	private static func directoryKey(_ friend: Friend) -> String {
+		if let address = friend.address {
+			return "\(address.username ?? "")@\(address.domain?.lowercased() ?? ""):\(address.port)"
+		}
+		return "noaddress|\(friend.name ?? "")|" + friend.phoneNumbers.joined(separator: ",")
+	}
+
+	/// The list the copies of a directory go to, as saveImage chooses it for a friend of another list. Core queue.
+	private func directoryCopyList(core: Core, directoryName: String) -> FriendList? {
+		if let linphoneFL = self.linphoneFriendList, directoryName == linphoneFL.displayName {
+			return linphoneFL
+		}
+		if let cardDav = core.friendsLists.first(where: {
+			$0.type == .CardDAV && $0.displayName == AppServices.corePreferences.friendListInWhichStoreNewlyCreatedFriends
+		}) {
+			return cardDav
+		}
+		return self.tempRemoteFriendList
+	}
+
+	/// Copies each entry of a synced directory into the list lookups and search use, as the sync handler did one friend
+	/// at a time (draw, write a picture and save, all on the core queue: 8.6 s of core queue for 1,000 entries).
+	/// Copies already up to date are kept, missing initials pictures are written off the core queue, and the rest is saved
+	/// in chunks so calls and messages are not held back. Core queue.
+	func copyDirectoryEntries(friendList: FriendList, core: Core) {
+		let started = CFAbsoluteTimeGetCurrent()
+		directoryCopyRun += 1
+		let run = directoryCopyRun
+		let directoryName = friendList.displayName ?? "No Display Name"
+		guard let target = directoryCopyList(core: core, directoryName: directoryName) else { return }
+
+		// Copies already in the target list, by key; the directory list itself is read once
+		var copies: [String: [Friend]] = [:]
+		for copy in target.friends {
+			copies[ContactsManager.directoryKey(copy), default: []].append(copy)
+		}
+		let usesFilePath = self.linphoneAddressBookFriendList == AppServices.corePreferences.friendListInWhichStoreNewlyCreatedFriends
+
+		var toSave: [DirectoryEntry] = []
+		var toRemove: [Friend] = []
+		var kept = 0
+		var seen = Set<String>()
+		for friend in friendList.friends {
+			let addressTmp = friend.address?.clone()?.asStringUriOnly() ?? ""
+			let contact = Contact(
+				identifier: UUID().uuidString,
+				firstName: friend.firstName ?? addressTmp,
+				lastName: friend.lastName ?? "",
+				organizationName: friend.organization ?? "",
+				jobTitle: friend.jobTitle ?? "",
+				displayName: friend.address?.displayName ?? "",
+				sipAddresses: friend.addresses.map { $0.asStringUriOnly() },
+				phoneNumbers: friend.phoneNumbersWithLabel.map { PhoneNumber(numLabel: $0.label ?? "", num: $0.phoneNumber) },
+				imageData: ""
+			)
+			let pictureName = friend.name ?? addressTmp
+			let photo = usesFilePath ? "file:/" + ContactsManager.initialsFileName(pictureName) : ""
+			let key = ContactsManager.directoryKey(friend)
+			let existing = seen.insert(key).inserted ? (copies[key] ?? []) : []
+			if existing.count == 1, ContactsManager.copyIsCurrent(existing[0], contact: contact, photo: photo) {
+				kept += 1
+				continue
+			}
+			toRemove += existing
+			toSave.append(DirectoryEntry(key: key, contact: contact, pictureName: pictureName))
+		}
+		let readMs = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
+		Log.info("\(ContactsManager.TAG) Directory copies: \(kept) up to date, \(toSave.count) to save, \(toRemove.count) to replace (\(readMs) ms)")
+
+		guard !toSave.isEmpty || !toRemove.isEmpty else {
+			MagicSearchSingleton.shared.searchForContacts()
+			target.updateSubscriptions()
+			return
+		}
+
+		// The initials pictures need no core: draw and write the missing ones first, off the core queue
+		let names = toSave.map { $0.pictureName }
+		DispatchQueue.global(qos: .utility).async {
+			let results = names.map { self.writeInitialsImage(name: $0, usesFilePath: usesFilePath) }
+			coreQueue.async {
+				self.saveDirectoryCopies(run: run, target: target, toSave: toSave, results: results, toRemove: toRemove, next: 0, coreMs: readMs)
+			}
+		}
+	}
+
+	private static func copyIsCurrent(_ copy: Friend, contact: Contact, photo: String) -> Bool {
+		let displayName = contactDisplayName(firstName: contact.firstName, lastName: contact.lastName, organization: contact.organizationName)
+		guard copy.name == (displayName.isEmpty ? " " : displayName),
+			  (copy.organization ?? "") == contact.organizationName,
+			  (copy.jobTitle ?? "") == contact.jobTitle,
+			  (copy.photo ?? "") == photo,
+			  copy.addresses.map({ $0.asStringUriOnly() }) == contact.sipAddresses.filter({ !$0.isEmpty }) else {
+			return false
+		}
+		let phones = copy.phoneNumbersWithLabel.map { ($0.label ?? "") + "\u{1}" + $0.phoneNumber }
+		return phones == contact.phoneNumbers.map { $0.numLabel + "\u{1}" + $0.num }
+	}
+
+	/// Writes the initials picture of a directory entry unless the file is there already (same name, same initials,
+	/// same picture) and gives what saveFriend expects as `result`. Any queue.
+	private func writeInitialsImage(name: String, usesFilePath: Bool) -> String {
+		let fileName = ContactsManager.initialsFileName(name)
+		if let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+			let fileURL = directory.appendingPathComponent(fileName)
+			if !FileManager.default.fileExists(atPath: fileURL.path) {
+				let image = textToImage(firstName: name, lastName: "")
+				if let data = image.jpegData(compressionQuality: 1) ?? image.pngData() {
+					try? data.write(to: fileURL)
+				}
+			}
+		}
+		// as awaitDataWrite: the file name when photos are file paths, else nothing (a default picture has no base64)
+		return usesFilePath ? fileName : ""
+	}
+
+	/// The file saveImage writes a default (initials) picture to
+	private static func initialsFileName(_ name: String) -> String {
+		return (name + "-default.png").replacingOccurrences(of: " ", with: "")
+	}
+
+	/// One chunk of copies per core-queue task. A newer directory sync, or a core stop, ends this run. Core queue.
+	private func saveDirectoryCopies(run: Int, target: FriendList, toSave: [DirectoryEntry], results: [String], toRemove: [Friend], next: Int, coreMs: Int) {
+		guard run == directoryCopyRun, let core = CoreContext.shared.mCore, core.globalState == .On,
+			  core.friendsLists.contains(where: { $0.getCobject == target.getCobject }) || target.getCobject == tempRemoteFriendList?.getCobject else {
+			Log.warn("\(ContactsManager.TAG) Directory copies: run stopped after \(next)/\(toSave.count) (newer sync or core stopped)")
+			return
+		}
+		let started = CFAbsoluteTimeGetCurrent()
+		if next == 0 {
+			for friend in toRemove {
+				_ = target.removeFriend(linphoneFriend: friend)
+			}
+		}
+		let end = min(next + ContactsManager.directoryCopyChunk, toSave.count)
+		for index in next..<end {
+			do {
+				let friend = try writeFriend(core: core, result: results[index], contact: toSave[index].contact, existingFriend: nil)
+				_ = target.addFriend(linphoneFriend: friend)
+			} catch {
+				Log.error("\(ContactsManager.TAG) Directory copies: failed to save an entry: \(error)")
+			}
+		}
+		let totalMs = coreMs + Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
+		if end < toSave.count {
+			// behind whatever else waits for the core (doOnCoreQueue would run it inline from here)
+			coreQueue.async {
+				self.saveDirectoryCopies(run: run, target: target, toSave: toSave, results: results, toRemove: toRemove, next: end, coreMs: totalMs)
+			}
+			return
+		}
+		Log.info("\(ContactsManager.TAG) Directory copies: \(toSave.count) saved, \(toRemove.count) replaced, \(totalMs) ms of core queue in \((toSave.count + ContactsManager.directoryCopyChunk - 1) / ContactsManager.directoryCopyChunk) chunk(s)")
+		MagicSearchSingleton.shared.searchForContacts()
+		target.updateSubscriptions()
 	}
 
 	func enableDirectoryPresenceSubscriptions(friendList: FriendList, core: Core) {
