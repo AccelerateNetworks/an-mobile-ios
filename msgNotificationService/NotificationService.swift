@@ -169,6 +169,7 @@ class NotificationService: UNNotificationServiceExtension {
                 return
             }
             
+			logSharedCoreState()
 			if !createCore() {
 				bestAttemptContent.title = String(localized: "notification_chat_message_received_title")
 				deliver(bestAttemptContent)
@@ -271,6 +272,17 @@ class NotificationService: UNNotificationServiceExtension {
         }
     }
     
+    /// Before the core is created (its helper resets a state older than 30 s): 1 with a fresh time means the app's
+    /// core runs and hands the message over; otherwise this extension registers its own core.
+    private func logSharedCoreState() {
+        guard let defaults = UserDefaults(suiteName: appGroupName) else { return }
+        var ts = timespec()
+        clock_gettime(CLOCK_MONOTONIC, &ts)
+        let now = Int(ts.tv_sec) * 1000 + (Int(ts.tv_nsec) + 500_000) / 1_000_000
+        let last = defaults.integer(forKey: "LAST_UPDATE_TIME_SHARED_CORE")
+        Log.info("[msgNotificationService] shared core state \(defaults.integer(forKey: "ACTIVE_SHARED_CORE")), last update \(last > 0 ? "\(now - last) ms ago" : "never")")
+    }
+
     /// A visible banner for a group invite: the group name when known, otherwise the generic text.
     private func showGroupInvite(_ content: UNMutableNotificationContent, subject: String?) {
         if let subject = subject, !subject.isEmpty {

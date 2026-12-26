@@ -145,6 +145,9 @@ class CoreContext: ObservableObject {
 	private(set) var coreStartCount = 0
 	private static let registerSettleAttempts = 20 // x 0.25 s
 	private static let logUploadSettleAttempts = 100 // x 0.25 s, within the ~30 s background time
+	private static let startSettleAttempts = 80 // x 0.25 s, within the ~30 s background time
+	/// Repeats while the core is On, see reassertMainCoreClaim. Core queue only.
+	private var sharedCoreClaimTimer: DispatchSourceTimer?
 	private var callStateCallBacks: [((Call.State) -> Void)] = []
 	private var configuringStateCallBacks: [((ConfiguringState) -> Void)] = []
 	
@@ -458,6 +461,7 @@ class CoreContext: ObservableObject {
 					
 					self.dropForeignRlsUri(core: core)
 					self.coreStartCount += 1
+					self.startSharedCoreClaimGuard()
 					self.registerAgainAfterProvisioning(core: core)
 					MessageSendWatchdog.shared.attach(core: core)
 					self.runMigration()
@@ -779,6 +783,65 @@ class CoreContext: ObservableObject {
 	/// system or a crash) leaves the shared-core state "main core started" behind. At the next launch the SDK took it
 	/// for another running core and waited 3 s on the core queue for it to stop before starting. Only one main app
 	/// process can run, so at the first start of this process that state is always stale. Core queue, before start.
+	/// Core queue. Checks every 10 s while the core is On that the shared-core state still says the app's core runs.
+	private func startSharedCoreClaimGuard() {
+		sharedCoreClaimTimer?.cancel()
+		let timer = DispatchSource.makeTimerSource(queue: coreQueue)
+		timer.schedule(deadline: .now() + 10, repeating: 10, leeway: .seconds(2))
+		timer.setEventHandler { [weak self] in
+			guard let self else { return }
+			guard self.mCore.globalState == .On else {
+				self.sharedCoreClaimTimer?.cancel()
+				self.sharedCoreClaimTimer = nil
+				return
+			}
+			self.reassertMainCoreClaim(core: self.mCore, reason: "check")
+		}
+		sharedCoreClaimTimer = timer
+		timer.resume()
+	}
+
+	/// The SDK's shared-core state (UserDefaults ACTIVE_SHARED_CORE in the app group) tells the notification extension
+	/// whether the app's core runs: 1 = yes, it then gets the message from the app. Anything else while the app's core
+	/// is On (reset after the app was suspended with its core On, or an extension core ran meanwhile) makes every
+	/// chat push start a second registering core with the same instance, which takes over the registrar binding and
+	/// leaves the app on a connection the server no longer uses. Restores the state and registers again on a fresh
+	/// connection. Core queue only. Returns true when the state had been lost.
+	@discardableResult
+	func reassertMainCoreClaim(core: Core, reason: String) -> Bool {
+		guard core.globalState == .On, let defaults = UserDefaults(suiteName: SharedMainViewModel.appGroupName) else { return false }
+		// shared-core-helpers.h: 0 noCoreStarted, 1 mainCoreStarted, 2 executorCoreStarted, 3 executorCoreStopped,
+		// 4 executorCoreStopping
+		let state = defaults.integer(forKey: CoreContext.sharedCoreStateKey)
+		guard state != 1 else { return false }
+		if state == 2 {
+			// The SDK's own request to an extension core to stop (IosSharedCoreHelpers::stopSharedCores)
+			CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+												 CFNotificationName(CoreContext.sharedCoreStateKey as CFString), nil, nil, true)
+		}
+		defaults.set(1, forKey: CoreContext.sharedCoreStateKey)
+		defaults.set(CoreContext.sharedCoreClockMs(), forKey: "LAST_UPDATE_TIME_SHARED_CORE")
+		if core.calls.isEmpty {
+			Log.warn("[CoreContext] Shared-core state was \(state) with the app's core On (\(reason)): restored, registering again on a new connection")
+			// Closes the connections and registers again at once: the old one may be dead after a suspension
+			core.networkReachable = false
+			core.networkReachable = true
+		} else {
+			Log.warn("[CoreContext] Shared-core state was \(state) with the app's core On (\(reason)): restored, refreshing registration (call in progress)")
+			core.refreshRegisters()
+		}
+		return true
+	}
+
+	static let sharedCoreStateKey = "ACTIVE_SHARED_CORE"
+
+	/// The SDK's clock for LAST_UPDATE_TIME_SHARED_CORE (bctbx_get_cur_time_ms: CLOCK_MONOTONIC, in ms)
+	static func sharedCoreClockMs() -> Int {
+		var ts = timespec()
+		clock_gettime(CLOCK_MONOTONIC, &ts)
+		return Int(ts.tv_sec) * 1000 + (Int(ts.tv_nsec) + 500_000) / 1_000_000
+	}
+
 	private static func clearStaleMainCoreState(appGroup: String) {
 		// SDK shared-core states (shared-core-helpers.h): 0 noCoreStarted, 1 mainCoreStarted
 		let key = "ACTIVE_SHARED_CORE"
@@ -999,7 +1062,13 @@ class CoreContext: ObservableObject {
 			Log.info("[onEnterForegroundOrBackground] Entering foreground")
 			self.foregroundGeneration += 1
 
+			let wasOn = self.mCore.globalState == .On
 			try? self.mCore.start()
+			if wasOn {
+				// The core was not stopped in the background: the notification extension may have registered in its
+				// place meanwhile
+				self.reassertMainCoreClaim(core: self.mCore, reason: "foreground")
+			}
 			AppServices.corePreferences.reloadFromConfig()
 			ContactsManager.shared.refreshPbxStatus(core: self.mCore)
 		}
@@ -1044,8 +1113,24 @@ class CoreContext: ObservableObject {
 		}
 		// calls, not currentCall: a call still in PushIncomingReceived is not current yet, and stopping the
 		// core would end it after CallKit was told about it
-		guard mCore.calls.isEmpty && mCore.globalState == .On else {
-			Log.info("[onEnterForegroundOrBackground] Skipped stop: core not fully On or active call in progress")
+		guard mCore.calls.isEmpty else {
+			Log.info("[onEnterForegroundOrBackground] Skipped stop: active call in progress")
+			completion()
+			return
+		}
+		guard mCore.globalState == .On else {
+			// Still starting (remote provisioning can take seconds): wait for it rather than leave a core On in a
+			// suspended app, which the notification extension then replaces at the registrar
+			if (mCore.globalState == .Startup || mCore.globalState == .Configuring) && attempt < CoreContext.startSettleAttempts {
+				if attempt == 0 {
+					Log.info("[onEnterForegroundOrBackground] Delaying core stop, core is \(mCore.globalState)")
+				}
+				coreQueue.asyncAfter(deadline: .now() + 0.25) {
+					self.stopCoreWhenRegistrationsSettle(generation: generation, attempt: attempt + 1, completion: completion)
+				}
+				return
+			}
+			Log.info("[onEnterForegroundOrBackground] Skipped stop: core is \(mCore.globalState)")
 			completion()
 			return
 		}
