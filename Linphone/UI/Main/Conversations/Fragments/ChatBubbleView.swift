@@ -18,6 +18,7 @@
  */
 
 import SwiftUI
+import ImageIO
 import WebKit
 import QuickLook
 import Combine
@@ -1348,6 +1349,28 @@ class ImageCache {
 	static let shared = NSCache<NSURL, UIImage>()
 }
 
+enum BubbleImage {
+	/// Longest side of a picture shown in a bubble, in pixels (bubbles are at most a screen wide); tapping opens
+	/// the full file.
+	static let maxPixels = 1280
+
+	/// The picture scaled down to maxPixels and already decoded, so drawing it costs nothing more.
+	/// Anything ImageIO cannot read falls back to UIImage (decoded here too).
+	static func decoded(from data: Data) -> UIImage? {
+		let options = [kCGImageSourceShouldCache: false] as CFDictionary
+		if let source = CGImageSourceCreateWithData(data as CFData, options),
+		   let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+			kCGImageSourceCreateThumbnailFromImageAlways: true,
+			kCGImageSourceCreateThumbnailWithTransform: true,
+			kCGImageSourceShouldCacheImmediately: true,
+			kCGImageSourceThumbnailMaxPixelSize: maxPixels
+		   ] as CFDictionary) {
+			return UIImage(cgImage: thumbnail)
+		}
+		return UIImage(data: data)?.preparingForDisplay()
+	}
+}
+
 struct CachedAsyncImage<Placeholder: View>: View {
 	let url: URL
 	let placeholder: Placeholder
@@ -1380,10 +1403,18 @@ struct CachedAsyncImage<Placeholder: View>: View {
 			return
 		}
 
-		Task {
+		let url = self.url
+		// Read, shrink and decode away from the main thread: a camera picture is 12 MP (48 MB decoded) and
+		// decoding it while drawing the bubble stalled scrolling, and the cache kept the full-size bitmaps
+		Task.detached(priority: .userInitiated) {
 			do {
-				let (data, _) = try await URLSession.shared.data(from: url)
-				if let downloadedImage = UIImage(data: data) {
+				let data: Data
+				if url.isFileURL {
+					data = try Data(contentsOf: url, options: .mappedIfSafe)
+				} else {
+					data = try await URLSession.shared.data(from: url).0
+				}
+				if let downloadedImage = BubbleImage.decoded(from: data) {
 					ImageCache.shared.setObject(downloadedImage, forKey: url as NSURL)
 					await MainActor.run {
 						self.image = downloadedImage
