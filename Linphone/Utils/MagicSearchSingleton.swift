@@ -147,6 +147,26 @@ final class MagicSearchSingleton: ObservableObject {
 				}
 			}
 			
+			// A suggestion for a contact listed above (its number or address) is that contact again, titled by number,
+			// and the same number came once per source: keep one suggestion per address, none for a listed contact
+			var listedKeys = Set<String>()
+			for result in lastSearchFriend {
+				guard let friend = result.friend else { continue }
+				friend.phoneNumbers.forEach { listedKeys.insert("p|" + WireNumberCanonicalizer.canonicalWire($0)) }
+				friend.addresses.forEach { listedKeys.insert("a|\($0.username ?? "")@\($0.domain ?? "")") }
+			}
+			var suggestedKeys = Set<String>()
+			lastSearchSuggestions = lastSearchSuggestions.filter { result in
+				if result.hasSourceFlag(source: .Request) { return true }
+				guard let address = result.address else { return true }
+				let user = address.username ?? ""
+				let addressKey = "a|\(user)@\(address.domain ?? "")"
+				if listedKeys.contains(addressKey) { return false }
+				let wire = WireNumberCanonicalizer.canonicalWire(user)
+				if wire.count >= 7, listedKeys.contains("p|" + wire) { return false }
+				return suggestedKeys.insert(addressKey).inserted
+			}
+			
 			lastSearchSuggestions.sort(by: {
 				($0.address?.asStringUriOnly() ?? "") < ($1.address?.asStringUriOnly() ?? "")
 			})
