@@ -784,11 +784,14 @@ class CoreContext: ObservableObject {
 
 			// No delivered notice to a phone number: the SDK decides right after these callbacks
 			PhoneReadNotices.recover(core: self.mCore)
-			let phoneNotices = CoreDelegateStub(onMessageReceived: { (core: Core, room: ChatRoom, _: ChatMessage) in
+			PhoneReadNotices.onNextCoreTurn = { block in coreQueue.async(execute: block) }
+			let phoneNotices = CoreDelegateStub(onMessageReceived: { (core: Core, room: ChatRoom, message: ChatMessage) in
 				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room)
+				PhoneReadNotices.watchDownload(core: core, room: room, message: message)
 				coreQueue.async { PhoneReadNotices.afterDeliveredNotices(core: core) }
-			}, onMessagesReceived: { (core: Core, room: ChatRoom, _: [ChatMessage]) in
+			}, onMessagesReceived: { (core: Core, room: ChatRoom, messages: [ChatMessage]) in
 				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room)
+				messages.forEach { PhoneReadNotices.watchDownload(core: core, room: room, message: $0) }
 				coreQueue.async { PhoneReadNotices.afterDeliveredNotices(core: core) }
 			})
 			self.phoneNoticesDelegate = phoneNotices

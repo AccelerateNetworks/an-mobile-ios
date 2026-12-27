@@ -28,7 +28,14 @@ enum PhoneReadNotices {
 	/// Set while the delivered switch is off for a phone text: the value to put back if the process ended first
 	static let pendingRestoreKey = "phone_notices_restore_delivered"
 
+	/// The same for the read switch, turned off while a picture from a phone number finishes downloading
+	static let pendingRestoreDisplayedKey = "phone_notices_restore_displayed"
+
 	private static var savedDelivered: Bool?
+	private static var savedDisplayed: Bool?
+
+	/// Runs a block on the core queue after the current turn; set by the app. Core thread.
+	static var onNextCoreTurn: ((@escaping () -> Void) -> Void)?
 
 	/// The core's own state at creation: puts back a switch left off by a process that ended mid-way
 	static func recover(core: Core) {
@@ -39,7 +46,14 @@ enum PhoneReadNotices {
 			policy.sendImdnDelivered = pending == 1
 			config.setInt(section: "app", key: pendingRestoreKey, value: -1)
 		}
+		let pendingDisplayed = config.getInt(section: "app", key: pendingRestoreDisplayedKey, defaultValue: -1)
+		if pendingDisplayed >= 0 {
+			Log.warn("[PhoneReadNotices] Putting back the read notice setting left off")
+			policy.sendImdnDisplayed = pendingDisplayed == 1
+			config.setInt(section: "app", key: pendingRestoreDisplayedKey, value: -1)
+		}
 		savedDelivered = nil
+		savedDisplayed = nil
 	}
 
 	/// From the core's message-received callbacks, before the SDK decides on the delivered notice for this
@@ -65,13 +79,43 @@ enum PhoneReadNotices {
 
 	/// Marks the conversation read, without a read notice to a phone number. Core thread.
 	static func markAsRead(core: Core, room: ChatRoom) {
-		guard !sendsReadNotices(room), let policy = core.imNotifPolicy, policy.sendImdnDisplayed else {
+		guard let policy = core.imNotifPolicy else {
 			room.markAsRead()
 			return
 		}
-		policy.sendImdnDisplayed = false
+		// the switch may be off for a picture download until the next core turn: other conversations keep their notice
+		let current = policy.sendImdnDisplayed
+		let wanted = sendsReadNotices(room) ? (savedDisplayed ?? current) : false
+		if wanted != current { policy.sendImdnDisplayed = wanted }
 		room.markAsRead()
-		policy.sendImdnDisplayed = true
+		if wanted != current { policy.sendImdnDisplayed = current }
+	}
+
+	/// A picture or file from a phone number: when its download ends in a conversation already read, the SDK sends a
+	/// read notice by itself, right after telling the message's listeners. Turns the read switch off at that moment,
+	/// and back on at the next core turn. At receipt and before a download. Core thread, app only.
+	static func watchDownload(core: Core, room: ChatRoom, message: ChatMessage) {
+		guard !message.isOutgoing, !sendsReadNotices(room), message.contents.contains(where: { $0.isFileTransfer }) else { return }
+		message.addDelegate(delegate: downloadWatcher)
+	}
+
+	private static let downloadWatcher = ChatMessageDelegateStub(onMsgStateChanged: { (message: ChatMessage, state: ChatMessage.State) in
+		guard state == .FileTransferDone, let core = message.core, let policy = core.imNotifPolicy else { return }
+		if savedDisplayed == nil {
+			guard policy.sendImdnDisplayed else { return }
+			savedDisplayed = true
+			core.config?.setInt(section: "app", key: pendingRestoreDisplayedKey, value: 1)
+		}
+		policy.sendImdnDisplayed = false
+		onNextCoreTurn? { afterDisplayedNotice(core: core) }
+	})
+
+	/// Puts the read switch back after a download from a phone number ended. Core thread.
+	static func afterDisplayedNotice(core: Core) {
+		guard let saved = savedDisplayed else { return }
+		core.imNotifPolicy?.sendImdnDisplayed = saved
+		core.config?.setInt(section: "app", key: pendingRestoreDisplayedKey, value: -1)
+		savedDisplayed = nil
 	}
 
 	/// The SDK sends, at every core start, each delivered notice still marked as owed. Texts from phone numbers owe

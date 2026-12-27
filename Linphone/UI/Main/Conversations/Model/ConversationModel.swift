@@ -456,6 +456,10 @@ class ConversationModel: ObservableObject, Identifiable {
 	}
 
 	private func startDownload(chatMessage: ChatMessage, content: Content) {
+		if let core = chatMessage.core {
+			// once downloaded in a conversation already read, no read notice to a phone number
+			PhoneReadNotices.watchDownload(core: core, room: self.chatRoom, message: chatMessage)
+		}
 		if !chatMessage.downloadContent(content: content) {
 			Log.error("\(ConversationModel.TAG) An error occured when downloading content of chat message. MessageID=\(chatMessage.messageId)")
 		}
