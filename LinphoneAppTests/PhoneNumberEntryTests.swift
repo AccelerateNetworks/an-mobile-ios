@@ -217,3 +217,31 @@ final class SharedTextTests: XCTestCase {
 		XCTAssertEqual(SharedText.compose(String(repeating: "a", count: 1000)).search.count, SharedText.maxSearchLength)
 	}
 }
+
+/// The sender in front of a group's last message in the conversation list
+final class GroupSenderTests: XCTestCase {
+
+	func testNumberIsFormatted() {
+		XCTAssertEqual(GroupSender.label(contactName: nil, displayName: nil, username: "12067393026", address: "12067393026@sip.example.com"),
+					   "(206) 739-3026")
+		XCTAssertEqual(GroupSender.label(contactName: nil, displayName: nil, username: "+12067393026", address: "x"), "(206) 739-3026")
+		XCTAssertEqual(GroupSender.label(contactName: nil, displayName: "12067393026", username: "12067393026", address: "x"),
+					   "(206) 739-3026")
+		XCTAssertEqual(GroupSender.label(contactName: nil, displayName: "+1 206-739-3026", username: nil, address: "x"), "(206) 739-3026")
+		XCTAssertEqual(GroupSender.label(contactName: nil, displayName: nil, username: nil, address: "12067393026@sip.example.com"),
+					   "(206) 739-3026")
+	}
+
+	func testNamesWin() {
+		XCTAssertEqual(GroupSender.label(contactName: "Dan Ryan", displayName: "12067393026", username: "12067393026", address: "x"), "Dan Ryan")
+		XCTAssertEqual(GroupSender.label(contactName: "  ", displayName: "Front Desk", username: "12067393026", address: "x"), "Front Desk")
+		// a name with a number in it is a name
+		XCTAssertEqual(GroupSender.label(contactName: nil, displayName: "Room 2067393026 desk", username: nil, address: "x"),
+					   "Room 2067393026 desk")
+	}
+
+	func testExtensionsAndSipNamesAsTheyAre() {
+		XCTAssertEqual(GroupSender.label(contactName: nil, displayName: nil, username: "101", address: "101@pbx"), "101")
+		XCTAssertEqual(GroupSender.label(contactName: nil, displayName: nil, username: "alice", address: "alice@pbx"), "alice")
+	}
+}

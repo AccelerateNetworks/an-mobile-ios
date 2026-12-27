@@ -284,6 +284,27 @@ enum GroupTitle {
 	}
 }
 
+/// Who sent the last message of a group, in front of its preview in the conversation list ("(206) 739-3026: hi"):
+/// the contact's name when there is one, else the sender's name, else the number as "(206) 739-3026" (the same rule
+/// as GroupTitle). An extension or a SIP name is shown as it is.
+enum GroupSender {
+	static func label(contactName: String?, displayName: String?, username: String?, address: String) -> String {
+		if let name = contactName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+			return name
+		}
+		if let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+			if PhoneNumberEntry.bareNumber(name) != nil {
+				return PhoneNumberDisplayFormatter.formatForDisplay(name)
+			}
+			return name
+		}
+		if let user = username?.trimmingCharacters(in: .whitespacesAndNewlines), !user.isEmpty {
+			return PhoneNumberDisplayFormatter.formatForDisplay(user)
+		}
+		return PhoneNumberDisplayFormatter.formatForDisplay(address)
+	}
+}
+
 /// Text or a link shared to the app from another app: what goes in the New conversation search, and the body of an
 /// sms: link, which goes in the message field only once the user has picked the conversation. Nothing is sent.
 enum SharedText {

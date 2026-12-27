@@ -327,17 +327,14 @@ class ConversationModel: ObservableObject, Identifiable {
 			: nil
 			
 			if !lastMessage!.isOutgoing && lastMessage!.chatRoom != nil && !lastMessage!.chatRoom!.hasCapability(mask: ChatRoom.Capabilities.OneToOne.rawValue) {
-				if fromAddressFriend == nil {
-					if lastMessage!.fromAddress!.displayName != nil {
-						fromAddressFriend = lastMessage!.fromAddress!.displayName! + ": "
-					} else if lastMessage!.fromAddress!.username != nil {
-						fromAddressFriend = lastMessage!.fromAddress!.username! + ": "
-					} else {
-						fromAddressFriend = LinphoneUtils.stripSipScheme(lastMessage!.fromAddress!.asStringUriOnly()) + ": "
-					}
-				} else {
-					fromAddressFriend! += ": "
-				}
+				// a number reads "(206) 739-3026", not "12067393026" (GroupSender)
+				let from = lastMessage!.fromAddress
+				fromAddressFriend = GroupSender.label(
+					contactName: fromAddressFriend,
+					displayName: from?.displayName,
+					username: from?.username,
+					address: from.map { LinphoneUtils.stripSipScheme($0.asStringUriOnly()) } ?? ""
+				) + ": "
 				
 			} else {
 				fromAddressFriend = nil
