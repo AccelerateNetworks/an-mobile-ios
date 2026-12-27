@@ -281,6 +281,9 @@ final class ContactsManager: ObservableObject {
 		let request = CNContactFetchRequest(keysToFetch: keys as [CNKeyDescriptor])
 		
 		var pending: [(contact: Contact, photo: String)] = []
+		// an initials picture is encoded once per initials, not once per contact (most of the import's time)
+		var encodedInitials: [String: Data] = [:]
+		let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
 		func addPending() {
 			guard !pending.isEmpty else { return }
 			let chunk = pending
@@ -318,19 +321,34 @@ final class ContactsManager: ObservableObject {
 					imageData: ""
 				)
 				
-				let image: UIImage
 				let prefix: String
+				let encoded: Data?
 				if let thumbnail = UIImage(data: contact.thumbnailImageData ?? Data()) {
-					image = thumbnail
 					prefix = ""
+					encoded = thumbnail.jpegData(compressionQuality: 1) ?? thumbnail.pngData()
 				} else {
-					image = self.textToImage(firstName: contact.givenName, lastName: contact.familyName, organization: contact.organizationName)
 					prefix = "-default"
+					let initials = ContactsManager.initials(firstName: contact.givenName, lastName: contact.familyName, organization: contact.organizationName)
+					if let known = encodedInitials[initials] {
+						encoded = known
+					} else {
+						let image = self.textToImage(firstName: contact.givenName, lastName: contact.familyName, organization: contact.organizationName)
+						encoded = image.jpegData(compressionQuality: 1) ?? image.pngData()
+						encodedInitials[initials] = encoded
+					}
 				}
 				// as saveImage: a picture that cannot be encoded leaves the contact out
-				guard let data = image.jpegData(compressionQuality: 1) ?? image.pngData() else { return }
+				guard let data = encoded else { return }
 				var photo = ""
-				self.awaitDataWrite(data: data, name: contact.givenName + contact.familyName, prefix: prefix, base64: photosAsBase64) { photo = $0 }
+				let name = contact.givenName + contact.familyName
+				let fileName = (name + prefix + ".png").replacingOccurrences(of: " ", with: "")
+				if !prefix.isEmpty, !photosAsBase64, let documents = documents,
+				   let onDisk = try? Data(contentsOf: documents.appendingPathComponent(fileName)), onDisk == data {
+					// the same initials picture as the last start: not written again
+					photo = fileName
+				} else {
+					self.awaitDataWrite(data: data, name: name, prefix: prefix, base64: photosAsBase64) { photo = $0 }
+				}
 				
 				pending.append((contact: newContact, photo: photo))
 				if pending.count >= ContactsManager.nativeImportChunk {
@@ -357,6 +375,24 @@ final class ContactsManager: ObservableObject {
 	}
 	
 	func textToImage(firstName: String?, lastName: String?, organization: String? = nil) -> UIImage {
+		let textToDisplay = ContactsManager.initials(firstName: firstName, lastName: lastName, organization: organization)
+
+		if textToDisplay.isEmpty, let silhouette = UIImage(named: "profil-picture-default") {
+			return silhouette
+		}
+
+		// The picture depends only on the initials, and list rows ask for it in their body on every redraw:
+		// drawing it each time (about 1 ms) froze the start call screen for 1.8 s with 1,000 contacts
+		if let cached = ContactsManager.initialsImages.object(forKey: textToDisplay as NSString) {
+			return cached
+		}
+		let image = drawInitials(textToDisplay)
+		ContactsManager.initialsImages.setObject(image, forKey: textToDisplay as NSString)
+		return image
+	}
+
+	/// The initials textToImage draws ("" for the default silhouette)
+	static func initials(firstName: String?, lastName: String?, organization: String? = nil) -> String {
 		// Initials come from letters only: a bare phone number like "(206) 818-0879" or "+12068180879"
 		// has none ("(8" and "+" are not initials) and gets the default silhouette instead.
 		func letterWords(_ text: String?) -> [String] {
@@ -385,19 +421,7 @@ final class ContactsManager: ObservableObject {
 		} else {
 			textToDisplay = organizationInitial.uppercased()
 		}
-
-		if textToDisplay.isEmpty, let silhouette = UIImage(named: "profil-picture-default") {
-			return silhouette
-		}
-
-		// The picture depends only on the initials, and list rows ask for it in their body on every redraw:
-		// drawing it each time (about 1 ms) froze the start call screen for 1.8 s with 1,000 contacts
-		if let cached = ContactsManager.initialsImages.object(forKey: textToDisplay as NSString) {
-			return cached
-		}
-		let image = drawInitials(textToDisplay)
-		ContactsManager.initialsImages.setObject(image, forKey: textToDisplay as NSString)
-		return image
+		return textToDisplay
 	}
 
 	/// Initials pictures by initials (NSCache is safe from any thread)

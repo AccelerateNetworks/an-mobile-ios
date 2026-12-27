@@ -341,3 +341,14 @@ final class ContactSectionLetterTests: XCTestCase {
 		XCTAssertEqual(ContactsManager.sectionLetters(names: []), [])
 	}
 }
+
+final class ContactInitialsTests: XCTestCase {
+
+	func testInitialsKeyTheCachedPicture() {
+		XCTAssertEqual(ContactsManager.initials(firstName: "Alex", lastName: "Contact000"), "AC")
+		XCTAssertEqual(ContactsManager.initials(firstName: "mary ann", lastName: "Lee"), "MA")
+		XCTAssertEqual(ContactsManager.initials(firstName: "", lastName: "Lee"), "L")
+		XCTAssertEqual(ContactsManager.initials(firstName: "", lastName: "", organization: "Acme Corp"), "A")
+		XCTAssertEqual(ContactsManager.initials(firstName: "(206) 818-0879", lastName: ""), "")
+	}
+}
