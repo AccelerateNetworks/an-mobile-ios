@@ -2125,6 +2125,9 @@ struct ContentView: View {
 					historyListVM.refreshHistoryAvatarModel()
 				}
 			}
+			.onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("NativeContactsImported"))) { _ in
+				conversationsListViewModel?.conversationsList.forEach { $0.refreshAvatarModel() }
+			}
 			.onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("ContactAdded")).compactMap { $0.userInfo?["address"] as? String }) { address in
 				if let conversationsListVM = conversationsListViewModel {
 					conversationsListVM.updateChatRoom(address: address)

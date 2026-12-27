@@ -41,6 +41,19 @@ final class ContactsManager: ObservableObject {
 	
 	var friendList: FriendList?
 	var linphoneFriendList: FriendList?
+	
+	/// The device address book is read on its own queue, not on the core queue: reading 5,000 contacts held every
+	/// other core queue task (sending, opening a conversation, searching) for about 10 s. Each fetchContacts takes
+	/// a new generation in the core queue block that empties the native list; the friends of an older import are
+	/// added only while it is still the current one, so two fetches close together cannot add a contact twice.
+	private let nativeImportQueue = DispatchQueue(label: "com.acceleratenetworks.contacts.import", qos: .utility)
+	/// Core queue only
+	private var nativeImportGeneration = 0
+	/// The latest generation, for the import queue to stop reading an import that is no longer current
+	private let nativeImportLock = NSLock()
+	private var nativeImportLatest = 0
+	/// Friends written and added per core queue block
+	private static let nativeImportChunk = 200
     var tempRemoteFriendList: FriendList?
 	
 	@Published var lastSearch: [SearchResult] = []
@@ -153,6 +166,12 @@ final class ContactsManager: ObservableObject {
 	
 	func fetchContacts() {
 		self.coreContext.doOnCoreQueue { core in
+			self.nativeImportGeneration += 1
+			let generation = self.nativeImportGeneration
+			self.nativeImportLock.lock()
+			self.nativeImportLatest = generation
+			self.nativeImportLock.unlock()
+			
 			if core.globalState == GlobalState.Shutdown || core.globalState == GlobalState.Off {
 				print("\(#function) - Core is being stopped or already destroyed, abort")
 			} else {
@@ -219,6 +238,8 @@ final class ContactsManager: ObservableObject {
 				return
 			}
 			
+			// read here, on the core queue: the import queue does not touch the core's configuration
+			let photosAsBase64 = self.linphoneAddressBookFriendList != AppServices.corePreferences.friendListInWhichStoreNewlyCreatedFriends
 			let store = CNContactStore()
 			store.requestAccess(for: .contacts) { (granted, error) in
 				if let error = error {
@@ -229,64 +250,8 @@ final class ContactsManager: ObservableObject {
 					return
 				}
 				if granted {
-					let keys = [CNContactEmailAddressesKey, CNContactPhoneNumbersKey,
-								CNContactFamilyNameKey, CNContactGivenNameKey, CNContactNicknameKey,
-								CNContactPostalAddressesKey, CNContactIdentifierKey,
-								CNInstantMessageAddressUsernameKey, CNContactInstantMessageAddressesKey,
-								CNContactOrganizationNameKey, CNContactImageDataAvailableKey, CNContactImageDataKey, CNContactThumbnailImageDataKey]
-					
-					let request = CNContactFetchRequest(keysToFetch: keys as [CNKeyDescriptor])
-					
-					let dispatchGroup = DispatchGroup()
-					
-					do {
-						try store.enumerateContacts(with: request, usingBlock: { (contact, _) in
-							
-							dispatchGroup.enter()
-							
-							let newContact = Contact(
-								identifier: contact.identifier,
-								firstName: contact.givenName,
-								lastName: contact.familyName,
-								organizationName: contact.organizationName,
-								jobTitle: "",
-								displayName: contact.nickname,
-								sipAddresses: contact.instantMessageAddresses.map { $0.value.service.lowercased() == "SIP".lowercased() ? $0.value.username : "" },
-								phoneNumbers: contact.phoneNumbers.map { PhoneNumber(numLabel: $0.label ?? "", num: $0.value.stringValue)},
-								imageData: ""
-							)
-							
-							let imageThumbnail = UIImage(data: contact.thumbnailImageData ?? Data())
-							if let image = imageThumbnail {
-								self.saveImage(
-									image: image,
-									name: contact.givenName + contact.familyName,
-									prefix: "",
-									contact: newContact, linphoneFriend: self.nativeAddressBookFriendList, existingFriend: nil) {
-										dispatchGroup.leave()
-									}
-							} else {
-								let image = self.textToImage(firstName: contact.givenName, lastName: contact.familyName, organization: contact.organizationName)
-								self.saveImage(
-									image: image,
-									name: contact.givenName + contact.familyName,
-									prefix: "-default",
-									contact: newContact, linphoneFriend: self.nativeAddressBookFriendList, existingFriend: nil) {
-										dispatchGroup.leave()
-									}
-							}
-						})
-						
-						dispatchGroup.notify(queue: .main) {
-							self.addFriendListDelegate()
-							self.addCoreDelegate(core: core)
-							MagicSearchSingleton.shared.searchForContacts()
-						}
-					} catch let error {
-						print("\(#function) - Failed to enumerate contact", error)
-						self.addFriendListDelegate()
-						self.addCoreDelegate(core: core)
-						MagicSearchSingleton.shared.searchForContacts()
+					self.nativeImportQueue.async {
+						self.importNativeContacts(store: store, generation: generation, photosAsBase64: photosAsBase64)
 					}
 				} else {
 					print("\(#function) - access denied")
@@ -294,6 +259,99 @@ final class ContactsManager: ObservableObject {
 					self.addCoreDelegate(core: core)
 					MagicSearchSingleton.shared.searchForContacts()
 				}
+			}
+		}
+	}
+	
+	private func isNativeImportCurrent(_ generation: Int) -> Bool {
+		nativeImportLock.lock()
+		defer { nativeImportLock.unlock() }
+		return nativeImportLatest == generation
+	}
+	
+	/// Reads the device address book into the native friend list. Import queue: the contacts and their pictures are
+	/// read and saved here, and only the friends are written on the core queue, `nativeImportChunk` at a time, so
+	/// that other core queue tasks run in between.
+	private func importNativeContacts(store: CNContactStore, generation: Int, photosAsBase64: Bool) {
+		let keys = [CNContactEmailAddressesKey, CNContactPhoneNumbersKey,
+					CNContactFamilyNameKey, CNContactGivenNameKey, CNContactNicknameKey,
+					CNContactPostalAddressesKey, CNContactIdentifierKey,
+					CNInstantMessageAddressUsernameKey, CNContactInstantMessageAddressesKey,
+					CNContactOrganizationNameKey, CNContactImageDataAvailableKey, CNContactImageDataKey, CNContactThumbnailImageDataKey]
+		let request = CNContactFetchRequest(keysToFetch: keys as [CNKeyDescriptor])
+		
+		var pending: [(contact: Contact, photo: String)] = []
+		func addPending() {
+			guard !pending.isEmpty else { return }
+			let chunk = pending
+			pending = []
+			self.coreContext.doOnCoreQueue { core in
+				guard generation == self.nativeImportGeneration, let friendList = self.friendList else { return }
+				for entry in chunk {
+					do {
+						let friend = try self.writeFriend(core: core, result: entry.photo, contact: entry.contact, existingFriend: nil)
+						_ = friendList.addLocalFriend(linphoneFriend: friend)
+					} catch {
+						print("saveFriend - Failed to save friend:", error)
+					}
+				}
+				self.invalidateFriendIndex()
+			}
+		}
+		
+		do {
+			try store.enumerateContacts(with: request, usingBlock: { (contact, stop) in
+				if !self.isNativeImportCurrent(generation) {
+					stop.pointee = true
+					return
+				}
+				
+				let newContact = Contact(
+					identifier: contact.identifier,
+					firstName: contact.givenName,
+					lastName: contact.familyName,
+					organizationName: contact.organizationName,
+					jobTitle: "",
+					displayName: contact.nickname,
+					sipAddresses: contact.instantMessageAddresses.map { $0.value.service.lowercased() == "SIP".lowercased() ? $0.value.username : "" },
+					phoneNumbers: contact.phoneNumbers.map { PhoneNumber(numLabel: $0.label ?? "", num: $0.value.stringValue)},
+					imageData: ""
+				)
+				
+				let image: UIImage
+				let prefix: String
+				if let thumbnail = UIImage(data: contact.thumbnailImageData ?? Data()) {
+					image = thumbnail
+					prefix = ""
+				} else {
+					image = self.textToImage(firstName: contact.givenName, lastName: contact.familyName, organization: contact.organizationName)
+					prefix = "-default"
+				}
+				// as saveImage: a picture that cannot be encoded leaves the contact out
+				guard let data = image.jpegData(compressionQuality: 1) ?? image.pngData() else { return }
+				var photo = ""
+				self.awaitDataWrite(data: data, name: contact.givenName + contact.familyName, prefix: prefix, base64: photosAsBase64) { photo = $0 }
+				
+				pending.append((contact: newContact, photo: photo))
+				if pending.count >= ContactsManager.nativeImportChunk {
+					addPending()
+				}
+			})
+		} catch let error {
+			print("\(#function) - Failed to enumerate contact", error)
+		}
+		addPending()
+		
+		self.coreContext.doOnCoreQueue { core in
+			// a newer fetch finishes its own import
+			guard generation == self.nativeImportGeneration else { return }
+			DispatchQueue.main.async {
+				self.addFriendListDelegate()
+				self.addCoreDelegate(core: core)
+				MagicSearchSingleton.shared.searchForContacts()
+				// rows made while the import ran (the conversations list of a cold start, a text that came in) have
+				// no contact names yet: the core queue no longer waits for the import
+				NotificationCenter.default.post(name: NSNotification.Name("NativeContactsImported"), object: nil)
 			}
 		}
 	}
