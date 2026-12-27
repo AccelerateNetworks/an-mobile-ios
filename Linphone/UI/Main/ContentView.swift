@@ -2105,7 +2105,7 @@ struct ContentView: View {
 				guard search != nil else { return }
 				if sharedMainViewModel.disableChatFeature {
 					sharedMainViewModel.shareSearch = nil
-					sharedMainViewModel.shareBody = nil
+					sharedMainViewModel.shareMessageText = nil
 					return
 				}
 				resetFilter()

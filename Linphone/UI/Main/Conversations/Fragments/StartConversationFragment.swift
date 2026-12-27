@@ -468,8 +468,8 @@ struct StartConversationFragment: View {
 	/// message field of the conversation the user picks
 	private func applySharedSearch() {
 		guard let search = SharedMainViewModel.shared.shareSearch else { return }
-		startConversationViewModel.pendingComposerText = SharedMainViewModel.shared.shareBody
-		SharedMainViewModel.shared.shareBody = nil
+		startConversationViewModel.pendingComposerText = SharedMainViewModel.shared.shareMessageText
+		SharedMainViewModel.shared.shareMessageText = nil
 		SharedMainViewModel.shared.shareSearch = nil
 		startConversationViewModel.searchField = search
 		// not only through the field's onChange: it does not run when the field already shows this search (the same text

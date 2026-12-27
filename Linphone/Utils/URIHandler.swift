@@ -155,10 +155,10 @@ class URIHandler {
 	private static func processSharedText(url: URL) {
 		let text = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "text" })?.value ?? ""
 		let compose = SharedText.compose(text)
-		Log.info("[URIHandler] shared text: \(text.count) characters, search of \(compose.search.count), body: \(compose.body != nil)")
+		Log.info("[URIHandler] shared text: \(text.count) characters, search of \(compose.search.count), message text: \(compose.messageText?.count ?? 0)")
 		DispatchQueue.main.async {
 			SharedMainViewModel.shared.displayedConversation = nil
-			SharedMainViewModel.shared.shareBody = compose.body
+			SharedMainViewModel.shared.shareMessageText = compose.messageText
 			SharedMainViewModel.shared.shareSearch = compose.search
 		}
 	}

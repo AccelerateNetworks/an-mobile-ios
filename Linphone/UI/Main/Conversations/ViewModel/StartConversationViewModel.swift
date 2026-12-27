@@ -33,7 +33,7 @@ class StartConversationViewModel: ObservableObject {
 	var domain: String = ""
 	
 	@Published var messageText: String = ""
-	/// The body of an sms: link shared from another app: goes in the message field of the conversation the user
+	/// What a share from another app puts in the message field (SharedText.messageText): goes in the conversation the user
 	/// picks here, once it is open (kept for another try when it could not be created). Main thread.
 	var pendingComposerText: String?
 	
@@ -183,7 +183,7 @@ class StartConversationViewModel: ObservableObject {
 		}
 	}
 	
-	/// The conversation the user picked is open: the shared sms: body goes in its message field. Main thread.
+	/// The conversation the user picked is open: the shared text goes in its message field. Main thread.
 	private func takePendingComposerText() {
 		if let text = pendingComposerText {
 			SharedMainViewModel.shared.composerPrefill = text

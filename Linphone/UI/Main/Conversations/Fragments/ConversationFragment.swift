@@ -94,7 +94,7 @@ struct ConversationFragment: View {
 	
 	@State var searchText: String = ""
 	@State var messageText: String = ""
-	/// The message field was filled by the app (shared sms: body), not typed: no typing notice for it
+	/// The message field was filled by the app (text shared from another app), not typed: no typing notice for it
 	@State private var messageTextPrefilled = false
 	
 	@State private var chosen: String?
@@ -311,7 +311,7 @@ struct ConversationFragment: View {
 				SharedMainViewModel.shared.fileUrlsToShare.removeAll()
 			}
 			
-			// the body of an sms: link shared from another app, now that the user picked this conversation: not sent
+			// text shared from another app (SharedText.messageText), now that the user picked this conversation: not sent
 			if let prefill = SharedMainViewModel.shared.composerPrefill {
 				SharedMainViewModel.shared.composerPrefill = nil
 				messageTextPrefilled = true

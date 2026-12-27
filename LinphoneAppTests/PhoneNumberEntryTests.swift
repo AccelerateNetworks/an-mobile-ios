@@ -185,36 +185,55 @@ final class PhoneReadNoticesDatabaseTests: XCTestCase {
 	}
 }
 
-/// Text shared from another app: the search of New conversation, and an sms: body kept for the message field.
+/// Text shared from another app: the search of New conversation, and what goes in the message field of the
+/// conversation the user then picks
 final class SharedTextTests: XCTestCase {
 
-	func testNumbers() {
-		XCTAssertEqual(SharedText.compose("call Dan (206) 715-5700 thx"), .init(search: "(206) 715-5700", body: nil))
+	func testNumbersAndWholeTextForTheMessage() {
+		XCTAssertEqual(SharedText.compose("SHR174 text Dan (206) 715-5700 thx"),
+					   .init(search: "(206) 715-5700", messageText: "SHR174 text Dan (206) 715-5700 thx"))
 		XCTAssertEqual(SharedText.compose("(206) 555-1234 and 425.555.9876"),
-					   .init(search: "(206) 555-1234, (425) 555-9876", body: nil))
-		XCTAssertEqual(SharedText.compose("tel:+1-206-555-1234"), .init(search: "(206) 555-1234", body: nil))
+					   .init(search: "(206) 555-1234, (425) 555-9876", messageText: "(206) 555-1234 and 425.555.9876"))
+		XCTAssertEqual(SharedText.compose("  Line one\n\nline two (206) 555-1234 \n"),
+					   .init(search: "(206) 555-1234", messageText: "Line one\n\nline two (206) 555-1234"))
+	}
+
+	func testBareLinksLeaveTheMessageEmpty() {
+		XCTAssertEqual(SharedText.compose("tel:+1-206-555-1234"), .init(search: "(206) 555-1234", messageText: nil))
+		XCTAssertEqual(SharedText.compose("sms:+12065551234"), .init(search: "(206) 555-1234", messageText: nil))
+		XCTAssertEqual(SharedText.compose(" sms:+12065551234,+14255559876 "),
+					   .init(search: "(206) 555-1234, (425) 555-9876", messageText: nil))
+		XCTAssertEqual(SharedText.compose("sms:+12065551234?body="), .init(search: "(206) 555-1234", messageText: nil))
+		// a link with words around it is text to send
+		XCTAssertEqual(SharedText.compose("call tel:+12065551234").messageText, "call tel:+12065551234")
 	}
 
 	func testSmsBody() {
 		XCTAssertEqual(SharedText.compose("sms:+12065551234?body=Running%20late"),
-					   .init(search: "(206) 555-1234", body: "Running late"))
+					   .init(search: "(206) 555-1234", messageText: "Running late"))
 		XCTAssertEqual(SharedText.compose("sms:12065551234&body=Hi%2C%20there"),
-					   .init(search: "(206) 555-1234", body: "Hi, there"))
-		// numbers in the body are not recipients
+					   .init(search: "(206) 555-1234", messageText: "Hi, there"))
+		// a body that is not encoded; numbers in the body are not recipients
+		XCTAssertEqual(SharedText.compose(" sms:+12065551234?body=Call 425-555-9876 now "),
+					   .init(search: "(206) 555-1234", messageText: "Call 425-555-9876 now"))
+		// a link inside a longer text: the whole text goes in the message field, the body is still not searched
 		XCTAssertEqual(SharedText.compose("Text sms:+12065551234?body=Call%20425-555-9876 please"),
-					   .init(search: "(206) 555-1234", body: "Call 425-555-9876"))
-		XCTAssertEqual(SharedText.compose("sms:+12065551234,+14255559876"),
-					   .init(search: "(206) 555-1234, (425) 555-9876", body: nil))
+					   .init(search: "(206) 555-1234", messageText: "Text sms:+12065551234?body=Call%20425-555-9876 please"))
 	}
 
 	func testNoNumber() {
-		XCTAssertEqual(SharedText.compose("lunch at noon"), .init(search: "lunch at noon", body: nil))
-		XCTAssertEqual(SharedText.compose("Line one\n\nline two "), .init(search: "Line one line two", body: nil))
-		XCTAssertEqual(SharedText.compose("555-1234"), .init(search: "555-1234", body: nil))
-		XCTAssertEqual(SharedText.compose("https://example.com/page").search, "https://example.com/page")
+		XCTAssertEqual(SharedText.compose("lunch at noon"), .init(search: "lunch at noon", messageText: "lunch at noon"))
+		XCTAssertEqual(SharedText.compose("Line one\n\nline two ").search, "Line one line two")
+		XCTAssertEqual(SharedText.compose("555-1234"), .init(search: "555-1234", messageText: "555-1234"))
+		XCTAssertEqual(SharedText.compose("https://example.com/page"),
+					   .init(search: "https://example.com/page", messageText: "https://example.com/page"))
 		XCTAssertEqual(SharedText.compose("https://example.com/item/2065551234").search, "https://example.com/item/2065551234")
-		XCTAssertEqual(SharedText.compose("Shop (206) 555-1234 https://example.com/2026/12/26/4255559876").search, "(206) 555-1234")
-		XCTAssertEqual(SharedText.compose(String(repeating: "a", count: 1000)).search.count, SharedText.maxSearchLength)
+		XCTAssertEqual(SharedText.compose("Shop (206) 555-1234 https://example.com/2026/12/26/4255559876"),
+					   .init(search: "(206) 555-1234", messageText: "Shop (206) 555-1234 https://example.com/2026/12/26/4255559876"))
+		let long = String(repeating: "a", count: 1000)
+		XCTAssertEqual(SharedText.compose(long).search.count, SharedText.maxSearchLength)
+		XCTAssertEqual(SharedText.compose(long).messageText, long)
+		XCTAssertNil(SharedText.compose("  ").messageText)
 	}
 }
 
