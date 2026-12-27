@@ -362,3 +362,28 @@ enum SharedText {
 		return Compose(search: String(flat.prefix(maxSearchLength)), messageText: messageText)
 	}
 }
+
+/// @mentions in a group conversation. Pure: addresses as strings, no core.
+enum MentionText {
+
+	/// The user part of an address: "sip:9998@pbx.example;transport=tls" -> "9998". A string without "@" is
+	/// returned without its scheme.
+	static func userPart(_ address: String) -> String {
+		var value = address.trimmingCharacters(in: .whitespacesAndNewlines)
+		if value.hasPrefix("<") { value.removeFirst() }
+		for scheme in ["sips:", "sip:"] where value.lowercased().hasPrefix(scheme) {
+			value = String(value.dropFirst(scheme.count))
+			break
+		}
+		let user = value.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? value
+		return user.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? user
+	}
+
+	/// The participants the mention picker offers: never our own account, nor any other participant with our own
+	/// user part, whatever its domain (the texting bridge's web device of our extension is one).
+	static func pickable<T>(_ participants: [T], address: (T) -> String, ownAddresses: [String]) -> [T] {
+		let own = Set(ownAddresses.map { userPart($0).lowercased() }.filter { !$0.isEmpty })
+		guard !own.isEmpty else { return participants }
+		return participants.filter { !own.contains(userPart(address($0)).lowercased()) }
+	}
+}

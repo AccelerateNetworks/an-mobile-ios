@@ -79,6 +79,9 @@ class ConversationViewModel: ObservableObject {
 	@Published var conversationMessagesSection: [MessagesSection] = []
 	@Published var participantConversationModel: [ContactAvatarModel] = []
 	@Published var participantConversationModelAdmin: [ContactAvatarModel] = []
+	/// The conversation's own addresses (its local account, and "me" in it): the mention picker leaves out every
+	/// participant with one of their user parts
+	@Published var mentionOwnAddresses: [String] = []
 	@Published var myParticipantConversationModel: ContactAvatarModel? = nil
 	@Published var isUserAdmin: Bool = false
 	@Published var participants: [SelectedAddressModel] = []
@@ -678,7 +681,10 @@ class ConversationViewModel: ObservableObject {
 	
 	func getParticipantConversationModel() {
 		if self.sharedMainViewModel.displayedConversation != nil {
+			let chatRoom = self.sharedMainViewModel.displayedConversation!.chatRoom
+			let ownAddresses = [chatRoom.localAddress?.asStringUriOnly(), chatRoom.me?.address?.asStringUriOnly()].compactMap { $0 }
 			DispatchQueue.main.async {
+				self.mentionOwnAddresses = ownAddresses
 				self.isUserAdmin = false
 				self.participantConversationModelAdmin.removeAll()
 				self.participantConversationModel.removeAll()

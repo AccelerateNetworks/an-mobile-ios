@@ -111,7 +111,11 @@ struct ConversationFragment: View {
 	private let maxVisibleRows: CGFloat = 3.5
 	
 	private var filteredParticipants: [ContactAvatarModel] {
-		conversationViewModel.participantConversationModel.filter {
+		MentionText.pickable(
+			conversationViewModel.participantConversationModel,
+			address: { $0.address },
+			ownAddresses: conversationViewModel.mentionOwnAddresses
+		).filter {
 			mentionQuery.isEmpty
 			|| $0.name.localizedCaseInsensitiveContains(mentionQuery)
 			|| String(LinphoneUtils.stripSipScheme($0.address).split(separator: "@").first ?? "").localizedCaseInsensitiveContains(mentionQuery)

@@ -264,3 +264,32 @@ final class GroupSenderTests: XCTestCase {
 		XCTAssertEqual(GroupSender.label(contactName: nil, displayName: nil, username: "alice", address: "alice@pbx"), "alice")
 	}
 }
+
+final class MentionTextTests: XCTestCase {
+
+	func testUserPart() {
+		XCTAssertEqual(MentionText.userPart("sip:9998@pbx.example.com"), "9998")
+		XCTAssertEqual(MentionText.userPart("sips:alice@pbx.example.com;transport=tls"), "alice")
+		XCTAssertEqual(MentionText.userPart("<sip:12068589310@pbx.example.com>"), "12068589310")
+		XCTAssertEqual(MentionText.userPart("sip:9998;gr=x@pbx.example.com"), "9998")
+		XCTAssertEqual(MentionText.userPart("bob"), "bob")
+	}
+
+	func testPickerHidesOwnAccountAndOwnExtensionOnOtherDomains() {
+		let members = ["sip:12068589310@pbx.example.com", "sip:9998@pbx.example.com", "sip:9998@bridge.example.net",
+					   "sip:alice@pbx.example.com", "sip:19998@pbx.example.com"]
+		let shown = MentionText.pickable(members, address: { $0 }, ownAddresses: ["sip:9998@pbx.example.com"])
+		XCTAssertEqual(shown, ["sip:12068589310@pbx.example.com", "sip:alice@pbx.example.com", "sip:19998@pbx.example.com"])
+	}
+
+	func testPickerKeepsEveryoneWithoutOwnAddress() {
+		let members = ["sip:alice@pbx.example.com", "sip:bob@pbx.example.com"]
+		XCTAssertEqual(MentionText.pickable(members, address: { $0 }, ownAddresses: []), members)
+	}
+
+	func testPickerMatchesUserPartCaseInsensitively() {
+		let members = ["sip:Dan@pbx.example.com", "sip:alice@pbx.example.com"]
+		XCTAssertEqual(MentionText.pickable(members, address: { $0 }, ownAddresses: ["sip:dan@other.example.com"]),
+					   ["sip:alice@pbx.example.com"])
+	}
+}
