@@ -136,13 +136,16 @@ class ShareViewController: SLComposeServiceViewController {
 	}
 	
     func copyFileToSharedContainer(from url: URL) -> URL? {
+        // The app group this extension is entitled to (and the app too); in a folder of its own, away from the
+        // app's settings and database
         guard let sharedContainerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.com.acceleratenetworks.mobile.linphoneExtension"
-        ) else { return nil }
+            forSecurityApplicationGroupIdentifier: "group.com.acceleratenetworks.mobile"
+        )?.appendingPathComponent("SharedFiles", isDirectory: true) else { return nil }
 		
         let destinationURL = sharedContainerURL.appendingPathComponent(url.lastPathComponent)
 		
         do {
+            try FileManager.default.createDirectory(at: sharedContainerURL, withIntermediateDirectories: true)
             if FileManager.default.fileExists(atPath: destinationURL.path) {
                 try FileManager.default.removeItem(at: destinationURL)
             }
