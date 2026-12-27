@@ -984,6 +984,8 @@ struct DynamicLinkText: View {
 	
 	var body: some View {
 		Text(makeAttributedString(from: text))
+			// an @mention opens the contact in the app, never through iOS (URIHandler.openTappedLink)
+			.environment(\.openURL, OpenURLAction { URIHandler.openTappedLink($0) })
 			.fixedSize(horizontal: false, vertical: true)
 			.multilineTextAlignment(.leading)
 			.lineLimit(nil)

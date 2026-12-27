@@ -33,6 +33,20 @@ class URIHandler {
 	static let shareScheme = "com.acceleratenetworks.mobile.share"
 	private static let sharedExtensionSchemes = [shareScheme, "linphone-message"]
 	
+	/// A tapped link in a message: an @mention (linphone-mention:) opens the contact here, in the app. Handed to iOS,
+	/// it could open another Linphone app, which registers the same scheme. Other links (web, tel:) go to iOS.
+	static func tappedLinkStaysInApp(_ url: URL) -> Bool {
+		guard let scheme = url.scheme?.lowercased() else { return false }
+		return mentionSchemes.contains(scheme)
+	}
+	
+	/// For .environment(\.openURL) on message text
+	static func openTappedLink(_ url: URL) -> OpenURLAction.Result {
+		guard tappedLinkStaysInApp(url) else { return .systemAction }
+		handleURL(url: url)
+		return .handled
+	}
+	
 	/// A link from our share extension (files, or text to start a conversation)
 	static func isSharedExtensionURL(_ url: URL) -> Bool {
 		guard let scheme = url.scheme?.lowercased() else { return false }
@@ -71,7 +85,7 @@ class URIHandler {
 				} else {
 					processReceivedFiles(url: url)
 				}
-			} else if mentionSchemes.contains(scheme) {
+			} else if tappedLinkStaysInApp(url) {
 				openContact(url: url)
 			} else if scheme == SingleSignOnManager.shared.ssoRedirectUri.scheme {
 				continueSSO(url: url)

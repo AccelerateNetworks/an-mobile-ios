@@ -39,4 +39,13 @@ final class ShareSchemeTests: XCTestCase {
 		XCTAssertFalse(URIHandler.isSharedExtensionURL(URL(string: "linphone-config://pbx.example.com/p")!))
 		XCTAssertFalse(URIHandler.isSharedExtensionURL(URL(string: "sip:101@example.com")!))
 	}
+
+	/// A tapped @mention is handled in the app; web and tel: links still go to iOS
+	func testTappedLinks() {
+		XCTAssertTrue(URIHandler.tappedLinkStaysInApp(URL(string: "linphone-mention://sip:101@pbx.example.com")!))
+		XCTAssertTrue(URIHandler.tappedLinkStaysInApp(URL(string: "LINPHONE-MENTION://sip:101@pbx.example.com")!))
+		XCTAssertFalse(URIHandler.tappedLinkStaysInApp(URL(string: "https://example.com/page")!))
+		XCTAssertFalse(URIHandler.tappedLinkStaysInApp(URL(string: "tel:+12065551234")!))
+		XCTAssertFalse(URIHandler.tappedLinkStaysInApp(URL(string: "com.acceleratenetworks.mobile.share://compose?text=x")!))
+	}
 }
