@@ -41,6 +41,7 @@ struct StartConversationFragment: View {
 	@State var operationInProgress: Bool = false
 	/// The group with the typed numbers is being created from this screen (not from the group picker)
 	@State private var groupFromTypedNumbers = false
+	@State private var hasAppeared = false
 	
 	var body: some View {
 		NavigationView {
@@ -383,20 +384,27 @@ struct StartConversationFragment: View {
 				}
 			}
 			.onAppear {
-				if !magicSearch.currentFilter.isEmpty || (self.contactsManager.lastSearch.isEmpty && self.contactsManager.lastSearchSuggestions.isEmpty) {
+				if SharedMainViewModel.shared.shareSearch != nil {
+					// put in the search just below
+				} else if !startConversationViewModel.searchField.isEmpty {
+					// back on this screen (from the group picker, or the app back in front): the list follows the search
+					// the field still shows
+					if magicSearch.currentFilter != startConversationViewModel.searchField {
+						magicSearch.currentFilter = startConversationViewModel.searchField
+						magicSearch.searchForContacts()
+					}
+				} else if !magicSearch.currentFilter.isEmpty || (self.contactsManager.lastSearch.isEmpty && self.contactsManager.lastSearchSuggestions.isEmpty) {
 					magicSearch.currentFilter = ""
 					magicSearch.searchForContacts()
 				}
+				hasAppeared = true
+				// after every onAppear of this pass (ContentView resets the search when this screen appears)
+				DispatchQueue.main.async { applySharedSearch() }
 			}
 			.onReceive(SharedMainViewModel.shared.$shareSearch) { search in
-				// text shared from another app: in the search, after the reset above
-				guard let search else { return }
-				DispatchQueue.main.async {
-					startConversationViewModel.pendingComposerText = SharedMainViewModel.shared.shareBody
-					SharedMainViewModel.shared.shareBody = nil
-					SharedMainViewModel.shared.shareSearch = nil
-					startConversationViewModel.searchField = search
-				}
+				// text shared while this screen is already open
+				guard search != nil, hasAppeared else { return }
+				DispatchQueue.main.async { applySharedSearch() }
 			}
 			.navigationTitle("")
 			.navigationBarHidden(true)
@@ -454,6 +462,22 @@ struct StartConversationFragment: View {
 		}
 		.buttonStyle(.borderless)
 		.accessibilityIdentifier("start_group_with_numbers")
+	}
+	
+	/// Text shared from another app: its number(s) or text in the search, filtered at once, and what goes in the
+	/// message field of the conversation the user picks
+	private func applySharedSearch() {
+		guard let search = SharedMainViewModel.shared.shareSearch else { return }
+		startConversationViewModel.pendingComposerText = SharedMainViewModel.shared.shareBody
+		SharedMainViewModel.shared.shareBody = nil
+		SharedMainViewModel.shared.shareSearch = nil
+		startConversationViewModel.searchField = search
+		// not only through the field's onChange: it does not run when the field already shows this search (the same text
+		// shared again), while the filter was reset when the share arrived
+		startConversationViewModel.groupCreationError = nil
+		magicSearch.currentFilter = search
+		magicSearch.showSearchPending()
+		magicSearch.searchForContacts()
 	}
 	
 	var suggestionsList: some View {

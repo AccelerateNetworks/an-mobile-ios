@@ -100,6 +100,12 @@ final class MagicSearchSingleton: ObservableObject {
 					return
 				}
 			}
+			// The search changed after this one started and the search for it is already asked (every change of the
+			// search asks for one), maybe still waiting for the core queue: these results would show the old list
+			// under the new search
+			if self.activeFilter != self.currentFilter {
+				return
+			}
 			self.needUpdateLastSearchContacts = true
 			
 			var lastSearchFriend: [SearchResult] = []
@@ -429,6 +435,19 @@ final class MagicSearchSingleton: ObservableObject {
 		return !filter.isEmpty && filter.allSatisfy { "0123456789+*#".contains($0) }
 	}
 
+	/// The list shown is for another search and the new one may wait for the core queue (busy for seconds importing a
+	/// large address book at start): empty the list and show the loading indicator until its results. Main thread.
+	func showSearchPending() {
+		isLoading = true
+		contactsManager.typedEntryRejectMessage = nil
+		contactsManager.typedEntryRejectIndex = nil
+		contactsManager.typedEntryNumbers = []
+		contactsManager.lastSearch = []
+		contactsManager.lastSearchSuggestionAddresses = []
+		contactsManager.lastSearchSuggestions = []
+		contactsManager.avatarListModel.removeAll()
+	}
+	
 	func searchForContacts() {
 		let filter = self.currentFilter
 		coreContext.doOnCoreQueue { core in

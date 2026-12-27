@@ -1420,7 +1420,8 @@ struct ContentView: View {
 								
 								text = ""
 								
-								if sharedMainViewModel.indexView != 3 {
+								// not for a shared text: StartConversationFragment puts it in the search
+								if sharedMainViewModel.indexView != 3 && sharedMainViewModel.shareSearch == nil {
 									magicSearch.currentFilter = ""
 									magicSearch.searchForContacts()
 								}
