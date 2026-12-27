@@ -30,6 +30,16 @@
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>CFBundleURLName</key>
+			<string>com.acceleratenetworks.mobile.share</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.acceleratenetworks.mobile.share</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
 			<string>org.linphone.phone</string>
 			<key>CFBundleURLSchemes</key>
 			<array>

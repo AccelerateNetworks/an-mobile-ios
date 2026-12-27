@@ -23,6 +23,10 @@ import UniformTypeIdentifiers
 
 class ShareViewController: SLComposeServiceViewController {
 	
+	/// Registered by our app only (Linphone/Info.plist). Not linphone-message: other Linphone apps register that
+	/// one too, and iOS may then open one of them with what was shared.
+	static let appScheme = "com.acceleratenetworks.mobile.share"
+
 	var remainingSlots = 12
     var fileURLs: [URL] = []
     /// Text and links (web pages, tel:, sms:) shared without any file: the app opens New conversation with them
@@ -151,13 +155,13 @@ class ShareViewController: SLComposeServiceViewController {
 		let urlStrings = fileURLs.map { $0.path }
 		let joinedURLs = urlStrings.joined(separator: ",")
 
-		openParentApp(url: URL(string: "linphone-message://\(joinedURLs)"))
+		openParentApp(url: URL(string: "\(Self.appScheme)://\(joinedURLs)"))
 	}
 
 	/// The app opens New conversation with the number(s) of the text in the search: it starts nothing by itself
 	func openParentApp(withText text: String) {
 		var components = URLComponents()
-		components.scheme = "linphone-message"
+		components.scheme = Self.appScheme
 		components.host = "compose"
 		components.queryItems = [URLQueryItem(name: "text", value: String(text.prefix(4000)))]
 		openParentApp(url: components.url)

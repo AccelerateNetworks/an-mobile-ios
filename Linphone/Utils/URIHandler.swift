@@ -28,7 +28,16 @@ class URIHandler {
 	private static let callSchemes = ["sip", "sip-linphone", "linphone-sip", "tel", "callto"]
 	private static let secureCallSchemes = ["sips", "sips-linphone", "linphone-sips"]
 	private static let configurationSchemes = ["linphone-config"]
-	private static let sharedExtensionSchemes = ["linphone-message"]
+	/// Our share extension opens the app with shareScheme. linphone-message is still taken from older builds, but
+	/// other Linphone apps register it too, so iOS may hand it to one of them instead.
+	static let shareScheme = "com.acceleratenetworks.mobile.share"
+	private static let sharedExtensionSchemes = [shareScheme, "linphone-message"]
+	
+	/// A link from our share extension (files, or text to start a conversation)
+	static func isSharedExtensionURL(_ url: URL) -> Bool {
+		guard let scheme = url.scheme?.lowercased() else { return false }
+		return sharedExtensionSchemes.contains(scheme)
+	}
 	private static let mentionSchemes = ["linphone-mention"]
 
 	private static var uriHandlerCoreDelegate: CoreDelegateStub?
@@ -56,7 +65,7 @@ class URIHandler {
 				initiateCall(url: url, withScheme: "sip")
 			} else if configurationSchemes.contains(scheme.lowercased()) {
 				initiateConfiguration(url: url)
-			} else if sharedExtensionSchemes.contains(scheme) {
+			} else if isSharedExtensionURL(url) {
 				if url.host == shareComposeHost {
 					processSharedText(url: url)
 				} else {
@@ -124,7 +133,7 @@ class URIHandler {
 		}
 	}
 	
-	/// linphone-message://compose?text=...: text or a link shared from another app (share extension)
+	/// com.acceleratenetworks.mobile.share://compose?text=...: text or a link shared from another app (share extension)
 	static let shareComposeHost = "compose"
 
 	/// Opens New conversation with the number(s) of the shared text in the search, or the text itself. It never
