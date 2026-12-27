@@ -96,6 +96,8 @@ struct ConversationFragment: View {
 	@State var messageText: String = ""
 	/// The message field was filled by the app (text shared from another app), not typed: no typing notice for it
 	@State private var messageTextPrefilled = false
+	/// The message right after a mention was put in it, until the next keystroke (a space typed then is not doubled)
+	@State private var mentionInserted: String?
 	
 	@State private var chosen: String?
  	@State private var showPicker = false
@@ -1114,7 +1116,8 @@ struct ConversationFragment: View {
 										ForEach(filteredParticipants, id: \.id) { participant in
 											Button {
 												messageText = String(messageText.dropLast(mentionQuery.count))
-												messageText.append((LinphoneUtils.stripSipScheme(participant.address).split(separator: "@").first ?? "") + " ")
+												messageText.append(MentionText.insertion(address: participant.address) + " ")
+												mentionInserted = messageText
 											} label: {
 												HStack {
 													Avatar(contactAvatarModel: participant, avatarSize: 40)
@@ -1186,6 +1189,13 @@ struct ConversationFragment: View {
 											.focused($isMessageTextFocused)
 											.padding(.vertical, 5)
 											.onChange(of: messageText) { text in
+												if let inserted = mentionInserted, text != inserted {
+													mentionInserted = nil
+													if let absorbed = MentionText.absorbingSpace(after: inserted, typed: text) {
+														messageText = absorbed
+														return
+													}
+												}
 												self.updateMentionState(from: text)
 												if messageTextPrefilled {
 													messageTextPrefilled = false

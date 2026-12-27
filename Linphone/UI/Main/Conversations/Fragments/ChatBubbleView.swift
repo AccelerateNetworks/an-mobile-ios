@@ -1006,8 +1006,20 @@ struct DynamicLinkText: View {
 	private func makeAttributedString(from text: String) -> AttributedString {
 		var result = AttributedString()
 		var currentWord = ""
+		// a phone number member is mentioned as "@(206) 858-9310", spaces included, so it is looked for before
+		// the text is cut into words
+		let participantAddresses = text.contains("@(") ? participantConversationModel.map { $0.address } : []
 		
-		for char in text {
+		var position = text.startIndex
+		while position < text.endIndex {
+			let char = text[position]
+			if currentWord.isEmpty, char == "@", !participantAddresses.isEmpty,
+			   let found = MentionText.formattedNumberMention(at: text[position...], addresses: participantAddresses),
+			   found.index < participantConversationModel.count {
+				appendMention(of: participantConversationModel[found.index], to: &result)
+				position = text.index(position, offsetBy: found.length)
+				continue
+			}
 			if char == " " || char == "\n" {
 				appendWord(currentWord, to: &result)
 				result.append(AttributedString(String(char)))
@@ -1015,6 +1027,7 @@ struct DynamicLinkText: View {
 			} else {
 				currentWord.append(char)
 			}
+			position = text.index(after: position)
 		}
 		
 		appendWord(currentWord, to: &result)
@@ -1048,13 +1061,9 @@ struct DynamicLinkText: View {
 		   let participant = participantConversationModel.first(
 				where: { (LinphoneUtils.stripSipScheme($0.address).split(separator: "@").first ?? "") == word.dropFirst() }
 		   ),
-		   let mentionURL = URL(string: "linphone-mention://\(participant.address)")
+		   URL(string: "linphone-mention://\(participant.address)") != nil
 		{
-			var mention = AttributedString("@" + participant.name)
-			mention.link = mentionURL
-			mention.foregroundColor = Color.orangeMain500
-			mention.font = .system(size: 14)
-			result.append(mention)
+			appendMention(of: participant, to: &result)
 			return
 		}
 		
@@ -1062,6 +1071,18 @@ struct DynamicLinkText: View {
 		var normal = AttributedString(word)
 		normal.foregroundColor = Color.grayMain2c700
 		result.append(normal)
+	}
+	
+	private func appendMention(of participant: ContactAvatarModel, to result: inout AttributedString) {
+		guard let mentionURL = URL(string: "linphone-mention://\(participant.address)") else {
+			result.append(AttributedString("@" + participant.name))
+			return
+		}
+		var mention = AttributedString("@" + participant.name)
+		mention.link = mentionURL
+		mention.foregroundColor = Color.orangeMain500
+		mention.font = .system(size: 14)
+		result.append(mention)
 	}
 	
 	// MARK: - Highlight global

@@ -379,6 +379,37 @@ enum MentionText {
 		return user.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? user
 	}
 
+	/// What a picked participant becomes in the message, after the "@". App users keep their user part, the usual
+	/// form that every client links. A US/Canada number becomes "(206) 858-9310": in a texting group the carrier
+	/// recipients read the message as it is, and a raw "12068589310" reads as noise.
+	static func insertion(address: String) -> String {
+		let user = userPart(address)
+		let shown = PhoneNumberDisplayFormatter.formatForDisplay(user)
+		return shown != user && shown.hasPrefix("(") ? shown : user
+	}
+
+	/// A mention of a phone number member at the start of `text`, in the form `insertion` writes ("@(206) 858-9310",
+	/// not followed by a digit): the index of that member in `addresses` and the mention's length in characters.
+	/// Mentions of app users ("@alice", "@12068589310") are single words and are found word by word instead.
+	static func formattedNumberMention(at text: Substring, addresses: [String]) -> (index: Int, length: Int)? {
+		guard text.first == "@" else { return nil }
+		for (index, address) in addresses.enumerated() {
+			let shown = insertion(address: address)
+			guard shown.hasPrefix("(") else { continue }
+			let token = "@" + shown
+			guard text.hasPrefix(token) else { continue }
+			if let next = text.dropFirst(token.count).first, next.isNumber { continue }
+			return (index, token.count)
+		}
+		return nil
+	}
+
+	/// The message after a keystroke that follows a mention just put in it (`inserted`, which ends with a space):
+	/// a space typed there is not doubled. Nil when the keystroke stays as typed.
+	static func absorbingSpace(after inserted: String, typed text: String) -> String? {
+		return inserted.hasSuffix(" ") && text == inserted + " " ? inserted : nil
+	}
+
 	/// The participants the mention picker offers: never our own account, nor any other participant with our own
 	/// user part, whatever its domain (the texting bridge's web device of our extension is one).
 	static func pickable<T>(_ participants: [T], address: (T) -> String, ownAddresses: [String]) -> [T] {

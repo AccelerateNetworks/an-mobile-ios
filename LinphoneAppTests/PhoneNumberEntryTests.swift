@@ -275,6 +275,42 @@ final class MentionTextTests: XCTestCase {
 		XCTAssertEqual(MentionText.userPart("bob"), "bob")
 	}
 
+	func testInsertionFormatsPhoneNumbersOnly() {
+		XCTAssertEqual(MentionText.insertion(address: "sip:12068589310@pbx.example.com"), "(206) 858-9310")
+		XCTAssertEqual(MentionText.insertion(address: "sip:+12068589310@pbx.example.com"), "(206) 858-9310")
+		XCTAssertEqual(MentionText.insertion(address: "sip:2068589310@pbx.example.com"), "(206) 858-9310")
+		XCTAssertEqual(MentionText.insertion(address: "sip:alice@pbx.example.com"), "alice")
+		XCTAssertEqual(MentionText.insertion(address: "sip:9998@pbx.example.com"), "9998")
+		XCTAssertEqual(MentionText.insertion(address: "sip:+447911123456@pbx.example.com"), "+447911123456")
+	}
+
+	func testFormattedNumberMentionFound() {
+		let members = ["sip:alice@pbx.example.com", "sip:12068589310@pbx.example.com", "sip:14255559876@pbx.example.com"]
+		let text = "@(206) 858-9310 MEN175 see you"
+		let found = MentionText.formattedNumberMention(at: text[...], addresses: members)
+		XCTAssertEqual(found?.index, 1)
+		XCTAssertEqual(found?.length, "@(206) 858-9310".count)
+		XCTAssertEqual(MentionText.formattedNumberMention(at: "@(425) 555-9876"[...], addresses: members)?.index, 2)
+	}
+
+	func testFormattedNumberMentionNotFound() {
+		let members = ["sip:12068589310@pbx.example.com", "sip:alice@pbx.example.com"]
+		// another number, a longer number, plain text, an app user's mention (found word by word)
+		for text in ["@(206) 858-9311 hi", "@(206) 858-93101", "(206) 858-9310", "@alice hi", "@12068589310 hi"] {
+			XCTAssertNil(MentionText.formattedNumberMention(at: text[...], addresses: members), text)
+		}
+	}
+
+	func testTypedSpaceAfterMentionIsNotDoubled() {
+		let inserted = "Hi @(206) 858-9310 "
+		XCTAssertEqual(MentionText.absorbingSpace(after: inserted, typed: inserted + " "), inserted)
+		XCTAssertNil(MentionText.absorbingSpace(after: inserted, typed: inserted + "M"))
+		XCTAssertNil(MentionText.absorbingSpace(after: inserted, typed: "Hi @(206) 858-9310"))
+		// the message a mention plus one typed word makes, as a carrier recipient reads it
+		XCTAssertEqual("@" + MentionText.insertion(address: "sip:12068589310@pbx.example.com") + " " + "MEN175",
+					   "@(206) 858-9310 MEN175")
+	}
+
 	func testPickerHidesOwnAccountAndOwnExtensionOnOtherDomains() {
 		let members = ["sip:12068589310@pbx.example.com", "sip:9998@pbx.example.com", "sip:9998@bridge.example.net",
 					   "sip:alice@pbx.example.com", "sip:19998@pbx.example.com"]
