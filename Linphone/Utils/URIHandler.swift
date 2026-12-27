@@ -57,7 +57,11 @@ class URIHandler {
 			} else if configurationSchemes.contains(scheme.lowercased()) {
 				initiateConfiguration(url: url)
 			} else if sharedExtensionSchemes.contains(scheme) {
-				processReceivedFiles(url: url)
+				if url.host == shareComposeHost {
+					processSharedText(url: url)
+				} else {
+					processReceivedFiles(url: url)
+				}
 			} else if mentionSchemes.contains(scheme) {
 				openContact(url: url)
 			} else if scheme == SingleSignOnManager.shared.ssoRedirectUri.scheme {
@@ -120,6 +124,22 @@ class URIHandler {
 		}
 	}
 	
+	/// linphone-message://compose?text=...: text or a link shared from another app (share extension)
+	static let shareComposeHost = "compose"
+
+	/// Opens New conversation with the number(s) of the shared text in the search, or the text itself. It never
+	/// creates a conversation or sends anything: the user picks the conversation.
+	private static func processSharedText(url: URL) {
+		let text = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "text" })?.value ?? ""
+		let compose = SharedText.compose(text)
+		Log.info("[URIHandler] shared text: \(text.count) characters, search of \(compose.search.count), body: \(compose.body != nil)")
+		DispatchQueue.main.async {
+			SharedMainViewModel.shared.displayedConversation = nil
+			SharedMainViewModel.shared.shareBody = compose.body
+			SharedMainViewModel.shared.shareSearch = compose.search
+		}
+	}
+
 	private static func processReceivedFiles(url: URL) {
 		Log.info("[URIHandler] processing received files from URL: \(url.path)")
 		

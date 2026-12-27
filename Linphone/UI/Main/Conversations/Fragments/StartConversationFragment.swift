@@ -388,6 +388,16 @@ struct StartConversationFragment: View {
 					magicSearch.searchForContacts()
 				}
 			}
+			.onReceive(SharedMainViewModel.shared.$shareSearch) { search in
+				// text shared from another app: in the search, after the reset above
+				guard let search else { return }
+				DispatchQueue.main.async {
+					startConversationViewModel.pendingComposerText = SharedMainViewModel.shared.shareBody
+					SharedMainViewModel.shared.shareBody = nil
+					SharedMainViewModel.shared.shareSearch = nil
+					startConversationViewModel.searchField = search
+				}
+			}
 			.navigationTitle("")
 			.navigationBarHidden(true)
 		}

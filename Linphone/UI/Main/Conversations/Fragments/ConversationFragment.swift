@@ -94,6 +94,8 @@ struct ConversationFragment: View {
 	
 	@State var searchText: String = ""
 	@State var messageText: String = ""
+	/// The message field was filled by the app (shared sms: body), not typed: no typing notice for it
+	@State private var messageTextPrefilled = false
 	
 	@State private var chosen: String?
  	@State private var showPicker = false
@@ -307,6 +309,13 @@ struct ConversationFragment: View {
 				}
 				
 				SharedMainViewModel.shared.fileUrlsToShare.removeAll()
+			}
+			
+			// the body of an sms: link shared from another app, now that the user picked this conversation: not sent
+			if let prefill = SharedMainViewModel.shared.composerPrefill {
+				SharedMainViewModel.shared.composerPrefill = nil
+				messageTextPrefilled = true
+				messageText = prefill
 			}
 		}
 	}
@@ -1174,7 +1183,11 @@ struct ConversationFragment: View {
 											.padding(.vertical, 5)
 											.onChange(of: messageText) { text in
 												self.updateMentionState(from: text)
-												conversationViewModel.compose(stop: text.isEmpty)
+												if messageTextPrefilled {
+													messageTextPrefilled = false
+												} else {
+													conversationViewModel.compose(stop: text.isEmpty)
+												}
 											}
 									} else {
 										ZStack(alignment: .leading) {
@@ -1185,7 +1198,11 @@ struct ConversationFragment: View {
 												.default_text_style(styleSize: 15)
 												.focused($isMessageTextFocused)
 												.onChange(of: messageText) { text in
-													conversationViewModel.compose(stop: text.isEmpty)
+													if messageTextPrefilled {
+														messageTextPrefilled = false
+													} else {
+														conversationViewModel.compose(stop: text.isEmpty)
+													}
 												}
 											
 											if messageText.isEmpty {

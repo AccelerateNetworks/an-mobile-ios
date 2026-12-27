@@ -53,6 +53,12 @@ class SharedMainViewModel: ObservableObject {
 	@Published var dialPlansShortLabelList: [String] = []
 	
 	@Published var fileUrlsToShare: [String] = []
+	/// Text shared from another app (SharedText): opens New conversation with this search. Main thread.
+	@Published var shareSearch: String?
+	/// The sms: body of that share, for the message field of the conversation the user picks. Main thread.
+	var shareBody: String?
+	/// Put in the message field of the next conversation opened, once the user picked it. Main thread.
+	var composerPrefill: String?
 	@Published var waitingMessageCount: Int = 0
 	/// Provisioning gave this device the voicemail list (VoicemailService)
 	@Published var voicemailApiConfigured: Bool = false

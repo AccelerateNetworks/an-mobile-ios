@@ -33,6 +33,9 @@ class StartConversationViewModel: ObservableObject {
 	var domain: String = ""
 	
 	@Published var messageText: String = ""
+	/// The body of an sms: link shared from another app: goes in the message field of the conversation the user
+	/// picks here, once it is open (kept for another try when it could not be created). Main thread.
+	var pendingComposerText: String?
 	
 	@Published var participants: [SelectedAddressModel] = []
 	
@@ -43,7 +46,11 @@ class StartConversationViewModel: ObservableObject {
 	/// The group room being created (core queue only)
 	private var pendingGroupRoom: ChatRoom?
 	@Published var operationOneToOneInProgress: Bool = false
-	@Published var displayedConversation: ConversationModel?
+	@Published var displayedConversation: ConversationModel? {
+		didSet {
+			if displayedConversation != nil { takePendingComposerText() }
+		}
+	}
 	
 	
 	private var chatRoomDelegate: ChatRoomDelegate?
@@ -176,6 +183,14 @@ class StartConversationViewModel: ObservableObject {
 		}
 	}
 	
+	/// The conversation the user picked is open: the shared sms: body goes in its message field. Main thread.
+	private func takePendingComposerText() {
+		if let text = pendingComposerText {
+			SharedMainViewModel.shared.composerPrefill = text
+			pendingComposerText = nil
+		}
+	}
+
 	func createOneToOneChatRoomWith(remote: Address) {
 		CoreContext.shared.doOnCoreQueue { core in
 			let account = core.defaultAccount

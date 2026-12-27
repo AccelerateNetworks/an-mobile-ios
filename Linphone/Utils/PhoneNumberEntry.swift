@@ -283,3 +283,47 @@ enum GroupTitle {
 		return shown.map { PhoneNumberEntry.display($0) }.joined(separator: ", ")
 	}
 }
+
+/// Text or a link shared to the app from another app: what goes in the New conversation search, and the body of an
+/// sms: link, which goes in the message field only once the user has picked the conversation. Nothing is sent.
+enum SharedText {
+	/// The longest text put in the search
+	static let maxSearchLength = 300
+
+	struct Compose: Equatable {
+		var search: String
+		var body: String?
+	}
+
+	private static let messageLink = try! NSRegularExpression(pattern: "(?i)\\b(?:sms|smsto|mms|mmsto):[^\\s]+")
+	private static let webLink = try! NSRegularExpression(pattern: "(?i)\\b(?:https?|ftp)://[^\\s]+")
+
+	static func compose(_ raw: String) -> Compose {
+		var text = String(raw.prefix(4000))
+		var body: String?
+		// sms:+12065551234?body=..., sms:12065551234&body=... (iOS): the body is not where numbers are looked for
+		let range = NSRange(text.startIndex..., in: text)
+		for match in messageLink.matches(in: text, range: range).reversed() {
+			guard let r = Range(match.range, in: text) else { continue }
+			let link = String(text[r])
+			guard let split = link.firstIndex(where: { $0 == "?" || $0 == "&" }) else { continue }
+			let query = link[link.index(after: split)...]
+			for pair in query.split(separator: "&") where pair.lowercased().hasPrefix("body=") {
+				let value = String(pair.dropFirst(5))
+				let decoded = (value.removingPercentEncoding ?? value).trimmingCharacters(in: .whitespacesAndNewlines)
+				if body == nil, !decoded.isEmpty { body = decoded }
+			}
+			text.replaceSubrange(r, with: String(link[..<split]))
+		}
+		// digits in a web link (a page id, a date) are not phone numbers
+		let withoutLinks = webLink.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
+		if case .numbers(let numbers) = PhoneNumberEntry.parse(withoutLinks) {
+			return Compose(search: numbers.map { PhoneNumberEntry.display($0) }.joined(separator: ", "), body: body)
+		}
+		let flat = text.components(separatedBy: .newlines)
+			.map { $0.trimmingCharacters(in: .whitespaces) }
+			.filter { !$0.isEmpty }
+			.joined(separator: " ")
+		return Compose(search: String(flat.prefix(maxSearchLength)), body: body)
+	}
+}

@@ -25,6 +25,9 @@ class ShareViewController: SLComposeServiceViewController {
 	
 	var remainingSlots = 12
     var fileURLs: [URL] = []
+    /// Text and links (web pages, tel:, sms:) shared without any file: the app opens New conversation with them
+    var sharedTexts: [String] = []
+    private let textsLock = NSLock()
 
 	override func isContentValid() -> Bool {
 		return true
@@ -45,13 +48,39 @@ class ShareViewController: SLComposeServiceViewController {
         let dispatchGroup = DispatchGroup()
 
         for item in extensionItems {
+            if item.attachments?.isEmpty ?? true, let text = item.attributedContentText?.string, !text.isEmpty {
+                // text with no attachment at all
+                sharedTexts.append(text)
+            }
             if let attachments = item.attachments {
                 for provider in attachments {
                     guard remainingSlots > 0 else { break }
                     remainingSlots -= 1
                     dispatchGroup.enter()
 
-                    if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                    if !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+                        && !provider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+                        && (provider.hasItemConformingToTypeIdentifier(UTType.url.identifier)
+                            || provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)) {
+                        // A link (web page, tel:, sms:) or plain text, not a file
+                        let type = provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) ? UTType.url : UTType.plainText
+                        provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, _ in
+                            defer { dispatchGroup.leave() }
+                            var text: String?
+                            if let url = item as? URL {
+                                text = url.absoluteString
+                            } else if let string = item as? String {
+                                text = string
+                            } else if let data = item as? Data {
+                                text = String(data: data, encoding: .utf8)
+                            }
+                            if let text, !text.isEmpty {
+                                self.textsLock.lock()
+                                self.sharedTexts.append(text)
+                                self.textsLock.unlock()
+                            }
+                        }
+                    } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                         // Image / screenshot
                         provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { item, error in
                             defer { dispatchGroup.leave() }
@@ -79,6 +108,8 @@ class ShareViewController: SLComposeServiceViewController {
         dispatchGroup.notify(queue: .main) {
             if !self.fileURLs.isEmpty {
                 self.openParentApp(with: self.fileURLs)
+            } else if !self.sharedTexts.isEmpty {
+                self.openParentApp(withText: self.sharedTexts.joined(separator: "\n"))
             } else {
                 self.extensionContext?.completeRequest(returningItems: [], completionHandler: nil)
                 print("No valid files to send.")
@@ -120,8 +151,20 @@ class ShareViewController: SLComposeServiceViewController {
 		let urlStrings = fileURLs.map { $0.path }
 		let joinedURLs = urlStrings.joined(separator: ",")
 
-		let urlScheme = "linphone-message://\(joinedURLs)"
-		if let url = URL(string: urlScheme) {
+		openParentApp(url: URL(string: "linphone-message://\(joinedURLs)"))
+	}
+
+	/// The app opens New conversation with the number(s) of the text in the search: it starts nothing by itself
+	func openParentApp(withText text: String) {
+		var components = URLComponents()
+		components.scheme = "linphone-message"
+		components.host = "compose"
+		components.queryItems = [URLQueryItem(name: "text", value: String(text.prefix(4000)))]
+		openParentApp(url: components.url)
+	}
+
+	private func openParentApp(url: URL?) {
+		if let url {
 			var responder: UIResponder? = self
 			while responder != nil {
 				if let application = responder as? UIApplication {

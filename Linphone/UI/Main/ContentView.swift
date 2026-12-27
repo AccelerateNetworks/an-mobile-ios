@@ -2099,6 +2099,20 @@ struct ContentView: View {
                     }
 				}
 			}
+			.onReceive(sharedMainViewModel.$shareSearch) { search in
+				// text shared from another app: New conversation, where StartConversationFragment takes the search
+				guard search != nil else { return }
+				if sharedMainViewModel.disableChatFeature {
+					sharedMainViewModel.shareSearch = nil
+					sharedMainViewModel.shareBody = nil
+					return
+				}
+				resetFilter()
+				sharedMainViewModel.changeIndexView(indexViewInt: 2)
+				withAnimation {
+					isShowStartConversationFragment = true
+				}
+			}
 			.onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("ContactLoaded"))) { _ in
 				callViewModel.resetCallView()
 				

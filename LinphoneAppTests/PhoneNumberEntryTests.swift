@@ -184,3 +184,36 @@ final class PhoneReadNoticesDatabaseTests: XCTestCase {
 		XCTAssertEqual(owed, [100: 0, 101: 0, 102: 2, 200: 2, 300: 2, 400: 2])
 	}
 }
+
+/// Text shared from another app: the search of New conversation, and an sms: body kept for the message field.
+final class SharedTextTests: XCTestCase {
+
+	func testNumbers() {
+		XCTAssertEqual(SharedText.compose("call Dan (206) 715-5700 thx"), .init(search: "(206) 715-5700", body: nil))
+		XCTAssertEqual(SharedText.compose("(206) 555-1234 and 425.555.9876"),
+					   .init(search: "(206) 555-1234, (425) 555-9876", body: nil))
+		XCTAssertEqual(SharedText.compose("tel:+1-206-555-1234"), .init(search: "(206) 555-1234", body: nil))
+	}
+
+	func testSmsBody() {
+		XCTAssertEqual(SharedText.compose("sms:+12065551234?body=Running%20late"),
+					   .init(search: "(206) 555-1234", body: "Running late"))
+		XCTAssertEqual(SharedText.compose("sms:12065551234&body=Hi%2C%20there"),
+					   .init(search: "(206) 555-1234", body: "Hi, there"))
+		// numbers in the body are not recipients
+		XCTAssertEqual(SharedText.compose("Text sms:+12065551234?body=Call%20425-555-9876 please"),
+					   .init(search: "(206) 555-1234", body: "Call 425-555-9876"))
+		XCTAssertEqual(SharedText.compose("sms:+12065551234,+14255559876"),
+					   .init(search: "(206) 555-1234, (425) 555-9876", body: nil))
+	}
+
+	func testNoNumber() {
+		XCTAssertEqual(SharedText.compose("lunch at noon"), .init(search: "lunch at noon", body: nil))
+		XCTAssertEqual(SharedText.compose("Line one\n\nline two "), .init(search: "Line one line two", body: nil))
+		XCTAssertEqual(SharedText.compose("555-1234"), .init(search: "555-1234", body: nil))
+		XCTAssertEqual(SharedText.compose("https://example.com/page").search, "https://example.com/page")
+		XCTAssertEqual(SharedText.compose("https://example.com/item/2065551234").search, "https://example.com/item/2065551234")
+		XCTAssertEqual(SharedText.compose("Shop (206) 555-1234 https://example.com/2026/12/26/4255559876").search, "(206) 555-1234")
+		XCTAssertEqual(SharedText.compose(String(repeating: "a", count: 1000)).search.count, SharedText.maxSearchLength)
+	}
+}
