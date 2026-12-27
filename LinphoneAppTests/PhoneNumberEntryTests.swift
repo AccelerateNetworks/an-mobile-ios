@@ -329,3 +329,15 @@ final class MentionTextTests: XCTestCase {
 					   ["sip:alice@pbx.example.com"])
 	}
 }
+
+final class ContactSectionLetterTests: XCTestCase {
+
+	func testLettersStartSectionsOnly() {
+		let names = ["alex Contact000", "Ann", "Émile", "eve", "Zoe", "", "1 Main St"]
+		XCTAssertEqual(ContactsManager.sectionLetters(names: names), ["A", "", "E", "", "Z", "", "1"])
+	}
+
+	func testEmptyList() {
+		XCTAssertEqual(ContactsManager.sectionLetters(names: []), [])
+	}
+}

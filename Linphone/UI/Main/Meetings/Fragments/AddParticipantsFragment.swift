@@ -176,99 +176,76 @@ struct AddParticipantsFragment: View {
 				
 				ZStack {
 					ScrollView {
-						ForEach(0..<contactsManager.avatarListModel.count, id: \.self) { index in
-							HStack {
+						// lazy: with thousands of contacts building every row at once froze the screen for 20-30 s
+						LazyVStack {
+							let selected = SelectedParticipants(addParticipantsViewModel.participantsToAdd)
+							let sectionLetters = contactsManager.avatarSectionLetters
+							ForEach(Array(contactsManager.avatarListModel.enumerated()), id: \.element.id) { index, model in
 								HStack {
-									if index == 0
-										|| contactsManager.avatarListModel[index].name.lowercased().folding(
-											options: .diacriticInsensitive,
-											locale: .current
-										).first
-										!= contactsManager.avatarListModel[index-1].name.lowercased().folding(
-											options: .diacriticInsensitive,
-											locale: .current
-										).first {
-										Text(
-											String(
-												(contactsManager.avatarListModel[index].name.uppercased().folding(
-													options: .diacriticInsensitive,
-													locale: .current
-												).first)!))
-										.contact_text_style_500(styleSize: 20)
-										.frame(width: 18)
-										.padding(.leading, 5)
-										.padding(.trailing, 5)
-									} else {
-										Text("")
+									HStack {
+										Text(index < sectionLetters.count ? sectionLetters[index] : "")
 											.contact_text_style_500(styleSize: 20)
 											.frame(width: 18)
 											.padding(.leading, 5)
 											.padding(.trailing, 5)
-									}
-									
-									Avatar(contactAvatarModel: contactsManager.avatarListModel[index], avatarSize: 50)
-									
-									Text(contactsManager.avatarListModel[index].name)
-										.default_text_style(styleSize: 16)
-										.frame(maxWidth: .infinity, alignment: .leading)
-										.foregroundStyle(Color.orangeMain500)
-									
-									if addParticipantsViewModel.participantsToAdd.contains(where: {
-										$0.address.asStringUriOnly() == contactsManager.avatarListModel[index].address
-										|| $0.avatarModel.address == contactsManager.avatarListModel[index].address
-										|| phoneListsEqual(
-											$0.avatarModel.phoneNumbersWithLabel,
-											contactsManager.avatarListModel[index].phoneNumbersWithLabel
-										)
-									}) {
-										Image("check")
-											.renderingMode(.template)
-											.resizable()
+										
+										Avatar(contactAvatarModel: model, avatarSize: 50)
+										
+										Text(model.name)
+											.default_text_style(styleSize: 16)
+											.frame(maxWidth: .infinity, alignment: .leading)
 											.foregroundStyle(Color.orangeMain500)
-											.frame(width: 25, height: 25)
-											.padding(.horizontal)
-									}
-								}
-							}
-							.background(.white)
-							.onTapGesture {
-								CoreContext.shared.doOnCoreQueue { core in
-									self.contactAvatarModel = contactsManager.avatarListModel[index]
-									if let contactAvatarModelTmp = self.contactAvatarModel {
-										if contactAvatarModelTmp.addresses.count == 1 && contactAvatarModelTmp.phoneNumbersWithLabel.isEmpty {
-											if let firstAddress = contactAvatarModelTmp.addresses.first, let addr = try? Factory.Instance.createAddress(addr: firstAddress) {
-												addParticipantsViewModel.selectParticipant(addr: addr)
-											}
-										} else if contactAvatarModelTmp.addresses.isEmpty && contactAvatarModelTmp.phoneNumbersWithLabel.count == 1 {
-											if let address = LinphoneUtils.interpretUrl(core: core, url: contactAvatarModelTmp.phoneNumbersWithLabel.first?.phoneNumber ?? "") {
-												addParticipantsViewModel.selectParticipant(addr: address)
-											}
-										} else if !contactAvatarModelTmp.addresses.isEmpty || !contactAvatarModelTmp.phoneNumbersWithLabel.isEmpty {
-											DispatchQueue.main.async {
-											isShowSipAddressesPopup = true
-										}
+										
+										if selected.contains(address: model.address, phoneNumbers: model.phoneNumbersWithLabel) {
+											Image("check")
+												.renderingMode(.template)
+												.resizable()
+												.foregroundStyle(Color.orangeMain500)
+												.frame(width: 25, height: 25)
+												.padding(.horizontal)
 										}
 									}
 								}
+								.background(.white)
+								.onTapGesture {
+									CoreContext.shared.doOnCoreQueue { core in
+										self.contactAvatarModel = model
+										if let contactAvatarModelTmp = self.contactAvatarModel {
+											if contactAvatarModelTmp.addresses.count == 1 && contactAvatarModelTmp.phoneNumbersWithLabel.isEmpty {
+												if let firstAddress = contactAvatarModelTmp.addresses.first, let addr = try? Factory.Instance.createAddress(addr: firstAddress) {
+													addParticipantsViewModel.selectParticipant(addr: addr)
+												}
+											} else if contactAvatarModelTmp.addresses.isEmpty && contactAvatarModelTmp.phoneNumbersWithLabel.count == 1 {
+												if let address = LinphoneUtils.interpretUrl(core: core, url: contactAvatarModelTmp.phoneNumbersWithLabel.first?.phoneNumber ?? "") {
+													addParticipantsViewModel.selectParticipant(addr: address)
+												}
+											} else if !contactAvatarModelTmp.addresses.isEmpty || !contactAvatarModelTmp.phoneNumbersWithLabel.isEmpty {
+												DispatchQueue.main.async {
+													isShowSipAddressesPopup = true
+												}
+											}
+										}
+									}
+								}
+								.buttonStyle(.borderless)
+								.listRowSeparator(.hidden)
 							}
-							.buttonStyle(.borderless)
-							.listRowSeparator(.hidden)
-						}
-						
-						HStack(alignment: .center) {
-							Text("generic_address_picker_suggestions_list_title")
-								.default_text_style_800(styleSize: 16)
 							
-							Spacer()
+							HStack(alignment: .center) {
+								Text("generic_address_picker_suggestions_list_title")
+									.default_text_style_800(styleSize: 16)
+								
+								Spacer()
+							}
+							.padding(.vertical, 10)
+							.padding(.horizontal, 16)
+							
+							if textingEntry, let message = contactsManager.typedEntryRejectMessage {
+								TypedEntryHintView(message: message)
+							}
+							
+							suggestionsList
 						}
-						.padding(.vertical, 10)
-						.padding(.horizontal, 16)
-						
-						if textingEntry, let message = contactsManager.typedEntryRejectMessage {
-							TypedEntryHintView(message: message)
-						}
-						
-						suggestionsList
 					}
 					
 					if magicSearch.isLoading {
@@ -481,17 +458,24 @@ struct AddParticipantsFragment: View {
 		}
 	}
 	
-	func phoneListsEqual(
-		_ lhs: [(label: String, phoneNumber: String)],
-		_ rhs: [(label: String, phoneNumber: String)]
-	) -> Bool {
-		guard !lhs.isEmpty && !rhs.isEmpty else {
-			return false
+	/// The participants picked so far, for the check mark of each row: a set lookup per row, not a scan of the picked
+	/// participants (with a phone list comparison each) per row. Same rule as before: the row's address is a picked
+	/// participant's address or its contact's address, or the row's phone list equals a picked contact's.
+	struct SelectedParticipants {
+		private let addresses: Set<String>
+		private let phoneLists: Set<String>
+		
+		init(_ participants: [SelectedAddressModel]) {
+			addresses = Set(participants.flatMap { [$0.address.asStringUriOnly(), $0.avatarModel.address] })
+			phoneLists = Set(participants.map { $0.avatarModel.phoneNumbersWithLabel }.filter { !$0.isEmpty }.map(SelectedParticipants.key))
 		}
 		
-		return lhs.count == rhs.count &&
-		zip(lhs, rhs).allSatisfy { l, r in
-			l.label == r.label && l.phoneNumber == r.phoneNumber
+		func contains(address: String, phoneNumbers: [(label: String, phoneNumber: String)]) -> Bool {
+			return addresses.contains(address) || (!phoneNumbers.isEmpty && phoneLists.contains(SelectedParticipants.key(phoneNumbers)))
+		}
+		
+		private static func key(_ phoneNumbers: [(label: String, phoneNumber: String)]) -> String {
+			return phoneNumbers.map { $0.label + "\u{1}" + $0.phoneNumber }.joined(separator: "\u{2}")
 		}
 	}
 }

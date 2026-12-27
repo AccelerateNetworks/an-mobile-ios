@@ -70,7 +70,30 @@ final class ContactsManager: ObservableObject {
 		didSet {
 			setupSubscriptions()
 			rebuildAvatarIndex()
+			avatarSectionLetters = ContactsManager.sectionLetters(names: avatarListModel.map { $0.name })
 		}
+	}
+	
+	/// For each row of avatarListModel, the letter that starts its section ("" inside a section), worked out once
+	/// per list update and not by every row (lists of thousands of contacts)
+	private(set) var avatarSectionLetters: [String] = []
+	
+	/// The section letter of each name in a sorted list: the first letter, case and accents folded, when it differs
+	/// from the previous name's, else "".
+	static func sectionLetters(names: [String]) -> [String] {
+		var letters: [String] = []
+		letters.reserveCapacity(names.count)
+		var previous: Character??
+		for name in names {
+			let first = name.lowercased().folding(options: .diacriticInsensitive, locale: .current).first
+			if previous == nil || previous! != first {
+				letters.append(name.uppercased().folding(options: .diacriticInsensitive, locale: .current).first.map(String.init) ?? "")
+			} else {
+				letters.append("")
+			}
+			previous = .some(first)
+		}
+		return letters
 	}
 	
 	// Name and SIP address of each listed contact -> its model (the first one, as a scan of the list finds), so that
