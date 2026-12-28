@@ -189,8 +189,13 @@ class NotificationService: UNNotificationServiceExtension {
                 if let chatRoomInviteAddr = bestAttemptContent.userInfo["chat-room-addr"] as? String, !chatRoomInviteAddr.isEmpty {
                     bestAttemptContent.body = String(localized: "GC_MSG")
                     Log.info("fetch chat room for invite, addr: \(chatRoomInviteAddr)")
-                    let chatRoom = lc?.getNewChatRoomFromConfAddr(chatRoomAddr: chatRoomInviteAddr)
-                    Log.info("chat room invite received from: \(chatRoom?.subject ?? "unknown")")
+                    // Only the subject is kept: the room must be released before the core stops. Released after,
+                    // its conference unsubscribes on a stack that is already gone and the extension crashes.
+                    let subject: String? = {
+                        let chatRoom = lc?.getNewChatRoomFromConfAddr(chatRoomAddr: chatRoomInviteAddr)
+                        return chatRoom?.subject
+                    }()
+                    Log.info("chat room invite received from: \(subject ?? "unknown")")
                     // Always show the invite. When the room could not be fetched here (for example the app is
                     // suspended and holds the shared core), tapping the banner opens the app, and the server
                     // sends the invite again once the app registers.
@@ -198,7 +203,7 @@ class NotificationService: UNNotificationServiceExtension {
                         bestAttemptContent.sound = nil
                     }
                     stopCore()
-                    showGroupInvite(bestAttemptContent, subject: chatRoom?.subject)
+                    showGroupInvite(bestAttemptContent, subject: subject)
                     return
 
                 } else if let callId = bestAttemptContent.userInfo["call-id"] as? String {
@@ -213,8 +218,8 @@ class NotificationService: UNNotificationServiceExtension {
                             , let chatroom = lc!.chatRooms.first(where: { $0.peerAddress?.weakEqual(address2: peerAddr) == true && $0.peerAddress?.secure == peerAddr.secure })
                             , chatroom.muted {
                             Log.info("message comes from a muted chatroom, ignore it")
-                            stopCore()
-                            deliver(UNNotificationContent())
+                            // The message and its room are still held here: the core stops after they are released
+                            stopCoreThenDisplay(UNNotificationContent(), notLaterThan: timeStart.addingTimeInterval(25))
                             return
                         }
                         let msgData = parseMessage(message: message)
