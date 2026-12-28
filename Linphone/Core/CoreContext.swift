@@ -1121,19 +1121,36 @@ class CoreContext: ObservableObject {
 		}
 	}
 
-	/// linphonerc-default carries the linphone.org list server ([sip] rls_uri): with it every friend list, the PBX
-	/// directory included, is watched with one list SUBSCRIBE to that server, which knows nothing of PBX extensions, so
-	/// no presence ever shows. Without an account on the default domain it is dropped, from the config and from every
-	/// list, and each watched friend gets its own SUBSCRIBE (as the Android app does). Every start: provisioning
-	/// may bring it back. Core queue.
+	/// linphonerc-default carries the linphone.org list server ([sip] rls_uri), and old installs keep it in each
+	/// friend list's own RLS address (friends DB, which provisioning never touches): with it every friend list, the PBX
+	/// directory included, is watched with one list SUBSCRIBE to that server, which our proxy refuses to relay, so no
+	/// presence ever shows. Linphone.org list server and conference factory URIs are dropped from the config, every
+	/// list and every account unless an account is on linphone.org (see UpstreamServiceUris), and each watched friend
+	/// gets its own SUBSCRIBE (as the Android app does). Every start: provisioning may bring it back. Core queue.
 	func dropForeignRlsUri(core: Core) {
-		guard let rlsUri = core.config?.getString(section: "sip", key: "rls_uri", defaultString: ""), !rlsUri.isEmpty else { return }
-		let defaultDomain = AppServices.corePreferences.defaultDomain
-		if core.accountList.contains(where: { $0.params?.identityAddress?.domain == defaultDomain }) { return }
-		Log.warn("[CoreContext] No account on [\(defaultDomain)]: removing rls_uri so friend lists do not subscribe to its list server")
-		core.config?.setString(section: "sip", key: "rls_uri", value: "")
-		for friendList in core.friendsLists where friendList.rlsAddress != nil {
+		let accountDomains = core.accountList.map { $0.params?.identityAddress?.domain }
+		func drop(_ domain: String?) -> Bool { UpstreamServiceUris.shouldDrop(domain, accountDomains: accountDomains) }
+
+		let rlsUri = core.config?.getString(section: "sip", key: "rls_uri", defaultString: "") ?? ""
+		if drop(UpstreamServiceUris.sipUriDomain(rlsUri)) {
+			Log.warn("[CoreContext] Removing upstream rls_uri [\(rlsUri)] from [sip] section")
+			core.config?.setString(section: "sip", key: "rls_uri", value: "")
+		}
+		for friendList in core.friendsLists {
+			guard let rls = friendList.rlsAddress, drop(rls.domain) else { continue }
+			Log.warn("[CoreContext] Removing upstream RLS URI [\(rls.asStringUriOnly())] from friend list [\(friendList.displayName ?? "")]")
 			friendList.rlsAddress = nil
+		}
+		for account in core.accountList {
+			guard let params = account.params else { continue }
+			let dropChat = params.conferenceFactoryAddress.map { drop($0.domain) } ?? false
+			let dropMeetings = params.audioVideoConferenceFactoryAddress.map { drop($0.domain) } ?? false
+			if !dropChat && !dropMeetings { continue }
+			Log.warn("[CoreContext] Removing upstream conference factories from account [\(params.identityAddress?.asStringUriOnly() ?? "")]: chat [\(dropChat)] meetings [\(dropMeetings)]")
+			guard let clone = params.clone() else { continue }
+			if dropChat { clone.conferenceFactoryAddress = nil }
+			if dropMeetings { clone.audioVideoConferenceFactoryAddress = nil }
+			account.params = clone
 		}
 	}
 
