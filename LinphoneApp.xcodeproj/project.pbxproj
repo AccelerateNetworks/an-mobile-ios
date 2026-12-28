@@ -54,6 +54,7 @@
 		C67586AE2C09F23C002E77BF /* URLExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = C67586AD2C09F23C002E77BF /* URLExtension.swift */; };
 		C67586B02C09F247002E77BF /* URIHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C67586AF2C09F247002E77BF /* URIHandler.swift */; };
 		5D824D3BAE2E217643753403 /* PhoneNumberEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DEFD5C16E4FAA289F97AFB1 /* PhoneNumberEntry.swift */; };
+		18AD3FA37014317C384BAA06 /* UpstreamServiceUris.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44FC0D24CAA18220371E7A87 /* UpstreamServiceUris.swift */; };
 		D9E727A963B047CFADECD544 /* PhoneReadNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9EB35059A9F4581B7A29E00 /* PhoneReadNotices.swift */; };
 		0EB7416B488D45AA99F864A8 /* PhoneReadNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9EB35059A9F4581B7A29E00 /* PhoneReadNotices.swift */; };
 		A1B2C3D42F9A5E0100D0C002 /* ProvisioningUrl.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F9A5E0100D0C001 /* ProvisioningUrl.swift */; };
@@ -347,6 +348,7 @@
 		C67586AD2C09F23C002E77BF /* URLExtension.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = URLExtension.swift; sourceTree = "<group>"; };
 		C67586AF2C09F247002E77BF /* URIHandler.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = URIHandler.swift; sourceTree = "<group>"; };
 		1DEFD5C16E4FAA289F97AFB1 /* PhoneNumberEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneNumberEntry.swift; sourceTree = "<group>"; };
+		44FC0D24CAA18220371E7A87 /* UpstreamServiceUris.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpstreamServiceUris.swift; sourceTree = "<group>"; };
 		F9EB35059A9F4581B7A29E00 /* PhoneReadNotices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneReadNotices.swift; sourceTree = "<group>"; };
 		A1B2C3D42F9A5E0100D0C001 /* ProvisioningUrl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProvisioningUrl.swift; sourceTree = "<group>"; };
 		C67586B22C09F617002E77BF /* SingleSignOnManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SingleSignOnManager.swift; sourceTree = "<group>"; };
@@ -791,6 +793,7 @@
 				D7173EBD2B7A5C0A00BCC481 /* LinphoneUtils.swift */,
 				C67586AF2C09F247002E77BF /* URIHandler.swift */,
 				1DEFD5C16E4FAA289F97AFB1 /* PhoneNumberEntry.swift */,
+				44FC0D24CAA18220371E7A87 /* UpstreamServiceUris.swift */,
 				F9EB35059A9F4581B7A29E00 /* PhoneReadNotices.swift */,
 				A1B2C3D42F9A5E0100D0C001 /* ProvisioningUrl.swift */,
 				C6A5A9462C10B64A0070FEA4 /* SingleSignOn */,
@@ -1759,6 +1762,7 @@
 				D79622342B1DFE600037EACD /* DialerBottomSheet.swift in Sources */,
 				C67586B02C09F247002E77BF /* URIHandler.swift in Sources */,
 				5D824D3BAE2E217643753403 /* PhoneNumberEntry.swift in Sources */,
+				18AD3FA37014317C384BAA06 /* UpstreamServiceUris.swift in Sources */,
 				D9E727A963B047CFADECD544 /* PhoneReadNotices.swift in Sources */,
 				A1B2C3D42F9A5E0100D0C002 /* ProvisioningUrl.swift in Sources */,
 				C62817282C1B389700DBA646 /* SideMenuAccountRow.swift in Sources */,
