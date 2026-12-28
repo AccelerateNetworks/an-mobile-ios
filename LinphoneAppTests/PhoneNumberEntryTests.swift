@@ -136,21 +136,102 @@ final class PhoneNumberPeerTests: XCTestCase {
 	}
 
 	func testReadNotices() {
-		XCTAssertFalse(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: true, peerUsername: "12065551234"))
-		XCTAssertTrue(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: true, peerUsername: "101"))
-		XCTAssertTrue(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: false, peerUsername: "conf"))
+		XCTAssertFalse(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: true, peerUsername: "12065551234", memberUsernames: []))
+		XCTAssertTrue(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: true, peerUsername: "101", memberUsernames: []))
+		// groups: none as soon as one member is a number, app users in that group included
+		XCTAssertTrue(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: false, peerUsername: "conf", memberUsernames: ["101", "102"]))
+		XCTAssertFalse(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: false, peerUsername: "conf",
+														memberUsernames: ["101", "12068589310"]))
+		XCTAssertFalse(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: false, peerUsername: "conf",
+														memberUsernames: ["+14255559876", "12068589310"]))
+		XCTAssertTrue(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: false, peerUsername: "conf", memberUsernames: []))
+		XCTAssertTrue(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: false, peerUsername: "conf", memberUsernames: [nil, "101"]))
+		// an old 1-1 room on the conference server (not basic) with a number: off too
+		XCTAssertFalse(PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: false, peerUsername: "chatroom-x", memberUsernames: ["12065551234"]))
+	}
+
+	func testDeliveredNotices() {
+		// 1-1 as before: off to a number, on to an extension
+		XCTAssertFalse(PhoneNumberPeer.sendsDeliveredNotices(isBasicOneToOne: true, peerUsername: "12065551234",
+															 senderUsernames: ["12065551234"]))
+		XCTAssertTrue(PhoneNumberPeer.sendsDeliveredNotices(isBasicOneToOne: true, peerUsername: "101", senderUsernames: ["101"]))
+		// groups: by sender, any number in the batch turns the batch off
+		XCTAssertTrue(PhoneNumberPeer.sendsDeliveredNotices(isBasicOneToOne: false, peerUsername: "conf",
+															senderUsernames: ["101", "102"]))
+		XCTAssertFalse(PhoneNumberPeer.sendsDeliveredNotices(isBasicOneToOne: false, peerUsername: "conf",
+															 senderUsernames: ["12068589310"]))
+		XCTAssertFalse(PhoneNumberPeer.sendsDeliveredNotices(isBasicOneToOne: false, peerUsername: "conf",
+															 senderUsernames: ["101", "+12068589310"]))
+		XCTAssertTrue(PhoneNumberPeer.sendsDeliveredNotices(isBasicOneToOne: false, peerUsername: "conf", senderUsernames: []))
+		// the notification extension: none in any group, 1-1 with an extension still on
+		XCTAssertFalse(PhoneNumberPeer.sendsDeliveredNotices(isBasicOneToOne: false, peerUsername: "conf",
+															 senderUsernames: ["101"], groupsHeld: true))
+		XCTAssertTrue(PhoneNumberPeer.sendsDeliveredNotices(isBasicOneToOne: true, peerUsername: "101",
+															senderUsernames: ["101"], groupsHeld: true))
+		XCTAssertFalse(PhoneNumberPeer.sendsDeliveredNotices(isBasicOneToOne: true, peerUsername: "12065551234",
+															 senderUsernames: ["12065551234"], groupsHeld: true))
 	}
 }
 
 /// The delivered/read notices the database owes to phone numbers are cleared before a core start; others are kept.
 final class PhoneReadNoticesDatabaseTests: XCTestCase {
 
+	func testChunksOfAtMost500() {
+		XCTAssertEqual(PhoneReadNotices.chunks([]).count, 0)
+		XCTAssertEqual(PhoneReadNotices.chunks([1, 2, 3]), [[1, 2, 3]])
+		let ids = (1...1201).map { Int64($0) }
+		let parts = PhoneReadNotices.chunks(ids)
+		XCTAssertEqual(parts.map { $0.count }, [500, 500, 201])
+		XCTAssertEqual(parts.flatMap { $0 }, ids)
+	}
+
+	/// More rooms and senders than one IN list holds: every chunk is cleared
+	func testClearOwedManyNumbersInChunks() throws {
+		let path = FileManager.default.temporaryDirectory.appendingPathComponent("notices-\(UUID().uuidString).db").path
+		defer { try? FileManager.default.removeItem(atPath: path) }
+		var db: OpaquePointer?
+		XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+		var sql = """
+		CREATE TABLE sip_address (id INTEGER PRIMARY KEY, value TEXT);
+		CREATE TABLE chat_room (id INTEGER PRIMARY KEY, peer_sip_address_id INTEGER, capabilities INTEGER);
+		CREATE TABLE conference_event (event_id INTEGER PRIMARY KEY, chat_room_id INTEGER);
+		CREATE TABLE conference_chat_message_event (event_id INTEGER PRIMARY KEY, from_sip_address_id INTEGER,
+		  direction INTEGER, delivery_notification_required INTEGER, display_notification_required INTEGER);
+		INSERT INTO sip_address VALUES (1, 'sips:chatroom-g@conf.example.com');
+		INSERT INTO chat_room VALUES (1, 1, 36);
+		BEGIN;
+		"""
+		// 1,200 numbers: each has a 1-1 room (basic) with a text in it, and a text in the group
+		for i in 0..<1200 {
+			let addr = 10 + i
+			sql += "INSERT INTO sip_address VALUES (\(addr), 'sip:1206555\(String(format: "%04d", i))@example.com');"
+			sql += "INSERT INTO chat_room VALUES (\(addr), \(addr), 1);"
+			sql += "INSERT INTO conference_event VALUES (\(100_000 + i), \(addr)), (\(200_000 + i), 1);"
+			sql += "INSERT INTO conference_chat_message_event VALUES (\(100_000 + i), \(addr), 0, 1, 1), (\(200_000 + i), \(addr), 0, 1, 1);"
+		}
+		sql += "COMMIT;"
+		XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+		sqlite3_close(db)
+
+		XCTAssertEqual(PhoneReadNotices.clearOwed(dbPath: path), 2400)
+
+		XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+		defer { sqlite3_close(db) }
+		var stmt: OpaquePointer?
+		XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT SUM(delivery_notification_required), SUM(display_notification_required) FROM conference_chat_message_event WHERE event_id >= 200000", -1, &stmt, nil), SQLITE_OK)
+		XCTAssertEqual(sqlite3_step(stmt), SQLITE_ROW)
+		// group texts: delivered cleared, read marks left alone
+		XCTAssertEqual(sqlite3_column_int(stmt, 0), 0)
+		XCTAssertEqual(sqlite3_column_int(stmt, 1), 1200)
+		sqlite3_finalize(stmt)
+	}
+
 	func testUserPart() {
 		XCTAssertEqual(PhoneReadNotices.userPart("sip:12065551234@example.com;transport=tls"), "12065551234")
 		XCTAssertEqual(PhoneReadNotices.userPart("sips:101@example.com"), "101")
 	}
 
-	func testClearOwedKeepsExtensionsAndGroups() throws {
+	func testClearOwedKeepsExtensionsAndAppUserGroupTexts() throws {
 		let path = FileManager.default.temporaryDirectory.appendingPathComponent("notices-\(UUID().uuidString).db").path
 		defer { try? FileManager.default.removeItem(atPath: path) }
 		var db: OpaquePointer?
@@ -159,19 +240,22 @@ final class PhoneReadNoticesDatabaseTests: XCTestCase {
 		CREATE TABLE sip_address (id INTEGER PRIMARY KEY, value TEXT);
 		CREATE TABLE chat_room (id INTEGER PRIMARY KEY, peer_sip_address_id INTEGER, capabilities INTEGER);
 		CREATE TABLE conference_event (event_id INTEGER PRIMARY KEY, chat_room_id INTEGER);
-		CREATE TABLE conference_chat_message_event (event_id INTEGER PRIMARY KEY, direction INTEGER,
-		  delivery_notification_required INTEGER, display_notification_required INTEGER);
+		CREATE TABLE conference_chat_message_event (event_id INTEGER PRIMARY KEY, from_sip_address_id INTEGER,
+		  direction INTEGER, delivery_notification_required INTEGER, display_notification_required INTEGER);
 		INSERT INTO sip_address VALUES (1, 'sip:12065551234@example.com'), (2, 'sip:101@example.com'),
-		  (3, 'sip:conference-factory@example.com');
+		  (3, 'sip:conference-factory@example.com'), (4, 'sips:12068589310@bridge.example.com'),
+		  (5, 'sips:102@example.com;gr=urn:uuid:x'), (6, 'sip:me@example.com');
 		INSERT INTO chat_room VALUES (10, 1, 1), (20, 2, 1), (30, 1, 36), (40, 3, 36);
-		INSERT INTO conference_event VALUES (100, 10), (101, 10), (102, 10), (200, 20), (300, 30), (400, 40);
+		INSERT INTO conference_event VALUES (100, 10), (101, 10), (102, 10), (200, 20), (300, 30), (400, 40),
+		  (401, 40), (402, 40), (403, 40);
 		INSERT INTO conference_chat_message_event VALUES
-		  (100, 0, 1, 1), (101, 0, 0, 1), (102, 1, 1, 1), (200, 0, 1, 1), (300, 0, 1, 1), (400, 0, 1, 1);
+		  (100, 1, 0, 1, 1), (101, 1, 0, 0, 1), (102, 6, 1, 1, 1), (200, 2, 0, 1, 1), (300, 5, 0, 1, 1),
+		  (400, 5, 0, 1, 1), (401, 4, 0, 1, 1), (402, 4, 1, 1, 1), (403, 4, 0, 0, 1);
 		"""
 		XCTAssertEqual(sqlite3_exec(db, setup, nil, nil, nil), SQLITE_OK)
 		sqlite3_close(db)
 
-		XCTAssertEqual(PhoneReadNotices.clearOwed(dbPath: path), 2)
+		XCTAssertEqual(PhoneReadNotices.clearOwed(dbPath: path), 3)
 
 		XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
 		defer { sqlite3_close(db) }
@@ -180,8 +264,60 @@ final class PhoneReadNoticesDatabaseTests: XCTestCase {
 		var owed: [Int64: Int32] = [:]
 		while sqlite3_step(stmt) == SQLITE_ROW { owed[sqlite3_column_int64(stmt, 0)] = sqlite3_column_int(stmt, 1) }
 		sqlite3_finalize(stmt)
-		// phone 1-1 incoming cleared; its outgoing, the extension, and groups untouched
-		XCTAssertEqual(owed, [100: 0, 101: 0, 102: 2, 200: 2, 300: 2, 400: 2])
+		// phone 1-1 incoming cleared; its outgoing and the extension untouched. Groups: the delivered mark of the
+		// number's incoming text cleared (its read mark kept), app-user texts keep both for the app to send at start
+		XCTAssertEqual(owed, [100: 0, 101: 0, 102: 2, 200: 2, 300: 2, 400: 2, 401: 1, 402: 2, 403: 1])
+		XCTAssertEqual(PhoneReadNotices.clearOwed(dbPath: path), 0)
+	}
+
+	/// The extension leaves group texts from app users owed: they must survive any number of wakes
+	func testClearOwedNeverClearsAppUserGroupTexts() throws {
+		let path = FileManager.default.temporaryDirectory.appendingPathComponent("notices-\(UUID().uuidString).db").path
+		defer { try? FileManager.default.removeItem(atPath: path) }
+		var db: OpaquePointer?
+		XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+		let setup = """
+		CREATE TABLE sip_address (id INTEGER PRIMARY KEY, value TEXT);
+		CREATE TABLE chat_room (id INTEGER PRIMARY KEY, peer_sip_address_id INTEGER, capabilities INTEGER);
+		CREATE TABLE conference_event (event_id INTEGER PRIMARY KEY, chat_room_id INTEGER);
+		CREATE TABLE conference_chat_message_event (event_id INTEGER PRIMARY KEY, from_sip_address_id INTEGER,
+		  direction INTEGER, delivery_notification_required INTEGER, display_notification_required INTEGER);
+		INSERT INTO sip_address VALUES (1, 'sips:chatroom-abc@conf.example.com'), (2, 'sips:101@example.com'),
+		  (3, 'sips:9998@other.example.com');
+		INSERT INTO chat_room VALUES (10, 1, 36);
+		INSERT INTO conference_event VALUES (100, 10), (101, 10);
+		INSERT INTO conference_chat_message_event VALUES (100, 2, 0, 1, 1), (101, 3, 0, 1, 1);
+		"""
+		XCTAssertEqual(sqlite3_exec(db, setup, nil, nil, nil), SQLITE_OK)
+		sqlite3_close(db)
+		for _ in 0..<3 { XCTAssertEqual(PhoneReadNotices.clearOwed(dbPath: path), 0) }
+	}
+
+	/// The other process holding the database: one busy wait at most, nothing cleared, the marks kept
+	func testClearOwedGivesUpOnceWhenBusy() throws {
+		let path = FileManager.default.temporaryDirectory.appendingPathComponent("notices-\(UUID().uuidString).db").path
+		defer { try? FileManager.default.removeItem(atPath: path) }
+		var db: OpaquePointer?
+		XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+		defer { sqlite3_close(db) }
+		let setup = """
+		CREATE TABLE sip_address (id INTEGER PRIMARY KEY, value TEXT);
+		CREATE TABLE chat_room (id INTEGER PRIMARY KEY, peer_sip_address_id INTEGER, capabilities INTEGER);
+		CREATE TABLE conference_event (event_id INTEGER PRIMARY KEY, chat_room_id INTEGER);
+		CREATE TABLE conference_chat_message_event (event_id INTEGER PRIMARY KEY, from_sip_address_id INTEGER,
+		  direction INTEGER, delivery_notification_required INTEGER, display_notification_required INTEGER);
+		INSERT INTO sip_address VALUES (1, 'sip:12065551234@example.com'), (2, 'sips:chatroom-abc@conf.example.com');
+		INSERT INTO chat_room VALUES (10, 1, 1), (20, 2, 36);
+		INSERT INTO conference_event VALUES (100, 10), (200, 20);
+		INSERT INTO conference_chat_message_event VALUES (100, 1, 0, 1, 1), (200, 1, 0, 1, 1);
+		"""
+		XCTAssertEqual(sqlite3_exec(db, setup, nil, nil, nil), SQLITE_OK)
+		XCTAssertEqual(sqlite3_exec(db, "BEGIN EXCLUSIVE", nil, nil, nil), SQLITE_OK)
+		let start = Date()
+		XCTAssertEqual(PhoneReadNotices.clearOwed(dbPath: path), 0)
+		XCTAssertLessThan(Date().timeIntervalSince(start), 0.9)
+		XCTAssertEqual(sqlite3_exec(db, "COMMIT", nil, nil, nil), SQLITE_OK)
+		XCTAssertEqual(PhoneReadNotices.clearOwed(dbPath: path), 2)
 	}
 }
 

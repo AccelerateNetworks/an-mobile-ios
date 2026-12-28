@@ -782,15 +782,16 @@ class CoreContext: ObservableObject {
 			
 			self.mCore.addDelegate(delegate: self.mCoreDelegate)
 
-			// No delivered notice to a phone number: the SDK decides right after these callbacks
+			// No delivered notice to a phone number, nor for a group text from one: the SDK decides right after these
+			// callbacks
 			PhoneReadNotices.recover(core: self.mCore)
 			PhoneReadNotices.onNextCoreTurn = { block in coreQueue.async(execute: block) }
 			let phoneNotices = CoreDelegateStub(onMessageReceived: { (core: Core, room: ChatRoom, message: ChatMessage) in
-				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room)
+				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room, messages: [message])
 				PhoneReadNotices.watchDownload(core: core, room: room, message: message)
 				coreQueue.async { PhoneReadNotices.afterDeliveredNotices(core: core) }
 			}, onMessagesReceived: { (core: Core, room: ChatRoom, messages: [ChatMessage]) in
-				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room)
+				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room, messages: messages)
 				messages.forEach { PhoneReadNotices.watchDownload(core: core, room: room, message: $0) }
 				coreQueue.async { PhoneReadNotices.afterDeliveredNotices(core: core) }
 			})
@@ -884,7 +885,8 @@ class CoreContext: ObservableObject {
 	}
 
 	/// Every core start sends the delivered notices the database still owes, whatever the conversation: texts from
-	/// phone numbers owe none (PhoneReadNotices). Before each start.
+	/// phone numbers owe none (PhoneReadNotices). Group texts from app users that the notification extension left
+	/// owed go out here, through the app's own rooms. Before each start.
 	static func clearOwedPhoneNotices() {
 		guard let dbPath = PhoneReadNotices.databasePath(appGroupId: SharedMainViewModel.appGroupName) else { return }
 		let cleared = PhoneReadNotices.clearOwed(dbPath: dbPath)

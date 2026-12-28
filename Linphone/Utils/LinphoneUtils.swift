@@ -381,7 +381,8 @@ class LinphoneUtils: NSObject {
 												  memberUsernames: basic ? [] : room.participants.map { $0.address?.username })
 	}
 
-	/// Whether delivered and read notices go to this conversation: not in a 1-1 text with a phone number. Core queue.
+	/// Whether read notices go to this conversation: not in a 1-1 text with a phone number, nor in a group with a phone
+	/// number among its members. Core queue.
 	public class func sendsReadNotices(_ room: ChatRoom) -> Bool {
 		return PhoneReadNotices.sendsReadNotices(room)
 	}

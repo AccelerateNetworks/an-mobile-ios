@@ -22,8 +22,10 @@ import SQLite3
 import linphonesw
 
 /// Delivered and read notices for a text from a phone number: the PBX cannot pass them on and drops each one, after
-/// a SIP round trip and a script run. The SDK only has a core-wide switch, so it is set per conversation right before
-/// the SDK checks it and put back right after. Used by the app and the notification extension.
+/// a SIP round trip and a script run. In a group the SDK sends them to the sender through a 1-1 room it opens on the
+/// conference server, so each one also costs a server room. The SDK only has a core-wide switch, so it is set per
+/// batch of texts right before the SDK checks it and put back right after. Used by the app and the notification
+/// extension.
 enum PhoneReadNotices {
 	/// Set while the delivered switch is off for a phone text: the value to put back if the process ended first
 	static let pendingRestoreKey = "phone_notices_restore_delivered"
@@ -36,6 +38,12 @@ enum PhoneReadNotices {
 
 	/// Runs a block on the core queue after the current turn; set by the app. Core thread.
 	static var onNextCoreTurn: ((@escaping () -> Void) -> Void)?
+
+	/// Set by the notification extension: no delivered notice from it in any group, whoever sent the text. Its
+	/// Contact has no gr parameter, so the conference server declines the 1-1 notice room it opens (603) and every
+	/// wake leaves another empty room behind. The notices stay owed in the database and the app sends them at its
+	/// next core start, through its own rooms.
+	static var holdsGroupDeliveredNotices = false
 
 	/// The core's own state at creation: puts back a switch left off by a process that ended mid-way
 	static func recover(core: Core) {
@@ -56,11 +64,24 @@ enum PhoneReadNotices {
 		savedDisplayed = nil
 	}
 
-	/// From the core's message-received callbacks, before the SDK decides on the delivered notice for this
-	/// conversation: off for a 1-1 text with a phone number, the normal setting otherwise. Core thread.
-	static func beforeDeliveredNotice(core: Core, room: ChatRoom) {
+	/// The notification extension, after recover and before the core starts: the delivered switch goes off, so the
+	/// start's resend of every owed delivered notice waits for the app. Only a text from an extension in a 1-1
+	/// conversation turns it back on, for its own batch (beforeDeliveredNotice). stopCore puts it back. Core thread.
+	static func holdDeliveredNotices(core: Core) {
 		guard let policy = core.imNotifPolicy else { return }
-		let send = sendsReadNotices(room)
+		if savedDelivered == nil {
+			savedDelivered = policy.sendImdnDelivered
+			core.config?.setInt(section: "app", key: pendingRestoreKey, value: policy.sendImdnDelivered ? 1 : 0)
+		}
+		policy.sendImdnDelivered = false
+	}
+
+	/// From the core's message-received callbacks, before the SDK decides on the delivered notices for this batch:
+	/// off for a 1-1 text with a phone number and for a batch with a text from a phone number (in the extension, off
+	/// in every group), the normal setting otherwise. Core thread.
+	static func beforeDeliveredNotice(core: Core, room: ChatRoom, messages: [ChatMessage]) {
+		guard let policy = core.imNotifPolicy else { return }
+		let send = sendsDeliveredNotices(room, messages: messages)
 		if savedDelivered == nil {
 			if send { return }
 			savedDelivered = policy.sendImdnDelivered
@@ -91,23 +112,39 @@ enum PhoneReadNotices {
 		if wanted != current { policy.sendImdnDisplayed = current }
 	}
 
-	/// A picture or file from a phone number: when its download ends in a conversation already read, the SDK sends a
-	/// read notice by itself, right after telling the message's listeners. Turns the read switch off at that moment,
-	/// and back on at the next core turn. At receipt and before a download. Core thread, app only.
+	/// A picture or file where notices are off: when its download ends, the SDK sends by itself, right after telling
+	/// the message's listeners, a read notice if the conversation was already read and, in a group, the delivered
+	/// notice. Turns those switches off at that moment, and back on at the next core turn (in the extension, at
+	/// stopCore). At receipt and before a download. Core thread.
 	static func watchDownload(core: Core, room: ChatRoom, message: ChatMessage) {
-		guard !message.isOutgoing, !sendsReadNotices(room), message.contents.contains(where: { $0.isFileTransfer }) else { return }
+		guard !message.isOutgoing, message.contents.contains(where: { $0.isFileTransfer }),
+			  !sendsReadNotices(room) || !sendsDeliveredNotices(room, messages: [message]) else { return }
 		message.addDelegate(delegate: downloadWatcher)
 	}
 
 	private static let downloadWatcher = ChatMessageDelegateStub(onMsgStateChanged: { (message: ChatMessage, state: ChatMessage.State) in
-		guard state == .FileTransferDone, let core = message.core, let policy = core.imNotifPolicy else { return }
-		if savedDisplayed == nil {
-			guard policy.sendImdnDisplayed else { return }
-			savedDisplayed = true
-			core.config?.setInt(section: "app", key: pendingRestoreDisplayedKey, value: 1)
+		guard state == .FileTransferDone, let core = message.core, let policy = core.imNotifPolicy,
+			  let room = message.chatRoom else { return }
+		if !sendsReadNotices(room) {
+			if savedDisplayed == nil, policy.sendImdnDisplayed {
+				savedDisplayed = true
+				core.config?.setInt(section: "app", key: pendingRestoreDisplayedKey, value: 1)
+			}
+			if savedDisplayed != nil {
+				policy.sendImdnDisplayed = false
+				onNextCoreTurn? { afterDisplayedNotice(core: core) }
+			}
 		}
-		policy.sendImdnDisplayed = false
-		onNextCoreTurn? { afterDisplayedNotice(core: core) }
+		if !sendsDeliveredNotices(room, messages: [message]) {
+			if savedDelivered == nil, policy.sendImdnDelivered {
+				savedDelivered = true
+				core.config?.setInt(section: "app", key: pendingRestoreKey, value: 1)
+			}
+			if savedDelivered != nil {
+				policy.sendImdnDelivered = false
+				onNextCoreTurn? { afterDeliveredNotices(core: core) }
+			}
+		}
 	})
 
 	/// Puts the read switch back after a download from a phone number ended. Core thread.
@@ -119,7 +156,9 @@ enum PhoneReadNotices {
 	}
 
 	/// The SDK sends, at every core start, each delivered notice still marked as owed. Texts from phone numbers owe
-	/// none: clears the marks in 1-1 conversations with a phone number. Before the core starts. Returns the count.
+	/// none: clears the marks in 1-1 conversations with a phone number, and the delivered marks of group texts sent by
+	/// a phone number. Group texts from app users keep theirs: the extension leaves them for the app to send. Before
+	/// the core starts. Returns the count.
 	@discardableResult
 	static func clearOwed(dbPath: String) -> Int {
 		guard FileManager.default.fileExists(atPath: dbPath) else { return 0 }
@@ -131,25 +170,72 @@ enum PhoneReadNotices {
 		defer { sqlite3_close(handle) }
 		sqlite3_busy_timeout(handle, 500)
 
+		// the database busy (the other process writing): give up at the first wait, so the whole run never blocks
+		// more than the one busy timeout
+		func busy(_ rc: Int32) -> Bool { return rc == SQLITE_BUSY || rc == SQLITE_LOCKED }
+		var cleared = 0
 		var rooms: [Int64] = []
 		var stmt: OpaquePointer?
 		let select = "SELECT cr.id, sa.value FROM chat_room cr JOIN sip_address sa ON sa.id = cr.peer_sip_address_id WHERE (cr.capabilities & 1) <> 0"
-		guard sqlite3_prepare_v2(handle, select, -1, &stmt, nil) == SQLITE_OK else { return 0 }
-		while sqlite3_step(stmt) == SQLITE_ROW {
-			guard let text = sqlite3_column_text(stmt, 1) else { continue }
-			if PhoneNumberPeer.isNumber(userPart(String(cString: text))) {
-				rooms.append(sqlite3_column_int64(stmt, 0))
+		var rc = sqlite3_prepare_v2(handle, select, -1, &stmt, nil)
+		if rc == SQLITE_OK {
+			while true {
+				rc = sqlite3_step(stmt)
+				guard rc == SQLITE_ROW else { break }
+				guard let text = sqlite3_column_text(stmt, 1) else { continue }
+				if PhoneNumberPeer.isNumber(userPart(String(cString: text))) {
+					rooms.append(sqlite3_column_int64(stmt, 0))
+				}
 			}
 		}
 		sqlite3_finalize(stmt)
-		guard !rooms.isEmpty else { return 0 }
+		stmt = nil
+		if busy(rc) { return 0 }
+		for chunk in chunks(rooms) {
+			let ids = chunk.map(String.init).joined(separator: ",")
+			let update = "UPDATE conference_chat_message_event SET delivery_notification_required = 0, display_notification_required = 0 "
+				+ "WHERE direction = 0 AND (delivery_notification_required <> 0 OR display_notification_required <> 0) "
+				+ "AND event_id IN (SELECT event_id FROM conference_event WHERE chat_room_id IN (\(ids)))"
+			rc = sqlite3_exec(handle, update, nil, nil, nil)
+			if rc == SQLITE_OK { cleared += Int(sqlite3_changes(handle)) }
+			if busy(rc) { return cleared }
+		}
 
-		let ids = rooms.map(String.init).joined(separator: ",")
-		let update = "UPDATE conference_chat_message_event SET delivery_notification_required = 0, display_notification_required = 0 "
-			+ "WHERE direction = 0 AND (delivery_notification_required <> 0 OR display_notification_required <> 0) "
-			+ "AND event_id IN (SELECT event_id FROM conference_event WHERE chat_room_id IN (\(ids)))"
-		guard sqlite3_exec(handle, update, nil, nil, nil) == SQLITE_OK else { return 0 }
-		return Int(sqlite3_changes(handle))
+		// group texts (not basic) still owing a delivered notice, by sender: only those from a phone number are cleared
+		var senders: [Int64] = []
+		let owed = "SELECT DISTINCT sa.id, sa.value FROM conference_chat_message_event m "
+			+ "JOIN conference_event e ON e.event_id = m.event_id JOIN chat_room cr ON cr.id = e.chat_room_id "
+			+ "JOIN sip_address sa ON sa.id = m.from_sip_address_id "
+			+ "WHERE m.delivery_notification_required <> 0 AND m.direction = 0 AND (cr.capabilities & 1) = 0"
+		rc = sqlite3_prepare_v2(handle, owed, -1, &stmt, nil)
+		if rc == SQLITE_OK {
+			while true {
+				rc = sqlite3_step(stmt)
+				guard rc == SQLITE_ROW else { break }
+				guard let text = sqlite3_column_text(stmt, 1) else { continue }
+				if PhoneNumberPeer.isNumber(userPart(String(cString: text))) {
+					senders.append(sqlite3_column_int64(stmt, 0))
+				}
+			}
+		}
+		sqlite3_finalize(stmt)
+		if busy(rc) { return cleared }
+		for chunk in chunks(senders) {
+			let ids = chunk.map(String.init).joined(separator: ",")
+			let update = "UPDATE conference_chat_message_event SET delivery_notification_required = 0 "
+				+ "WHERE delivery_notification_required <> 0 AND direction = 0 AND from_sip_address_id IN (\(ids)) "
+				+ "AND event_id IN (SELECT e.event_id FROM conference_event e JOIN chat_room cr ON cr.id = e.chat_room_id "
+				+ "WHERE (cr.capabilities & 1) = 0)"
+			rc = sqlite3_exec(handle, update, nil, nil, nil)
+			if rc == SQLITE_OK { cleared += Int(sqlite3_changes(handle)) }
+			if busy(rc) { return cleared }
+		}
+		return cleared
+	}
+
+	/// Row ids (numbers only, never text from the database) in groups of at most 500 for an IN list
+	static func chunks(_ ids: [Int64], size: Int = 500) -> [[Int64]] {
+		return stride(from: 0, to: ids.count, by: size).map { Array(ids[$0..<min($0 + size, ids.count)]) }
 	}
 
 	/// The user part of a SIP URI: sip:12065551234@example.com;transport=tls -> 12065551234
@@ -161,10 +247,21 @@ enum PhoneReadNotices {
 		return String(rest)
 	}
 
-	/// Whether delivered and read notices go to this conversation: not in a 1-1 text with a phone number
+	/// Whether read notices go to this conversation: not in a 1-1 text with a phone number, nor in a group with a
+	/// phone number among its members. Core thread.
 	static func sendsReadNotices(_ room: ChatRoom) -> Bool {
-		return PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: room.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
-												peerUsername: room.peerAddress?.username)
+		let basic = room.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue)
+		return PhoneNumberPeer.sendsReadNotices(isBasicOneToOne: basic, peerUsername: room.peerAddress?.username,
+												memberUsernames: basic ? [] : room.participants.map { $0.address?.username })
+	}
+
+	/// Whether delivered notices go out for this batch of texts: not in a 1-1 text with a phone number, not when a
+	/// text of the batch is from a phone number, and from the extension in no group. Core thread.
+	static func sendsDeliveredNotices(_ room: ChatRoom, messages: [ChatMessage]) -> Bool {
+		return PhoneNumberPeer.sendsDeliveredNotices(isBasicOneToOne: room.hasCapability(mask: ChatRoom.Capabilities.Basic.rawValue),
+													 peerUsername: room.peerAddress?.username,
+													 senderUsernames: messages.map { $0.fromAddress?.username },
+													 groupsHeld: holdsGroupDeliveredNotices)
 	}
 
 	/// The linphone database in the app group
@@ -174,8 +271,8 @@ enum PhoneReadNotices {
 	}
 }
 
-/// Notices a phone (SMS/MMS) can never receive: typing ("is composing") and, for 1-1 texts, delivered and read
-/// notices. The PBX has to drop each of them, a round trip and a script run for nothing.
+/// Notices a phone (SMS/MMS) can never receive: typing ("is composing"), delivered and read notices. The PBX has to
+/// drop each of them, a round trip and a script run for nothing, and in a group each one also opens a server room.
 enum PhoneNumberPeer {
 	/// A US/Canada number in any of the PBX's spellings: 12065551234, +12065551234, 2065551234
 	static func isNumber(_ username: String?) -> Bool {
@@ -193,8 +290,19 @@ enum PhoneNumberPeer {
 		return memberUsernames.isEmpty || !memberUsernames.allSatisfy { isNumber($0) }
 	}
 
-	/// Delivered and read notices: not to a number in a 1-1 text. Groups keep them (the group bridge answers them).
-	static func sendsReadNotices(isBasicOneToOne: Bool, peerUsername: String?) -> Bool {
-		return !(isBasicOneToOne && isNumber(peerUsername))
+	/// Read notices: not to a number in a 1-1 text, and not in a group with any number among its members (the SDK
+	/// sends one to each sender, so app users in such a group get none from this phone either).
+	static func sendsReadNotices(isBasicOneToOne: Bool, peerUsername: String?, memberUsernames: [String?]) -> Bool {
+		if isBasicOneToOne { return !isNumber(peerUsername) }
+		return !memberUsernames.contains { isNumber($0) }
+	}
+
+	/// Delivered notices for a batch of received texts: not to a number in a 1-1 text, not when any text of the batch
+	/// is from a number, and none in a group when groupsHeld (the notification extension).
+	static func sendsDeliveredNotices(isBasicOneToOne: Bool, peerUsername: String?, senderUsernames: [String?],
+									  groupsHeld: Bool = false) -> Bool {
+		if isBasicOneToOne && isNumber(peerUsername) { return false }
+		if !isBasicOneToOne && groupsHeld { return false }
+		return !senderUsernames.contains { isNumber($0) }
 	}
 }

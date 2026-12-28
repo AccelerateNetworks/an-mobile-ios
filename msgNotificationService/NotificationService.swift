@@ -391,16 +391,23 @@ class NotificationService: UNNotificationServiceExtension {
 				releaseMergeDbLock()
 				return false
 			}
-			// No delivered notice to a phone number, from this core either (it starts inside getNewMessageFromCallid)
+			// No delivered notice to a phone number, from this core either (it starts inside getNewMessageFromCallid).
+			// None in any group either: this core's Contact has no gr, so the conference server declines the notice
+			// room and each wake would leave an empty one. Those stay owed; the app sends them at its next start.
 			PhoneReadNotices.recover(core: lc)
+			PhoneReadNotices.holdsGroupDeliveredNotices = true
 			if let dbPath = PhoneReadNotices.databasePath(appGroupId: appGroupName) {
 				let cleared = PhoneReadNotices.clearOwed(dbPath: dbPath)
 				if cleared > 0 { Log.info("[msgNotificationService] cleared \(cleared) notice(s) owed to phone numbers") }
 			}
-			let phoneNotices = CoreDelegateStub(onMessageReceived: { (core: Core, room: ChatRoom, _: ChatMessage) in
-				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room)
-			}, onMessagesReceived: { (core: Core, room: ChatRoom, _: [ChatMessage]) in
-				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room)
+			// off from before the start: the start resends every owed delivered notice, groups included
+			PhoneReadNotices.holdDeliveredNotices(core: lc)
+			let phoneNotices = CoreDelegateStub(onMessageReceived: { (core: Core, room: ChatRoom, message: ChatMessage) in
+				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room, messages: [message])
+				PhoneReadNotices.watchDownload(core: core, room: room, message: message)
+			}, onMessagesReceived: { (core: Core, room: ChatRoom, messages: [ChatMessage]) in
+				PhoneReadNotices.beforeDeliveredNotice(core: core, room: room, messages: messages)
+				messages.forEach { PhoneReadNotices.watchDownload(core: core, room: room, message: $0) }
 			})
 			phoneNoticesDelegate = phoneNotices
 			lc.addDelegate(delegate: phoneNotices)
@@ -415,6 +422,7 @@ class NotificationService: UNNotificationServiceExtension {
         Log.info("stop core")
         if let lc = lc {
             PhoneReadNotices.afterDeliveredNotices(core: lc)
+            PhoneReadNotices.afterDisplayedNotice(core: lc)
             lc.stop()
         }
         releaseMergeDbLock()
@@ -448,6 +456,7 @@ class NotificationService: UNNotificationServiceExtension {
         })
         lc.addDelegate(delegate: coreDelegate!)
         PhoneReadNotices.afterDeliveredNotices(core: lc)
+        PhoneReadNotices.afterDisplayedNotice(core: lc)
         lc.stopAsync()
 
         // Auto iterate does not work for app extension, so we manualy loop.
