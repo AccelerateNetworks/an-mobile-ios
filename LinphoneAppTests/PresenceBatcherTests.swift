@@ -178,8 +178,12 @@ final class PresenceBatcherTests: XCTestCase {
 		XCTAssertFalse(drain.shouldWait(now: start.addingTimeInterval(30)))
 	}
 
-	func testDrainStaysWithinTheBackgroundBudget() {
-		// the background stop may grow by about 2 s at most, the core stop itself included
-		XCTAssertLessThanOrEqual(CoreContext.subscriptionDrainSeconds, 1.5)
+	func testDrainCapCoversADnsLookupAndStaysWithinTheBackgroundBudget() {
+		// a lookup whose SRV query is never answered ends 3 s after the A answer; one round trip must fit after it
+		XCTAssertGreaterThanOrEqual(CoreContext.unsubscribeWaitCapSeconds, 3.5)
+		// the background task gives about 30 s, and the registration and log upload waits share it
+		XCTAssertLessThanOrEqual(CoreContext.unsubscribeWaitCapSeconds, 5)
+		// termination gives about 5 s in all, the core stop included
+		XCTAssertLessThanOrEqual(CoreContext.terminationUnsubscribeWaitCapSeconds, 3.5)
 	}
 }

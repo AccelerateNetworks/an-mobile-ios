@@ -151,8 +151,13 @@ class CoreContext: ObservableObject {
 	private static let registerSettleAttempts = 20 // x 0.25 s
 	private static let logUploadSettleAttempts = 100 // x 0.25 s, within the ~30 s background time
 	private static let startSettleAttempts = 80 // x 0.25 s, within the ~30 s background time
-	/// How long the background stop keeps the core on after the unsubscribes went out, for the PBX's answers
-	static let subscriptionDrainSeconds: TimeInterval = 1
+	/// The longest the background stop keeps the core on for the unsubscribes' answers; it stops as soon as each has
+	/// one. When the connection's DNS lifetime has passed, the SDK looks the proxy up again before it sends them, and
+	/// gives an unanswered SRV query 3 s after the A answer. 5 s leaves time for the answers after that: on the
+	/// simulator, 41 answers took 0.7 s to be handled once the lookup ended.
+	static let unsubscribeWaitCapSeconds: TimeInterval = 5
+	/// The same wait when the app is terminated, which leaves the app about 5 s in all, the core stop included
+	static let terminationUnsubscribeWaitCapSeconds: TimeInterval = 3
 	/// The unsubscribes started when the app went to the background; nil when there is nothing to wait for. Core queue.
 	private var subscriptionDrain: SubscriptionDrain?
 	/// The app's own message-summary subscription, held while the app is in the foreground only: the PBX no longer
@@ -1221,7 +1226,7 @@ class CoreContext: ObservableObject {
 	/// Stopping the core tears down the transport, so a REGISTER still in flight is lost and the
 	/// registrar keeps whatever binding it had (in the field, a malformed pn-prid for 3 h, #53).
 	/// Wait, bounded, for no account to be in Progress. Must run on coreQueue.
-	private func stopCoreWhenRegistrationsSettle(generation: Int, attempt: Int, completion: @escaping () -> Void) {
+	private func stopCoreWhenRegistrationsSettle(generation: Int, attempt: Int, polls: Int = 0, completion: @escaping () -> Void) {
 		guard generation == foregroundGeneration else {
 			// onEnterForeground has ended the drain and started the subscriptions again
 			Log.info("[onEnterForegroundOrBackground] Back in foreground, dropping deferred core stop")
@@ -1254,17 +1259,21 @@ class CoreContext: ObservableObject {
 			return
 		}
 		let registering = mCore.accountList.filter { $0.state == .Progress }
+		let waitingRegistration = !registering.isEmpty && attempt < CoreContext.registerSettleAttempts
 		// An automatic log upload after the last call also needs the core; it has its own timeout
 		let uploadingLogs = AutoLogUploader.shared.isUploading && attempt < CoreContext.logUploadSettleAttempts
-		// each SUBSCRIBE Expires: 0 went out at once when the app went to the background; the PBX's answers get
-		// subscriptionDrainSeconds before the transport goes away, so the stop takes at most that much longer
+		// each SUBSCRIBE Expires: 0 was queued at once when the app went to the background; the core stays on until
+		// every one has its answer, at most unsubscribeWaitCapSeconds
 		let draining = subscriptionDrain?.shouldWait(now: Date()) ?? false
-		if (!registering.isEmpty && attempt < CoreContext.registerSettleAttempts) || uploadingLogs || draining {
-			if attempt == 0 {
+		if waitingRegistration || uploadingLogs || draining {
+			if attempt == 0 && polls == 0 {
 				Log.info("[onEnterForegroundOrBackground] Delaying core stop, \(registering.count) registration(s) in flight, log upload \(AutoLogUploader.shared.isUploading), ending subscriptions \(draining)")
 			}
-			coreQueue.asyncAfter(deadline: .now() + 0.25) {
-				self.stopCoreWhenRegistrationsSettle(generation: generation, attempt: attempt + 1, completion: completion)
+			// the unsubscribes alone are checked often: the answers usually take a round trip, not a quarter second
+			let unsubscribesOnly = !waitingRegistration && !uploadingLogs
+			coreQueue.asyncAfter(deadline: .now() + (unsubscribesOnly ? 0.05 : 0.25)) {
+				self.stopCoreWhenRegistrationsSettle(generation: generation, attempt: unsubscribesOnly ? attempt : attempt + 1,
+													 polls: polls + 1, completion: completion)
 			}
 			return
 		}
@@ -1288,36 +1297,57 @@ class CoreContext: ObservableObject {
 	/// the PBX kept every dialog until it expired and sent NOTIFYs into the void. Not with a call: the core is not
 	/// stopped then. Core queue.
 	private func beginSubscriptionDrain(core: Core) {
+		guard core.globalState == .On, core.calls.isEmpty else {
+			updateVoicemailSubscription(core: core, reason: "background")
+			return
+		}
+		// follows the SDK's lines from before the first unsubscribe is queued
+		let drain = startSubscriptionDrain(cap: CoreContext.unsubscribeWaitCapSeconds)
 		let voicemailEnded = updateVoicemailSubscription(core: core, reason: "background")
-		guard core.globalState == .On, core.calls.isEmpty else { return }
 		let ending = ContactsManager.shared.endPresenceSubscriptions(core: core)
-		subscriptionDrain = ending > 0 || voicemailEnded ? CoreContext.newSubscriptionDrain() : nil
+		if ending > 0 || voicemailEnded {
+			subscriptionDrain = drain
+		} else {
+			Log.setLineObserver(nil)
+			subscriptionDrain = nil
+		}
 	}
 
-	private static func newSubscriptionDrain(seconds: TimeInterval = subscriptionDrainSeconds) -> SubscriptionDrain {
-		SubscriptionDrain(started: Date(), seconds: seconds)
+	/// Starts following the unsubscribes in the SDK's log, for the drain it returns. Core queue.
+	private func startSubscriptionDrain(cap: TimeInterval) -> SubscriptionDrain {
+		let tracker = UnsubscribeTracker()
+		Log.setLineObserver { line in tracker.observe(line) }
+		return SubscriptionDrain(started: Date(), seconds: cap, tracker: tracker)
 	}
 
 	/// Logs how the drain went and lets subscriptions start again. Core queue.
 	private func finishSubscriptionDrain(reason: String) {
 		let ended = ContactsManager.shared.presenceEndingDone()
 		if let drain = subscriptionDrain {
-			Log.info("[onEnterForegroundOrBackground] \(ended) presence subscription(s) ended, core kept on \(Int(Date().timeIntervalSince(drain.started) * 1000)) ms for them (\(reason))")
+			Log.setLineObserver(nil)
+			let elapsed = Int(Date().timeIntervalSince(drain.started) * 1000)
+			let counts = drain.tracker?.counts ?? UnsubscribeTracker.Counts()
+			let outcome = counts.total == 0 && counts.listsClosed == 0
+				? "none seen in the SDK log, waited the cap"
+				: "\(counts.answered) answered, \(counts.sent) sent without an answer yet, \(counts.queued) never sent, \(counts.dropped) dropped unsent"
+			Log.info("[onEnterForegroundOrBackground] \(ended) presence subscription(s) ended; unsubscribes: \(outcome); core kept on \(elapsed) ms for them (\(reason))")
 		}
 		subscriptionDrain = nil
 	}
 
 	/// The app is being terminated while its core runs: ends the subscriptions as the background stop does, iterating
-	/// here for at most `limit` (termination gives a few seconds), then the caller stops the core. Core queue.
-	func endSubscriptionsBeforeTermination(core: Core, limit: TimeInterval = 1) {
+	/// here until each unsubscribe has its answer, at most `limit` (termination gives a few seconds), then the caller
+	/// stops the core. Core queue.
+	func endSubscriptionsBeforeTermination(core: Core, limit: TimeInterval = CoreContext.terminationUnsubscribeWaitCapSeconds) {
 		guard core.globalState == .On, core.calls.isEmpty else { return }
 		appInForeground = false
+		let drain = startSubscriptionDrain(cap: limit)
 		let voicemailEnded = updateVoicemailSubscription(core: core, reason: "app terminated")
 		guard ContactsManager.shared.endPresenceSubscriptions(core: core) > 0 || voicemailEnded else {
+			Log.setLineObserver(nil)
 			finishSubscriptionDrain(reason: "app terminated")
 			return
 		}
-		let drain = CoreContext.newSubscriptionDrain(seconds: limit)
 		subscriptionDrain = drain
 		while drain.shouldWait(now: Date()) {
 			core.iterate()
@@ -2052,15 +2082,134 @@ final class MessageSendWatchdog {
 	}
 }
 
-/// How long the background stop keeps the core on for the subscriptions it ended: `seconds` from `started`, when the
-/// unsubscribes went out. There is no completion signal to wait for: the SDK deletes each dialog on the 2xx, so the
-/// PBX's last NOTIFY is refused and the friend's state does not change.
+/// How long the background stop keeps the core on for the subscriptions it ended: until every unsubscribe has its
+/// final answer (as `tracker` sees it), at most `seconds` from `started`, when the unsubscribes were queued. Without a
+/// tracker, or when the tracker sees none of the SDK's lines, it waits the full `seconds`.
 struct SubscriptionDrain {
 	let started: Date
 	let seconds: TimeInterval
+	var tracker: UnsubscribeTracker?
 
 	func shouldWait(now: Date) -> Bool {
-		now.timeIntervalSince(started) < seconds
+		guard now.timeIntervalSince(started) < seconds else { return false }
+		return !(tracker?.counts.settled ?? false)
+	}
+}
+
+/// Follows the unsubscribes the core sends when it is about to stop, through the SDK's own log lines: the SDK has no
+/// API that says when an in-dialog SUBSCRIBE was answered. The friend's state does not change, ending an Event marks
+/// it terminated at once, and the dialog is deleted both on the answer and when the stop drops the request unsent.
+///
+/// A request can sit unsent for a while: when the connection's DNS lifetime has passed, the next request makes the
+/// SDK look the proxy's name up again (SRV, then A) and holds everything queued on that connection meanwhile, even
+/// though the connection itself is up. Stopping the core then drops them all, and the PBX keeps every dialog.
+///
+/// Lines followed (belle-sip, message level):
+/// - `Dialog [D]: now updated by transaction [T].` then `belle_sip_dialog_schedule_expiration() dialog=D
+///   expires_value=0`: T is an Expires 0 request on dialog D, created and queued;
+/// - `Changing [client] [SUBSCRIBE] transaction [T], from state [A] to [B]`: TRYING or PROCEEDING means sent; COMPLETED
+///   or TERMINATED is a final answer (or a transport error) after it was sent, and a request dropped unsent when it
+///   was never sent. A SUBSCRIBE first seen as sent (the SDK's retry after a challenge) is followed too.
+/// - `Closing friend list [L] subscriptions`: the burst ran, even if no friend had a dialog to end.
+/// Any thread.
+final class UnsubscribeTracker {
+	struct Counts: Equatable {
+		/// created, not sent yet (the connection is not ready)
+		var queued = 0
+		/// sent, no final answer yet
+		var sent = 0
+		/// final answer, or a transport error, after it was sent
+		var answered = 0
+		/// ended before it was ever sent
+		var dropped = 0
+		/// friend lists whose subscriptions were closed
+		var listsClosed = 0
+
+		var total: Int { queued + sent + answered + dropped }
+		/// Nothing left to wait for. Seeing nothing at all (no burst line) is not settled: the lines may not reach the
+		/// app, and the caller then waits its whole cap as before.
+		var settled: Bool { (total > 0 || listsClosed > 0) && queued == 0 && sent == 0 }
+	}
+
+	private enum State { case queued, sent, answered, dropped }
+
+	private let lock = NSLock()
+	private var lastTransactionOfDialog: [String: String] = [:]
+	private var states: [String: State] = [:]
+	private var listsClosed = 0
+
+	var counts: Counts {
+		lock.lock()
+		defer { lock.unlock() }
+		var counts = Counts(listsClosed: listsClosed)
+		for state in states.values {
+			switch state {
+			case .queued: counts.queued += 1
+			case .sent: counts.sent += 1
+			case .answered: counts.answered += 1
+			case .dropped: counts.dropped += 1
+			}
+		}
+		return counts
+	}
+
+	private static let dialogUpdated = "Dialog ["
+	private static let dialogUpdatedBy = "]: now updated by transaction ["
+	private static let expirationZero = "belle_sip_dialog_schedule_expiration() dialog="
+	private static let subscribeTransaction = "Changing [client] [SUBSCRIBE] transaction ["
+	private static let listClosing = "Closing friend list ["
+
+	/// One SDK log line (the message only, without time or domain).
+	func observe(_ line: String) {
+		if line.hasPrefix(UnsubscribeTracker.dialogUpdated) {
+			guard let byRange = line.range(of: UnsubscribeTracker.dialogUpdatedBy) else { return }
+			let dialog = String(line[line.index(line.startIndex, offsetBy: UnsubscribeTracker.dialogUpdated.count)..<byRange.lowerBound])
+			guard let transaction = UnsubscribeTracker.bracketed(line[byRange.upperBound...]) else { return }
+			lock.lock()
+			lastTransactionOfDialog[dialog] = transaction
+			lock.unlock()
+		} else if line.hasPrefix(UnsubscribeTracker.expirationZero) {
+			guard line.hasSuffix(" expires_value=0") else { return }
+			let rest = line.dropFirst(UnsubscribeTracker.expirationZero.count)
+			guard let space = rest.firstIndex(of: " ") else { return }
+			let dialog = String(rest[..<space])
+			lock.lock()
+			// the same line comes again when the answer arrives: the transaction is already followed then
+			if let transaction = lastTransactionOfDialog[dialog], states[transaction] == nil {
+				states[transaction] = .queued
+			}
+			lock.unlock()
+		} else if line.hasPrefix(UnsubscribeTracker.subscribeTransaction) {
+			let rest = line.dropFirst(UnsubscribeTracker.subscribeTransaction.count)
+			guard let close = rest.firstIndex(of: "]"),
+				  let toRange = rest.range(of: " to [") else { return }
+			let transaction = String(rest[..<close])
+			guard let target = UnsubscribeTracker.bracketed(rest[toRange.upperBound...]) else { return }
+			lock.lock()
+			defer { lock.unlock() }
+			switch target {
+			case "TRYING", "PROCEEDING":
+				if states[transaction] == nil || states[transaction] == .queued { states[transaction] = .sent }
+			case "COMPLETED", "TERMINATED":
+				switch states[transaction] {
+				case .queued: states[transaction] = .dropped
+				case .sent: states[transaction] = .answered
+				default: break
+				}
+			default:
+				break
+			}
+		} else if line.hasPrefix(UnsubscribeTracker.listClosing) && line.hasSuffix("subscriptions") {
+			lock.lock()
+			listsClosed += 1
+			lock.unlock()
+		}
+	}
+
+	private static func bracketed(_ text: Substring) -> String? {
+		guard let close = text.firstIndex(of: "]") else { return nil }
+		let value = text[..<close]
+		return value.isEmpty ? nil : String(value)
 	}
 }
 

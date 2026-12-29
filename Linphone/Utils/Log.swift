@@ -171,7 +171,22 @@ class Log: LoggingServiceDelegate {
 #endif
 		
 	func onLogMessageWritten(logService: LoggingService, domain: String, level: LogLevel, message: String) {
+		Log.lineObserverLock.lock()
+		let observer = Log.lineObserver
+		Log.lineObserverLock.unlock()
+		observer?(message)
 		output(message, level.rawValue, domain)
+	}
+
+	private static let lineObserverLock = NSLock()
+	private static var lineObserver: ((String) -> Void)?
+
+	/// Hands every log line, the SDK's included, to `observer` until it is set to nil; the background stop follows its
+	/// unsubscribes this way. The observer runs on the thread that logs and must not log itself.
+	static func setLineObserver(_ observer: ((String) -> Void)?) {
+		lineObserverLock.lock()
+		lineObserver = observer
+		lineObserverLock.unlock()
 	}
 
 	public class func stackTrace() {
