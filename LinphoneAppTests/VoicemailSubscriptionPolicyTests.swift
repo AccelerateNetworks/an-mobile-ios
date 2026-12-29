@@ -82,7 +82,7 @@ final class VoicemailSubscriptionPolicyTests: XCTestCase {
 	}
 
 	func testVoicemailExpiresStaysUnderTheNonceLifetime() {
-		// the PBX takes a nonce for 60 s after its last use; refreshes go at 90 %
-		XCTAssertLessThan(CoreContext.voicemailSubscribeExpires, 60)
+		// the PBX takes a nonce for 900 s after its last use on the app profile; refreshes go at 90 %
+		XCTAssertLessThan(CoreContext.voicemailSubscribeExpires, 900)
 	}
 }

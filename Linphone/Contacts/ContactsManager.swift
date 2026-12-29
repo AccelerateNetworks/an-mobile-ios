@@ -1595,7 +1595,7 @@ final class ContactsManager: ObservableObject {
 	/// The app is going to the background and its core will stop: ends every presence subscription now, while the core
 	/// still runs, so that each SUBSCRIBE Expires: 0 leaves the phone. Stopping the core first left them all open on the
 	/// PBX, which kept sending NOTIFYs to dialogs the app no longer had (481) until they expired. The PBX takes them
-	/// without a challenge only while the dialog's nonce is fresh, hence the short subscribe_expires (linphonerc-factory).
+	/// without a challenge only while the dialog's nonce is fresh: 900 s on the app profile, over the 600 s Expires.
 	/// Every list is turned off, so the SDK sends all the unsubscribes at once: the directory's batches could not finish
 	/// in the time the stop allows on a busy core queue. The friends keep their flags; the next start (or a return to
 	/// the foreground) turns the directory on again in batches. Returns how many subscriptions are being ended.

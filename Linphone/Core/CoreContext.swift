@@ -165,9 +165,10 @@ class CoreContext: ObservableObject {
 	/// Set when the app becomes active (and by onEnterForeground), cleared by onEnterBackground; a push or background
 	/// launch never sets it. Core queue.
 	private var appInForeground = false
-	/// Same rule as the presence Expires (linphonerc-factory [sip] subscribe_expires): under the PBX's 60 s nonce
-	/// lifetime, so the unsubscribe at background is not challenged
-	static let voicemailSubscribeExpires = 50
+	/// Same as the presence Expires (SDK default 600 s). It must stay under the PBX's nonce lifetime on the app profile
+	/// (900 s after the last request it authorized), so the unsubscribe at background is not challenged: the SDK drops
+	/// a dialog whose Expires 0 is challenged, and the PBX then keeps the subscription until it expires.
+	static let voicemailSubscribeExpires = 600
 	/// Repeats while the core is On, see reassertMainCoreClaim. Core queue only.
 	private var sharedCoreClaimTimer: DispatchSourceTimer?
 	private var callStateCallBacks: [((Call.State) -> Void)] = []
