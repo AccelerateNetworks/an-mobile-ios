@@ -168,4 +168,18 @@ final class PresenceBatcherTests: XCTestCase {
 		XCTAssertTrue(list.friends.allSatisfy { $0.flag })
 		XCTAssertFalse(batcher.isRunning)
 	}
+
+	func testDrainKeepsTheCoreOnForItsSecondsOnly() {
+		let start = Date(timeIntervalSince1970: 1_000)
+		let drain = SubscriptionDrain(started: start, seconds: 1)
+		XCTAssertTrue(drain.shouldWait(now: start))
+		XCTAssertTrue(drain.shouldWait(now: start.addingTimeInterval(0.99)))
+		XCTAssertFalse(drain.shouldWait(now: start.addingTimeInterval(1)))
+		XCTAssertFalse(drain.shouldWait(now: start.addingTimeInterval(30)))
+	}
+
+	func testDrainStaysWithinTheBackgroundBudget() {
+		// the background stop may grow by about 2 s at most, the core stop itself included
+		XCTAssertLessThanOrEqual(CoreContext.subscriptionDrainSeconds, 1.5)
+	}
 }

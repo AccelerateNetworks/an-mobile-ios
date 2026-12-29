@@ -151,6 +151,10 @@ class CoreContext: ObservableObject {
 	private static let registerSettleAttempts = 20 // x 0.25 s
 	private static let logUploadSettleAttempts = 100 // x 0.25 s, within the ~30 s background time
 	private static let startSettleAttempts = 80 // x 0.25 s, within the ~30 s background time
+	/// How long the background stop keeps the core on after the unsubscribes went out, for the PBX's answers
+	static let subscriptionDrainSeconds: TimeInterval = 1
+	/// The unsubscribes started when the app went to the background; nil when there is nothing to wait for. Core queue.
+	private var subscriptionDrain: SubscriptionDrain?
 	/// Repeats while the core is On, see reassertMainCoreClaim. Core queue only.
 	private var sharedCoreClaimTimer: DispatchSourceTimer?
 	private var callStateCallBacks: [((Call.State) -> Void)] = []
@@ -1161,11 +1165,17 @@ class CoreContext: ObservableObject {
 
 			let wasOn = self.mCore.globalState == .On
 			if !wasOn { CoreContext.clearOwedPhoneNotices() }
+			let endingPresence = ContactsManager.shared.presenceEndingActive
+			self.finishSubscriptionDrain(reason: "back in the foreground")
 			try? self.mCore.start()
 			if wasOn {
 				// The core was not stopped in the background: the notification extension may have registered in its
 				// place meanwhile
 				self.reassertMainCoreClaim(core: self.mCore, reason: "foreground")
+				// back before the core stopped: the subscriptions ended for the stop are started again
+				if endingPresence {
+					ContactsManager.shared.applyPresenceSubscriptions(core: self.mCore, reason: "back in the foreground")
+				}
 			}
 			AppServices.corePreferences.reloadFromConfig()
 			ContactsManager.shared.refreshPbxStatus(core: self.mCore)
@@ -1195,6 +1205,7 @@ class CoreContext: ObservableObject {
 			Log.info("[onEnterForegroundOrBackground] Entering background, un-PUBLISHING presence info")
 			
 			self.updatePresence(core: self.mCore, presence: .Offline)
+			self.beginSubscriptionDrain(core: self.mCore)
 			self.mCore.iterate()
 			self.stopCoreWhenRegistrationsSettle(generation: self.foregroundGeneration, attempt: 0, completion: endBackgroundTask)
 		}
@@ -1205,6 +1216,7 @@ class CoreContext: ObservableObject {
 	/// Wait, bounded, for no account to be in Progress. Must run on coreQueue.
 	private func stopCoreWhenRegistrationsSettle(generation: Int, attempt: Int, completion: @escaping () -> Void) {
 		guard generation == foregroundGeneration else {
+			// onEnterForeground has ended the drain and started the subscriptions again
 			Log.info("[onEnterForegroundOrBackground] Back in foreground, dropping deferred core stop")
 			completion()
 			return
@@ -1213,6 +1225,7 @@ class CoreContext: ObservableObject {
 		// core would end it after CallKit was told about it
 		guard mCore.calls.isEmpty else {
 			Log.info("[onEnterForegroundOrBackground] Skipped stop: active call in progress")
+			restartSubscriptionsAfterSkippedStop()
 			completion()
 			return
 		}
@@ -1229,15 +1242,19 @@ class CoreContext: ObservableObject {
 				return
 			}
 			Log.info("[onEnterForegroundOrBackground] Skipped stop: core is \(mCore.globalState)")
+			finishSubscriptionDrain(reason: "stop skipped")
 			completion()
 			return
 		}
 		let registering = mCore.accountList.filter { $0.state == .Progress }
 		// An automatic log upload after the last call also needs the core; it has its own timeout
 		let uploadingLogs = AutoLogUploader.shared.isUploading && attempt < CoreContext.logUploadSettleAttempts
-		if (!registering.isEmpty && attempt < CoreContext.registerSettleAttempts) || uploadingLogs {
+		// each SUBSCRIBE Expires: 0 went out at once when the app went to the background; the PBX's answers get
+		// subscriptionDrainSeconds before the transport goes away, so the stop takes at most that much longer
+		let draining = subscriptionDrain?.shouldWait(now: Date()) ?? false
+		if (!registering.isEmpty && attempt < CoreContext.registerSettleAttempts) || uploadingLogs || draining {
 			if attempt == 0 {
-				Log.info("[onEnterForegroundOrBackground] Delaying core stop, \(registering.count) registration(s) in flight, log upload \(AutoLogUploader.shared.isUploading)")
+				Log.info("[onEnterForegroundOrBackground] Delaying core stop, \(registering.count) registration(s) in flight, log upload \(AutoLogUploader.shared.isUploading), ending subscriptions \(draining)")
 			}
 			coreQueue.asyncAfter(deadline: .now() + 0.25) {
 				self.stopCoreWhenRegistrationsSettle(generation: generation, attempt: attempt + 1, completion: completion)
@@ -1249,12 +1266,63 @@ class CoreContext: ObservableObject {
 		}
 		guard mCore.calls.isEmpty else {
 			Log.info("[onEnterForegroundOrBackground] Skipped stop: a call arrived while waiting")
+			restartSubscriptionsAfterSkippedStop()
 			completion()
 			return
 		}
+		finishSubscriptionDrain(reason: "core stops")
 		Log.info("[onEnterForegroundOrBackground] Stopping core because no active calls")
 		mCore.stop()
 		completion()
+	}
+
+	/// The app goes to the background and the core will stop: the subscriptions are ended first, while the core runs,
+	/// and the stop waits (bounded) for them. Before, the core stopped 50 ms after the SDK queued the unsubscribes, so
+	/// the PBX kept every dialog until it expired and sent NOTIFYs into the void. Not with a call: the core is not
+	/// stopped then. Core queue.
+	private func beginSubscriptionDrain(core: Core) {
+		guard core.globalState == .On, core.calls.isEmpty else { return }
+		let ending = ContactsManager.shared.endPresenceSubscriptions(core: core)
+		subscriptionDrain = ending > 0 ? CoreContext.newSubscriptionDrain() : nil
+	}
+
+	private static func newSubscriptionDrain(seconds: TimeInterval = subscriptionDrainSeconds) -> SubscriptionDrain {
+		SubscriptionDrain(started: Date(), seconds: seconds)
+	}
+
+	/// Logs how the drain went and lets subscriptions start again. Core queue.
+	private func finishSubscriptionDrain(reason: String) {
+		let ended = ContactsManager.shared.presenceEndingDone()
+		if let drain = subscriptionDrain {
+			Log.info("[onEnterForegroundOrBackground] \(ended) presence subscription(s) ended, core kept on \(Int(Date().timeIntervalSince(drain.started) * 1000)) ms for them (\(reason))")
+		}
+		subscriptionDrain = nil
+	}
+
+	/// The app is being terminated while its core runs: ends the subscriptions as the background stop does, iterating
+	/// here for at most `limit` (termination gives a few seconds), then the caller stops the core. Core queue.
+	func endSubscriptionsBeforeTermination(core: Core, limit: TimeInterval = 1) {
+		guard core.globalState == .On, core.calls.isEmpty else { return }
+		guard ContactsManager.shared.endPresenceSubscriptions(core: core) > 0 else {
+			finishSubscriptionDrain(reason: "app terminated")
+			return
+		}
+		let drain = CoreContext.newSubscriptionDrain(seconds: limit)
+		subscriptionDrain = drain
+		while drain.shouldWait(now: Date()) {
+			core.iterate()
+			usleep(20_000)
+		}
+		finishSubscriptionDrain(reason: "app terminated")
+	}
+
+	/// A call keeps the core on in the background: presence goes on as before. Core queue.
+	private func restartSubscriptionsAfterSkippedStop() {
+		let wasEnding = ContactsManager.shared.presenceEndingActive
+		finishSubscriptionDrain(reason: "stop skipped")
+		if wasEnding && mCore.globalState == .On {
+			ContactsManager.shared.applyPresenceSubscriptions(core: mCore, reason: "core kept on for a call")
+		}
 	}
 	
 	func recordRemotePushTokenForwarded(_ token: String) {
@@ -1826,3 +1894,16 @@ final class MessageSendWatchdog {
 		return true
 	}
 }
+
+/// How long the background stop keeps the core on for the subscriptions it ended: `seconds` from `started`, when the
+/// unsubscribes went out. There is no completion signal to wait for: the SDK deletes each dialog on the 2xx, so the
+/// PBX's last NOTIFY is refused and the friend's state does not change.
+struct SubscriptionDrain {
+	let started: Date
+	let seconds: TimeInterval
+
+	func shouldWait(now: Date) -> Bool {
+		now.timeIntervalSince(started) < seconds
+	}
+}
+

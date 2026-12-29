@@ -84,6 +84,7 @@ class NotificationService: UNNotificationServiceExtension {
     var lc: Core?
     var coreDelegate: CoreDelegate?
     var phoneNoticesDelegate: CoreDelegate?
+    var noPresenceDelegate: CoreDelegate?
     var iterateTimer: DispatchSourceTimer?
     private var mergeDbLockFd: Int32 = -1
 
@@ -411,6 +412,20 @@ class NotificationService: UNNotificationServiceExtension {
 			})
 			phoneNoticesDelegate = phoneNotices
 			lc.addDelegate(delegate: phoneNotices)
+			// Never any presence subscription from here: the shared config can hold the SDK's switch on ([net]
+			// friendlist_subscription_enabled, written by older app versions), and then each wake subscribed every
+			// flagged friend once registered and left the dialogs open on the PBX when it stopped. The lists are turned
+			// off in memory only, as they load (Startup) and before the account registers (Configuring, On); the config
+			// is not touched, since the app reads the SDK's switch as the user's presence choice.
+			let noPresence = CoreDelegateStub(onGlobalStateChanged: { (core: Core, state: GlobalState, _: String) in
+				if state == .Configuring || state == .On {
+					NotificationService.turnOffPresence(core.friendsLists)
+				}
+			}, onFriendListCreated: { (_: Core, list: FriendList) in
+				NotificationService.turnOffPresence([list])
+			})
+			noPresenceDelegate = noPresence
+			lc.addDelegate(delegate: noPresence)
 			return true
 		} else {
 			releaseMergeDbLock()
@@ -418,6 +433,14 @@ class NotificationService: UNNotificationServiceExtension {
 		}
 	}
     
+    /// Turns the lists' presence subscriptions off for this core only (nothing is written to the config or DB)
+    static func turnOffPresence(_ lists: [FriendList]) {
+        for list in lists where list.subscriptionsEnabled {
+            list.subscriptionsEnabled = false
+            Log.info("[msgNotificationService] presence off for friend list [\(list.displayName ?? "")]")
+        }
+    }
+
     func stopCore() {
         Log.info("stop core")
         if let lc = lc {

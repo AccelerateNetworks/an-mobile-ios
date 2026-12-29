@@ -276,6 +276,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 				Log.info("applicationWillTerminate - Stopping linphone core")
 				MagicSearchSingleton.shared.destroyMagicSearch()
 				if core.globalState != GlobalState.Off {
+					coreContext.endSubscriptionsBeforeTermination(core: core)
 					core.stop()
 				} else {
 					Log.info("applicationWillTerminate - Core already stopped")

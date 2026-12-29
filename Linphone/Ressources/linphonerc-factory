@@ -23,6 +23,11 @@ zrtp_key_agreements_suites=MS_ZRTP_KEY_AGREEMENT_K255_MLK512,MS_ZRTP_KEY_AGREEME
 chat_messages_aggregation_delay=250
 chat_messages_aggregation=1
 update_presence_model_timestamp_before_publish_expires_refresh=1
+# Presence SUBSCRIBE lifetime (SDK default 600 s). It must stay under the PBX's nonce lifetime (60 s after the last
+# request it authorized): refreshes then go out at 90 % (45 s) with a nonce the PBX still takes, so the unsubscribes
+# sent before the core stops are not challenged. A challenged unsubscribe is never retried in its dialog by the SDK,
+# and the PBX then keeps the dialog until it expires. A kill or crash cannot unsubscribe: those dialogs last 50 s.
+subscribe_expires=50
 
 [sound]
 #remove this property for any application that is not Linphone public version itself

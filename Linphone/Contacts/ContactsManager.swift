@@ -771,10 +771,15 @@ final class ContactsManager: ObservableObject {
 	
 	func addFriendListDelegate() {
 		self.coreContext.doOnCoreQueue { core in
-			core.friendListSubscriptionEnabled = true
-			
+			// Not the SDK's switch (core.friendListSubscriptionEnabled): it writes [net] friendlist_subscription_enabled=1
+			// to the config the notification extension shares, so the extension's own core came up with every list on,
+			// and it made the SDK end and restart every subscription at each background and foreground on its own.
+			// The app's switch turns the lists on (the directory a few at a time).
+			self.applyPresenceSubscriptions(core: core, reason: "contacts loaded")
 			core.friendsLists.forEach { friendList in
-				friendList.updateSubscriptions()
+				if friendList.subscriptionsEnabled && friendList.getCobject != self.directoryWatchedList?.getCobject {
+					friendList.updateSubscriptions()
+				}
 			}
 			
 			if let friendListDelegateToDelete = self.friendListDelegate {
@@ -1492,6 +1497,10 @@ final class ContactsManager: ObservableObject {
 		}
 		directoryWatchedList = friendList
 		directoryWatched = watchedFriends
+		if presenceEndingActive {
+			Log.info("\(ContactsManager.TAG) Directory presence on [\(homeDomain)]: \(watchedFriends.count) extension(s), held while the core stops")
+			return
+		}
 		let target = presenceTarget(list: friendList, core: core)
 		let queued = presenceWanted(core: core)
 			? directoryPresence.start(target, ordered: watchedFriends, restart: false)
@@ -1560,6 +1569,8 @@ final class ContactsManager: ObservableObject {
 	/// Core On: lists start with their subscriptions off (the SDK's switch is off). Other lists are turned on as the
 	/// SDK did; the directory goes on a few at a time once its friends are known (enableDirectoryPresenceSubscriptions).
 	func applyPresenceSubscriptions(core: Core, reason: String) {
+		// a registration that settles while the core is being stopped must not subscribe again
+		if presenceEndingActive { return }
 		let wanted = presenceWanted(core: core)
 		for list in core.friendsLists {
 			if let watched = directoryWatchedList, watched.getCobject == list.getCobject {
@@ -1574,6 +1585,46 @@ final class ContactsManager: ObservableObject {
 			list.subscriptionsEnabled = wanted
 			Log.info("\(ContactsManager.TAG) Friend list [\(list.displayName ?? "")] presence \(wanted ? "on" : "off") (\(reason))")
 		}
+	}
+
+	/// Friends whose subscription endPresenceSubscriptions ended, for the log
+	private var presenceEnding: [Friend] = []
+	/// Set from endPresenceSubscriptions until presenceEndingDone: nothing subscribes meanwhile
+	private(set) var presenceEndingActive = false
+
+	/// The app is going to the background and its core will stop: ends every presence subscription now, while the core
+	/// still runs, so that each SUBSCRIBE Expires: 0 leaves the phone. Stopping the core first left them all open on the
+	/// PBX, which kept sending NOTIFYs to dialogs the app no longer had (481) until they expired. The PBX takes them
+	/// without a challenge only while the dialog's nonce is fresh, hence the short subscribe_expires (linphonerc-factory).
+	/// Every list is turned off, so the SDK sends all the unsubscribes at once: the directory's batches could not finish
+	/// in the time the stop allows on a busy core queue. The friends keep their flags; the next start (or a return to
+	/// the foreground) turns the directory on again in batches. Returns how many subscriptions are being ended.
+	@discardableResult
+	func endPresenceSubscriptions(core: Core) -> Int {
+		var ending: [Friend] = []
+		for list in core.friendsLists where list.subscriptionsEnabled {
+			if let watched = directoryWatchedList, watched.getCobject == list.getCobject {
+				ending += directoryPresence.invalidated ? [] : directoryWatched.filter { $0.subscribesEnabled }
+				directoryPresence.release(nil)
+			} else {
+				ending += list.friends.filter { $0.subscribesEnabled }
+			}
+			list.subscriptionsEnabled = false
+		}
+		presenceEnding = ending
+		presenceEndingActive = true
+		if !ending.isEmpty {
+			Log.info("\(ContactsManager.TAG) Ending \(ending.count) presence subscription(s) before the core stops")
+		}
+		return ending.count
+	}
+
+	/// The stop is over (core stopped, or back in the foreground): forgets the friends being ended, returns how many
+	func presenceEndingDone() -> Int {
+		let total = presenceEnding.count
+		presenceEnding = []
+		presenceEndingActive = false
+		return total
 	}
 
 	/// The network was lost, or the default account is no longer registered: the SDK would send every subscription
@@ -1591,6 +1642,7 @@ final class ContactsManager: ObservableObject {
 	/// changed): the server may have lost them, and the SDK refuses NOTIFYs on dialogs it no longer knows. The
 	/// directory list does it a few extensions at a time, other lists all at once as before.
 	func restartPresenceSubscriptions(core: Core, reason: String) {
+		if presenceEndingActive { return }
 		for friendList in core.friendsLists {
 			if let watched = directoryWatchedList, watched.getCobject == friendList.getCobject {
 				guard presenceWanted(core: core) else { continue }
