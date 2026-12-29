@@ -18,6 +18,7 @@
  */
 
 import XCTest
+import linphonesw
 @testable import LinphoneApp
 
 final class VoicemailSubscriptionPolicyTests: XCTestCase {
@@ -84,5 +85,29 @@ final class VoicemailSubscriptionPolicyTests: XCTestCase {
 	func testVoicemailExpiresStaysUnderTheNonceLifetime() {
 		// the PBX takes a nonce for 900 s after its last use on the app profile; refreshes go at 90 %
 		XCTAssertLessThan(CoreContext.voicemailSubscribeExpires, 900)
+	}
+
+	private func mwi(_ body: String) -> MessageWaitingIndication? {
+		guard let content = try? Factory.Instance.createContent() else { return nil }
+		content.type = "application"
+		content.subtype = "simple-message-summary"
+		content.utf8Text = body
+		return try? Factory.Instance.createMessageWaitingIndicationFromContent(content: content)
+	}
+
+	func testThePbxFirstAnswerCarriesNoCount() {
+		// the PBX's NOTIFY right after a SUBSCRIBE: the app keeps its last count for it
+		let first = mwi("Messages-Waiting: no\r\nMessage-Account: sip:105@example.invalid\r\n\r\n")
+		XCTAssertNotNil(first)
+		XCTAssertEqual(first?.hasMessageWaiting(), false)
+		XCTAssertEqual(first?.summaries.count, 0)
+	}
+
+	func testAllReadCarriesACount() {
+		// a real update after the last new message is heard: the app shows no banner
+		let allRead = mwi("Messages-Waiting: no\r\nMessage-Account: sip:105@example.invalid\r\nVoice-Message: 0/2 (0/0)\r\n")
+		XCTAssertEqual(allRead?.hasMessageWaiting(), false)
+		XCTAssertEqual(allRead?.summaries.count, 1)
+		XCTAssertEqual(allRead?.summaries.first?.nbNew, 0)
 	}
 }

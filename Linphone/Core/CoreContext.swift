@@ -1455,6 +1455,7 @@ class CoreContext: ObservableObject {
 			voicemailEvent = event
 			voicemailIdentity = identity.asStringUriOnly()
 			Log.info("[VoicemailSubscription] Subscribing to message-summary for [\(identity.asStringUriOnly())], expires \(CoreContext.voicemailSubscribeExpires) s (\(reason))")
+			refreshVoicemailCountFromList(identity: identity.asStringUriOnly())
 		} catch {
 			Log.error("[VoicemailSubscription] Could not subscribe to message-summary for [\(identity.asStringUriOnly())]: \(error) (\(reason))")
 		}
@@ -1494,6 +1495,12 @@ class CoreContext: ObservableObject {
 				}
 			}
 		} else {
+			// The PBX answers a new SUBSCRIBE at once with "Messages-Waiting: no" and no count before it knows the
+			// mailbox; a real update always carries "Voice-Message: new/old". That first answer must not hide the count.
+			if mwi.summaries.isEmpty {
+				Log.info("[CoreContext][onMessageWaitingIndicationChanged] \(source) received with no count, keeping the last count")
+				return
+			}
 			Log.info("[CoreContext][onMessageWaitingIndicationChanged] \(source) received, no message is waiting")
 			if forDefaultAccount || mwi.accountAddress == nil {
 				VoicemailCountCache().save(0, identity: defaultAccount.asStringUriOnly())
@@ -1501,6 +1508,22 @@ class CoreContext: ObservableObject {
 			DispatchQueue.main.async {
 				withAnimation {
 					SharedMainViewModel.shared.waitingMessageCount = 0
+				}
+			}
+		}
+	}
+
+	/// Where this device has the voicemail list, its count of new messages is the current one: shown on every
+	/// subscription, so the banner is right on open even when the PBX's NOTIFY carries no count.
+	private func refreshVoicemailCountFromList(identity: String) {
+		guard VoicemailApiConfig.from(core: mCore) != nil else { return }
+		VoicemailService.shared.list { result in
+			guard case .success(let list) = result else { return }
+			Log.info("[VoicemailSubscription] Voicemail list says [\(list.new)] new")
+			VoicemailCountCache().save(list.new, identity: identity)
+			DispatchQueue.main.async {
+				withAnimation {
+					SharedMainViewModel.shared.waitingMessageCount = list.new
 				}
 			}
 		}
