@@ -155,6 +155,19 @@ class CoreContext: ObservableObject {
 	static let subscriptionDrainSeconds: TimeInterval = 1
 	/// The unsubscribes started when the app went to the background; nil when there is nothing to wait for. Core queue.
 	private var subscriptionDrain: SubscriptionDrain?
+	/// The app's own message-summary subscription, held while the app is in the foreground only: the PBX no longer
+	/// sends the count at each REGISTER. Core queue.
+	private var voicemailEvent: Event?
+	private var voicemailIdentity: String?
+	private var voicemailEventDelegate: EventDelegate?
+	/// Subscriptions just ended, kept referenced until the core stops so their unsubscribe is not dropped. Core queue.
+	private var voicemailEnding: [Event] = []
+	/// Set when the app becomes active (and by onEnterForeground), cleared by onEnterBackground; a push or background
+	/// launch never sets it. Core queue.
+	private var appInForeground = false
+	/// Same rule as the presence Expires (linphonerc-factory [sip] subscribe_expires): under the PBX's 60 s nonce
+	/// lifetime, so the unsubscribe at background is not challenged
+	static let voicemailSubscribeExpires = 50
 	/// Repeats while the core is On, see reassertMainCoreClaim. Core queue only.
 	private var sharedCoreClaimTimer: DispatchSourceTimer?
 	private var callStateCallBacks: [((Call.State) -> Void)] = []
@@ -171,6 +184,7 @@ class CoreContext: ObservableObject {
 
 		}
 		observeMDMNotifications()
+		observeAppActive()
 
 		CoreContext.instantiationLock.lock()
 		CoreContext.instantiated = true
@@ -498,6 +512,8 @@ class CoreContext: ObservableObject {
 					// Every foreground start (and the start after provisioning): fill history gaps from the PBX
 					HistorySync.shared.onCoreStarted(core: core)
 					ContactsManager.shared.syncDirectoryIfChanged(core: core)
+					self.showCachedVoicemailCount(core: core)
+					self.updateVoicemailSubscription(core: core, reason: "core started")
 					
 					DispatchQueue.main.async {
 						self.coreHasStartedOnce = true
@@ -505,6 +521,15 @@ class CoreContext: ObservableObject {
 						self.accounts = accountModels
 					}
 				} else {
+					if state == GlobalState.Shutdown {
+						// a stop that did not go through the background drain (provisioning restart): the SDK's own
+						// shutdown still sends this unsubscribe
+						self.endVoicemailSubscription(reason: "core stopping")
+					} else if state == GlobalState.Off {
+						self.voicemailEvent = nil
+						self.voicemailIdentity = nil
+						self.voicemailEnding = []
+					}
 					self.stopDispatch()
 					MagicSearchSingleton.shared.destroyMagicSearch()
 					DispatchQueue.main.async {
@@ -683,7 +708,11 @@ class CoreContext: ObservableObject {
 					if self.hadRegistration.contains(accountKey) && (previousState == .Failed || previousState == .Progress) {
 						ContactsManager.shared.restartPresenceSubscriptions(core: core, reason: "Registered again after a lost connection")
 					}
+					let reconnected = self.hadRegistration.contains(accountKey) && (previousState == .Failed || previousState == .Progress)
 					self.hadRegistration.insert(accountKey)
+					if account.getCobject == core.defaultAccount?.getCobject {
+						self.updateVoicemailSubscription(core: core, reason: "registered", reconnected: reconnected)
+					}
 					
 					if let defaultAccountParams = self.mCore.defaultAccount?.params, defaultAccountParams.publishEnabled == false {
 						let params = defaultAccountParams
@@ -734,6 +763,7 @@ class CoreContext: ObservableObject {
 					}
 					
 					ContactsManager.shared.fetchContacts()
+					self.updateVoicemailSubscription(core: self.mCore, reason: "default account changed")
 				}
 			}, onAccountAdded: { (_: Core, acc: Account) in
 				self.forceRemotePushToMatchVoipPushSettings(account: acc)
@@ -753,35 +783,8 @@ class CoreContext: ObservableObject {
 				DispatchQueue.main.async {
 					self.accounts = accountModels
 				}
-			}, onMessageWaitingIndicationChanged: { (core: Core, event: Event, mwi: MessageWaitingIndication) in
-				// The voicemail list (if open) reloads from the PBX on every MWI change
-				DispatchQueue.main.async {
-					NotificationCenter.default.post(name: .anVoicemailMwiChanged, object: nil)
-				}
-                if (mwi.hasMessageWaiting()) {
-                    let summaries = mwi.summaries
-                    Log.info(
-                        "[CoreContext][onMessageWaitingIndicationChanged] MWI NOTIFY received, messages are waiting (\(summaries.count) summaries)"
-                    )
-                    
-                    if let defaultAccount = core.defaultAccount?.params?.identityAddress, let mwiAccount = mwi.accountAddress, defaultAccount.weakEqual(address2: mwiAccount){
-                        if !summaries.isEmpty {
-                            let summary = summaries.first
-                            DispatchQueue.main.async {
-                                withAnimation {
-                                    SharedMainViewModel.shared.waitingMessageCount = Int(summary?.nbNew ?? 0)
-                                }
-                            }
-                        }
-                    }
-				} else {
-					Log.info("[CoreContext][onMessageWaitingIndicationChanged] MWI NOTIFY received, no message is waiting")
-					DispatchQueue.main.async {
-						withAnimation {
-							SharedMainViewModel.shared.waitingMessageCount = 0
-						}
-					}
-				}
+			}, onMessageWaitingIndicationChanged: { (core: Core, _: Event, mwi: MessageWaitingIndication) in
+				self.handleMessageWaitingIndication(core: core, mwi: mwi, fromOurSubscription: false)
 			})
 			
 			self.mCore.addDelegate(delegate: self.mCoreDelegate)
@@ -1162,6 +1165,7 @@ class CoreContext: ObservableObject {
 		coreQueue.async {
 			Log.info("[onEnterForegroundOrBackground] Entering foreground")
 			self.foregroundGeneration += 1
+			self.appInForeground = true
 
 			let wasOn = self.mCore.globalState == .On
 			if !wasOn { CoreContext.clearOwedPhoneNotices() }
@@ -1176,6 +1180,7 @@ class CoreContext: ObservableObject {
 				if endingPresence {
 					ContactsManager.shared.applyPresenceSubscriptions(core: self.mCore, reason: "back in the foreground")
 				}
+				self.updateVoicemailSubscription(core: self.mCore, reason: "back in the foreground")
 			}
 			AppServices.corePreferences.reloadFromConfig()
 			ContactsManager.shared.refreshPbxStatus(core: self.mCore)
@@ -1203,6 +1208,7 @@ class CoreContext: ObservableObject {
 				AutoLogUploader.scheduleBackgroundRefresh()
 			}
 			Log.info("[onEnterForegroundOrBackground] Entering background, un-PUBLISHING presence info")
+			self.appInForeground = false
 			
 			self.updatePresence(core: self.mCore, presence: .Offline)
 			self.beginSubscriptionDrain(core: self.mCore)
@@ -1281,9 +1287,10 @@ class CoreContext: ObservableObject {
 	/// the PBX kept every dialog until it expired and sent NOTIFYs into the void. Not with a call: the core is not
 	/// stopped then. Core queue.
 	private func beginSubscriptionDrain(core: Core) {
+		let voicemailEnded = updateVoicemailSubscription(core: core, reason: "background")
 		guard core.globalState == .On, core.calls.isEmpty else { return }
 		let ending = ContactsManager.shared.endPresenceSubscriptions(core: core)
-		subscriptionDrain = ending > 0 ? CoreContext.newSubscriptionDrain() : nil
+		subscriptionDrain = ending > 0 || voicemailEnded ? CoreContext.newSubscriptionDrain() : nil
 	}
 
 	private static func newSubscriptionDrain(seconds: TimeInterval = subscriptionDrainSeconds) -> SubscriptionDrain {
@@ -1303,7 +1310,9 @@ class CoreContext: ObservableObject {
 	/// here for at most `limit` (termination gives a few seconds), then the caller stops the core. Core queue.
 	func endSubscriptionsBeforeTermination(core: Core, limit: TimeInterval = 1) {
 		guard core.globalState == .On, core.calls.isEmpty else { return }
-		guard ContactsManager.shared.endPresenceSubscriptions(core: core) > 0 else {
+		appInForeground = false
+		let voicemailEnded = updateVoicemailSubscription(core: core, reason: "app terminated")
+		guard ContactsManager.shared.endPresenceSubscriptions(core: core) > 0 || voicemailEnded else {
 			finishSubscriptionDrain(reason: "app terminated")
 			return
 		}
@@ -1322,6 +1331,153 @@ class CoreContext: ObservableObject {
 		finishSubscriptionDrain(reason: "stop skipped")
 		if wasEnding && mCore.globalState == .On {
 			ContactsManager.shared.applyPresenceSubscriptions(core: mCore, reason: "core kept on for a call")
+		}
+	}
+
+	/// The scenePhase handler only sees changes, not a cold launch's first one. A push or background launch stays in
+	/// the background state until the user opens the app: leaving it is what starts the voicemail subscription.
+	private func observeAppActive() {
+		for name in [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
+			NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+				self?.markAppActive(reason: "app in the foreground")
+			}
+		}
+		// this context may be created after the app came to the foreground
+		DispatchQueue.main.async { [weak self] in
+			if UIApplication.shared.applicationState != .background {
+				self?.markAppActive(reason: "launched in the foreground")
+			}
+		}
+	}
+
+	private func markAppActive(reason: String) {
+		coreQueue.async {
+			guard !self.appInForeground else { return }
+			self.appInForeground = true
+			self.updateVoicemailSubscription(core: self.mCore, reason: reason)
+		}
+	}
+
+	/// Subscribes to the default account's message-summary while the app is in the foreground, and ends it otherwise.
+	/// Returns true when it sent an unsubscribe. Core queue.
+	@discardableResult
+	func updateVoicemailSubscription(core: Core, reason: String, reconnected: Bool = false) -> Bool {
+		if let event = voicemailEvent, event.subscriptionState == .Error || event.subscriptionState == .Terminated {
+			Log.info("[VoicemailSubscription] Subscription for [\(voicemailIdentity ?? "")] is \(event.subscriptionState), dropping it")
+			voicemailEvent = nil
+			voicemailIdentity = nil
+		}
+		let account = core.defaultAccount
+		let identity = account?.params?.identityAddress
+		let action = VoicemailSubscriptionPolicy.decide(
+			foreground: appInForeground,
+			coreOn: core.globalState == .On,
+			accountIdentity: identity?.asStringUriOnly(),
+			accountRegistered: account?.state == .Ok,
+			sdkMwiConfigured: account?.params?.mwiServerAddress != nil,
+			subscribedIdentity: voicemailEvent == nil ? nil : voicemailIdentity,
+			reconnected: reconnected)
+		if action != .none || reason != "registered" {
+			Log.info("[VoicemailSubscription] \(action) (\(reason)): foreground \(appInForeground), core \(core.globalState), registered \(account?.state == .Ok), held \(voicemailEvent != nil)")
+		}
+		switch action {
+		case .none:
+			return false
+		case .unsubscribe:
+			return endVoicemailSubscription(reason: reason)
+		case .resubscribe:
+			endVoicemailSubscription(reason: reason)
+			if let identity { startVoicemailSubscription(core: core, identity: identity, reason: reason) }
+			return false
+		case .subscribe:
+			if let identity { startVoicemailSubscription(core: core, identity: identity, reason: reason) }
+			return false
+		}
+	}
+
+	private func startVoicemailSubscription(core: Core, identity: Address, reason: String) {
+		do {
+			let event = try core.createSubscribe(resource: identity, event: "message-summary",
+												 expires: CoreContext.voicemailSubscribeExpires)
+			event.addCustomHeader(name: "Accept", value: "application/simple-message-summary")
+			let delegate = EventDelegateStub(onNotifyReceived: { [weak self] (event: Event, content: Content?) in
+				guard let self, event.getCobject == self.voicemailEvent?.getCobject else {
+					Log.warn("[VoicemailSubscription] NOTIFY for a subscription that was ended, ignoring it")
+					return
+				}
+				guard let content, let mwi = try? Factory.Instance.createMessageWaitingIndicationFromContent(content: content) else {
+					Log.warn("[VoicemailSubscription] NOTIFY with no message summary in it")
+					return
+				}
+				self.handleMessageWaitingIndication(core: core, mwi: mwi, fromOurSubscription: true)
+			})
+			event.addDelegate(delegate: delegate)
+			voicemailEventDelegate = delegate
+			try event.sendSubscribe(body: nil)
+			voicemailEvent = event
+			voicemailIdentity = identity.asStringUriOnly()
+			Log.info("[VoicemailSubscription] Subscribing to message-summary for [\(identity.asStringUriOnly())], expires \(CoreContext.voicemailSubscribeExpires) s (\(reason))")
+		} catch {
+			Log.error("[VoicemailSubscription] Could not subscribe to message-summary for [\(identity.asStringUriOnly())]: \(error) (\(reason))")
+		}
+	}
+
+	@discardableResult
+	private func endVoicemailSubscription(reason: String) -> Bool {
+		guard let event = voicemailEvent else { return false }
+		voicemailEvent = nil
+		let identity = voicemailIdentity ?? ""
+		voicemailIdentity = nil
+		event.terminate()
+		voicemailEnding = Array((voicemailEnding + [event]).suffix(4))
+		Log.info("[VoicemailSubscription] Unsubscribing from message-summary for [\(identity)] (\(reason))")
+		return true
+	}
+
+	/// A message-summary NOTIFY: an out-of-dialog one (onMessageWaitingIndicationChanged), or one for the app's own
+	/// subscription, which the SDK hands to that event's delegate only. Core queue.
+	private func handleMessageWaitingIndication(core: Core, mwi: MessageWaitingIndication, fromOurSubscription: Bool) {
+		// The voicemail list (if open) reloads from the PBX on every MWI change
+		DispatchQueue.main.async {
+			NotificationCenter.default.post(name: .anVoicemailMwiChanged, object: nil)
+		}
+		let source = fromOurSubscription ? "NOTIFY for our SUBSCRIBE" : "MWI NOTIFY"
+		guard let defaultAccount = core.defaultAccount?.params?.identityAddress else { return }
+		let forDefaultAccount = mwi.accountAddress.map { defaultAccount.weakEqual(address2: $0) } ?? fromOurSubscription
+		if mwi.hasMessageWaiting() {
+			let summaries = mwi.summaries
+			Log.info("[CoreContext][onMessageWaitingIndicationChanged] \(source) received, messages are waiting (\(summaries.count) summaries, new \(summaries.first?.nbNew ?? 0))")
+			guard forDefaultAccount, let summary = summaries.first else { return }
+			let count = Int(summary.nbNew)
+			VoicemailCountCache().save(count, identity: defaultAccount.asStringUriOnly())
+			DispatchQueue.main.async {
+				withAnimation {
+					SharedMainViewModel.shared.waitingMessageCount = count
+				}
+			}
+		} else {
+			Log.info("[CoreContext][onMessageWaitingIndicationChanged] \(source) received, no message is waiting")
+			if forDefaultAccount || mwi.accountAddress == nil {
+				VoicemailCountCache().save(0, identity: defaultAccount.asStringUriOnly())
+			}
+			DispatchQueue.main.async {
+				withAnimation {
+					SharedMainViewModel.shared.waitingMessageCount = 0
+				}
+			}
+		}
+	}
+
+	/// The last count the PBX sent for the default account, shown at once while the new subscription is set up. Core
+	/// queue.
+	private func showCachedVoicemailCount(core: Core) {
+		guard let identity = core.defaultAccount?.params?.identityAddress?.asStringUriOnly(),
+			  let count = VoicemailCountCache().load(identity: identity), count > 0 else { return }
+		Log.info("[VoicemailSubscription] Showing the last voicemail count [\(count)] until the PBX sends the current one")
+		DispatchQueue.main.async {
+			if SharedMainViewModel.shared.waitingMessageCount == 0 {
+				SharedMainViewModel.shared.waitingMessageCount = count
+			}
 		}
 	}
 	
@@ -1907,3 +2063,42 @@ struct SubscriptionDrain {
 	}
 }
 
+/// When the app holds its own message-summary subscription: only while the UI is in the foreground (a push or
+/// background launch never subscribes), for the default account, and not when the account has an MWI server set (the
+/// SDK then subscribes itself).
+enum VoicemailSubscriptionPolicy {
+	enum Action: Equatable {
+		case none, subscribe, unsubscribe, resubscribe
+	}
+
+	/// `subscribedIdentity` is the identity of the subscription held now, nil if none. `reconnected` means the account
+	/// registered again after losing its connection, so a subscription made on the old connection is started over.
+	static func decide(foreground: Bool, coreOn: Bool, accountIdentity: String?, accountRegistered: Bool,
+					   sdkMwiConfigured: Bool, subscribedIdentity: String?, reconnected: Bool) -> Action {
+		let wanted = foreground && coreOn && !(accountIdentity ?? "").isEmpty && !sdkMwiConfigured
+		guard wanted else { return subscribedIdentity != nil ? .unsubscribe : .none }
+		if let subscribedIdentity, subscribedIdentity != accountIdentity {
+			return accountRegistered ? .resubscribe : .unsubscribe
+		}
+		// Not registered (yet, or the connection is lost): keep what there is, the next registration decides
+		guard accountRegistered else { return .none }
+		if subscribedIdentity == nil { return .subscribe }
+		return reconnected ? .resubscribe : .none
+	}
+}
+
+/// The last voicemail count per account identity, in the main app's own defaults
+struct VoicemailCountCache {
+	var defaults: UserDefaults = .standard
+	private static let prefix = "voicemail_count."
+
+	func save(_ count: Int, identity: String) {
+		guard !identity.isEmpty else { return }
+		defaults.set(max(0, count), forKey: VoicemailCountCache.prefix + identity)
+	}
+
+	func load(identity: String) -> Int? {
+		guard !identity.isEmpty, defaults.object(forKey: VoicemailCountCache.prefix + identity) != nil else { return nil }
+		return defaults.integer(forKey: VoicemailCountCache.prefix + identity)
+	}
+}
