@@ -1,4 +1,4 @@
-# Bundled Linphone SDK (5.5.46-an2-sync4)
+# Bundled Linphone SDK (5.5.46-an2-sync5)
 
 Our own build of the Linphone SDK with the an-tunnel client and our liblinphone
 patches, packaged as a local Swift package so Xcode Cloud can build the app
@@ -18,8 +18,20 @@ without access to any other machine.
   for the life of the install, so a REGISTER through a new path (tunnel on or off, network back, core restart)
   replaces the registration made through the old one instead of leaving it on the PBX. No API change. Kill switch
   `[sip] an_keep_register_call_id=0`.
+- sync5: belle-sip.framework relinked with the an-tunnel client from an-tunnel `sdk-next` (main + `udp-transport` +
+  `mp-engage`): during calls each tunnel path carries its datagrams over an encrypted UDP leg when the server offers
+  one (TLS stays the control channel and the fallback; servers without UDP keep everything on TLS), and path 0
+  moves back to its own network when it was riding path 1's. linphone.framework relinked with the same liblinphone
+  as sync4 (0005-0012) plus 0013 (`liblinphone-0013-tunnel-udp-setting.patch` here): `[tunnel] an_udp=off` turns
+  the UDP legs off, `auto` turns them back on; without the key the library default (auto) applies. Both slices of
+  both frameworks are signed with their bundle identifiers (`org.linphone.belle-sip`, `org.linphone.linphone`).
+  The tunnel client lives in belle-sip.framework on iOS (linphone.framework calls into it), so a tunnel change
+  means relinking belle-sip, then linphone against the new belle-sip. No API change.
 - Debug symbols (dSYMs) are stripped so every file stays under GitHub's 100 MB
   limit; they are archived outside the repo for crash symbolication.
 - To update: build the SDK, strip dSYMs from each `.xcframework` (and the
   `DebugSymbolsPath` keys in its `Info.plist`), re-zip with
   `ditto -c -k --keepParent`, and replace `linphone-sdk-swift-ios/`.
+- After any relink, re-sign every slice of every changed framework with
+  `codesign -f -s - --identifier <its CFBundleIdentifier>` and check `codesign -dv` shows that identifier:
+  the linker's own ad-hoc identifier is kept by export and refused at upload.
