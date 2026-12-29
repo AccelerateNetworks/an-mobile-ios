@@ -1965,7 +1965,16 @@ extension CoreContext {
 	// identifierForVendor is not carried over by a restore: remember it next to the id, and when it
 	// changed, give this install a new id. The first launch after this update only records it.
 	static func renewInstanceIdAfterRestore(core: Core, vendorId: String?) {
-		guard let config = core.config, let vendorId = vendorId, !vendorId.isEmpty else { return }
+		guard let config = core.config else { return }
+		renewInstanceIdAfterRestore(config: config, vendorId: vendorId)
+	}
+
+	/// The SDK keeps each account's REGISTER Call-ID in this section, so that a new registration replaces the
+	/// PBX's row for the last one, whichever path (tunnel or direct) each went through.
+	static let registerCallIdSection = "an_register_call_id"
+
+	static func renewInstanceIdAfterRestore(config: Config, vendorId: String?) {
+		guard let vendorId = vendorId, !vendorId.isEmpty else { return }
 		let key = "instance_uuid_vendor"
 		let recorded = config.getString(section: "app", key: key, defaultString: "")
 		if recorded == vendorId { return }
@@ -1974,6 +1983,11 @@ extension CoreContext {
 			Log.warn("[CoreContext] This install was restored onto another device, using a new instance id [\(fresh)]")
 			config.setString(section: "app", key: "instance_uuid", value: fresh)
 			config.setString(section: "misc", key: "uuid", value: fresh)
+		}
+		if !recorded.isEmpty {
+			// The old phone may still register with the Call-IDs that came along, and two phones on one Call-ID
+			// would replace each other's row on the PBX: this install starts its own at its first REGISTER.
+			config.cleanSection(section: registerCallIdSection)
 		}
 		config.setString(section: "app", key: key, value: vendorId)
 		_ = try? config.sync()

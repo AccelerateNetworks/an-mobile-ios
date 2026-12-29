@@ -197,6 +197,42 @@ final class SipSchemeAndConfigResetTests: XCTestCase {
 		}
 	}
 
+	// MARK: - Restored install: new instance id and no kept REGISTER Call-ID
+
+	func testRestoredInstallDropsKeptRegisterCallIds() throws {
+		let dir = FileManager.default.temporaryDirectory
+			.appendingPathComponent("an-restore-callid-\(UUID().uuidString)", isDirectory: true)
+		try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: dir) }
+
+		let rcUrl = dir.appendingPathComponent("linphonerc")
+		try "".write(to: rcUrl, atomically: true, encoding: .utf8)
+		let config = try Factory.Instance.createConfig(path: rcUrl.path)
+		let section = CoreContext.registerCallIdSection
+		let key = "sips_100@example.sip.callpipe.com"
+		config.setString(section: "misc", key: "uuid", value: "11111111-2222-3333-4444-555555555555")
+		config.setString(section: section, key: key, value: "AbCdEf0123")
+
+		// First launch with this update only records the vendor id: same phone, the Call-ID stays
+		CoreContext.renewInstanceIdAfterRestore(config: config, vendorId: "VENDOR-A")
+		XCTAssertEqual(config.getString(section: section, key: key, defaultString: ""), "AbCdEf0123")
+		XCTAssertEqual(config.getString(section: "misc", key: "uuid", defaultString: ""), "11111111-2222-3333-4444-555555555555")
+
+		// Later launches on the same phone keep it too
+		CoreContext.renewInstanceIdAfterRestore(config: config, vendorId: "VENDOR-A")
+		XCTAssertEqual(config.getString(section: section, key: key, defaultString: ""), "AbCdEf0123")
+
+		// Restored onto another phone: new instance id, and the old phone's Call-ID is gone
+		CoreContext.renewInstanceIdAfterRestore(config: config, vendorId: "VENDOR-B")
+		XCTAssertEqual(config.getString(section: section, key: key, defaultString: ""), "")
+		XCTAssertNotEqual(config.getString(section: "misc", key: "uuid", defaultString: ""), "11111111-2222-3333-4444-555555555555")
+
+		// Saved to the file, so the SDK reading it at the first REGISTER sees no Call-ID
+		let reread = try Factory.Instance.createConfig(path: rcUrl.path)
+		XCTAssertEqual(reread.getString(section: section, key: key, defaultString: ""), "")
+		XCTAssertEqual(reread.getString(section: "app", key: "instance_uuid_vendor", defaultString: ""), "VENDOR-B")
+	}
+
 	// MARK: - #9: Deferred camera permission & QR scanner action mapping
 
 	func testQRScannerCameraActionMapping() {
