@@ -663,9 +663,9 @@ struct SettingsFragment: View {
 												.padding(.bottom, -5)
 
 											Menu {
-												Button("settings_tunnel_multipath_off_label") { settingsViewModel.tunnelMultipathIndex = 0 }
-												Button("settings_tunnel_multipath_standby_label") { settingsViewModel.tunnelMultipathIndex = 1 }
-												Button("settings_tunnel_multipath_duplicate_label") { settingsViewModel.tunnelMultipathIndex = 2 }
+												Button("settings_tunnel_multipath_off_label") { settingsViewModel.selectTunnelMultipath(0) }
+												Button("settings_tunnel_multipath_standby_label") { settingsViewModel.selectTunnelMultipath(1) }
+												Button("settings_tunnel_multipath_duplicate_label") { settingsViewModel.selectTunnelMultipath(2) }
 											} label: {
 												Text(settingsViewModel.tunnelMultipathIndex == 1 ? "settings_tunnel_multipath_standby_label" : settingsViewModel.tunnelMultipathIndex == 2 ? "settings_tunnel_multipath_duplicate_label" : "settings_tunnel_multipath_off_label")
 													.default_text_style(styleSize: 15)

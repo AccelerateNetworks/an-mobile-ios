@@ -545,7 +545,14 @@ class CoreContext: ObservableObject {
 				
 			}, onCallStateChanged: { (core: Core, call: Call, cstate: Call.State, message: String) in
 				TelecomManager.shared.onCallStateChanged(core: core, call: call, state: cstate, message: message)
-				
+
+				if cstate == .OutgoingInit || cstate == .IncomingReceived || cstate == .PushIncomingReceived {
+					// an-tunnel multipath: what this call starts with (the SDK applies [tunnel] an_multipath now;
+					// the tunnel library pins the second path to pdp_ip0, the cellular interface)
+					let multipath = core.config?.getString(section: "tunnel", key: "an_multipath", defaultString: "off") ?? "off"
+					Log.info("[Tunnel Multipath] call: [tunnel] an_multipath=[\(multipath)], tunnel in use [\(core.tunnel?.activated ?? false)]")
+				}
+
 				if cstate == .Released && core.calls.isEmpty {
 					// A mute must not carry over into the next call
 					if !core.micEnabled {

@@ -549,16 +549,28 @@ class SettingsViewModel: ObservableObject {
 	static let defaultTunnelMirrorPort = 20000 // our tunnel server's Auto mode probe port
 	static let defaultTunnelMirrorDelayMs = 1000
 
+	/// "Keep calls up with mobile data" is stored as soon as it is chosen: saving it only when
+	/// Settings is left with the Back button lost the choice when Settings was left another way.
+	func selectTunnelMultipath(_ index: Int) {
+		self.tunnelMultipathIndex = index
+		CoreContext.shared.doOnCoreQueue { core in
+			self.saveTunnelMultipath(core: core, index: index)
+		}
+	}
+
+	private func saveTunnelMultipath(core: Core, index: Int) {
+		guard Core.tunnelAvailable(), index != self.tunnelMultipathInitial else { return }
+		let value = SettingsViewModel.tunnelMultipathValues.indices.contains(index)
+			? SettingsViewModel.tunnelMultipathValues[index] : "off"
+		core.config?.setString(section: "tunnel", key: "an_multipath", value: value)
+		try? core.config?.sync()
+		self.tunnelMultipathInitial = index
+		Log.info("\(SettingsViewModel.TAG) Tunnel an_multipath (keep calls up with mobile data) set to \(value)")
+	}
+
 	private func saveTunnelConfig(core: Core) {
 		guard Core.tunnelAvailable(), let tunnel = core.tunnel else { return }
-		if self.tunnelMultipathIndex != self.tunnelMultipathInitial {
-			let value = SettingsViewModel.tunnelMultipathValues.indices.contains(self.tunnelMultipathIndex)
-				? SettingsViewModel.tunnelMultipathValues[self.tunnelMultipathIndex] : "off"
-			core.config?.setString(section: "tunnel", key: "an_multipath", value: value)
-			try? core.config?.sync()
-			self.tunnelMultipathInitial = self.tunnelMultipathIndex
-			Log.info("\(SettingsViewModel.TAG) Tunnel an_multipath set to \(value)")
-		}
+		self.saveTunnelMultipath(core: core, index: self.tunnelMultipathIndex)
 		let host = self.tunnelHost.trimmingCharacters(in: .whitespacesAndNewlines)
 		let port = self.tunnelPort.trimmingCharacters(in: .whitespacesAndNewlines)
 		if (host, port, self.tunnelModeIndex) == self.tunnelInitial { return }
