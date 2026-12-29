@@ -31,8 +31,22 @@ struct SideMenuAccountRow: View {
 	@State private var navigateToOption = false
 	@Binding var isOpen: Bool
 	@Binding var isShowAccountProfileFragment: Bool
+	var isShowVoicemailListFragment: Binding<Bool> = .constant(false)
 	
 	private let avatarSize = 45.0
+
+	/// The voicemail count and icon open the Voicemail screen where the device has it (default account), else call
+	/// the voicemail number as before.
+	private func openVoicemail() {
+		if sharedMainViewModel.voicemailApiConfigured && model.isDefaultAccount {
+			withAnimation {
+				isOpen = false
+				isShowVoicemailListFragment.wrappedValue = true
+			}
+		} else {
+			model.callVoicemailUri()
+		}
+	}
 	
 	var body: some View {
 		HStack {
@@ -103,7 +117,7 @@ struct SideMenuAccountRow: View {
 			HStack {
 				if model.voicemailCount > 0 {
 					Button {
-						model.callVoicemailUri()
+						openVoicemail()
 					} label: {
 						ZStack(alignment: .top) {
 							VStack {
@@ -126,11 +140,11 @@ struct SideMenuAccountRow: View {
 								.padding(.top, 1)
 						}
 						.frame(width: 30, height: 30)
-						.accessibilityLabel(Text("Call voicemail"))
+						.accessibilityLabel(Text(sharedMainViewModel.voicemailApiConfigured && model.isDefaultAccount ? "Voicemail" : "Call voicemail"))
 					}
 					.highPriorityGesture(
 						TapGesture().onEnded {
-							model.callVoicemailUri()
+							openVoicemail()
 						}
 					)
 				}
