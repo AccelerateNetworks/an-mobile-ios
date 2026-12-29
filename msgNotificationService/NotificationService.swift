@@ -82,6 +82,8 @@ class NotificationService: UNNotificationServiceExtension {
     var bestAttemptContent: UNMutableNotificationContent?
     
     var lc: Core?
+    /// The user part of the default account, read while the core runs: a group invite title leaves out the own number.
+    var ownUsername: String?
     var coreDelegate: CoreDelegate?
     var phoneNoticesDelegate: CoreDelegate?
     var noPresenceDelegate: CoreDelegate?
@@ -196,6 +198,7 @@ class NotificationService: UNNotificationServiceExtension {
                         let chatRoom = lc?.getNewChatRoomFromConfAddr(chatRoomAddr: chatRoomInviteAddr)
                         return chatRoom?.subject
                     }()
+                    ownUsername = lc?.defaultAccount?.params?.identityAddress?.username
                     Log.info("chat room invite received from: \(subject ?? "unknown")")
                     // Always show the invite. When the room could not be fetched here (for example the app is
                     // suspended and holds the shared core), tapping the banner opens the app, and the server
@@ -294,7 +297,7 @@ class NotificationService: UNNotificationServiceExtension {
     /// A visible banner for a group invite: the group name when known, otherwise the generic text.
     private func showGroupInvite(_ content: UNMutableNotificationContent, subject: String?) {
         if let subject = subject, !subject.isEmpty {
-            content.title = subject
+            content.title = NotificationService.formatSubject(subject, ownUser: ownUsername)
         } else {
             content.title = String(localized: "notification_chat_message_received_title")
         }
@@ -363,7 +366,9 @@ class NotificationService: UNNotificationServiceExtension {
         var msgData = MsgData(from: fromAddr, body: "", subtitle: "", callId: callId, localAddr: localUri, peerAddr: peerUri)
         
         if let showMsg = lc!.config?.getBool(section: "ui", key: "display_notification_content", defaultValue: true), showMsg == true {
-            msgData.subtitle = message.subject ?? from
+            msgData.subtitle = message.subject.map {
+                NotificationService.formatSubject($0, ownUser: lc?.defaultAccount?.params?.identityAddress?.username)
+            } ?? from
             if reactionContent == nil {
                 msgData.body = (message.subject != nil ? "\(from): " : "") + content
             } else {
@@ -526,9 +531,59 @@ class NotificationService: UNNotificationServiceExtension {
 // swiftlint:enable identifier_name
 
 extension NotificationService {
+    /// A group subject as the app's conversation list shows it (GroupTitle): "sips:12067155700@host" -> "(206) 715-5700",
+    /// "+1 206-209-8768, +1 206-739-3026" -> "(206) 209-8768, (206) 739-3026" without the user's own number,
+    /// "Name <sip:101@host>" -> "101". A subject that is neither numbers nor addresses ("Family") is kept as it is.
+    static func formatSubject(_ subject: String, ownUser: String?) -> String {
+        var parts: [(text: String, wasAddress: Bool)] = []
+        for chunk in subject.components(separatedBy: ",") {
+            let text = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let user = userOfAddress(text) {
+                parts.append((user, true))
+            } else {
+                for piece in text.components(separatedBy: ";") {
+                    let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { parts.append((trimmed, false)) }
+                }
+            }
+        }
+        guard !parts.isEmpty else { return subject }
+        let anyAddress = parts.contains { $0.wasAddress }
+        let allNumbers = parts.allSatisfy { numberDisplay($0.text) != nil }
+        guard anyAddress || allNumbers else { return subject }
+        let formatted = parts.map { formatNumber($0.text) }
+        let own = ownUser.map { formatNumber($0) }
+        var shown: [String] = []
+        for name in formatted where !shown.contains(name) && name != own {
+            shown.append(name)
+        }
+        if shown.isEmpty, let first = formatted.first { shown = [first] }
+        return shown.joined(separator: ", ")
+    }
+
+    /// "sips:12067155700@host;gr=x" or "Name <sip:101@host>" -> "12067155700" or "101"; nil when it is not one address.
+    static func userOfAddress(_ text: String) -> String? {
+        var uri = Substring(text)
+        if let open = uri.lastIndex(of: "<"), uri.hasSuffix(">") {
+            uri = uri[uri.index(after: open)..<uri.index(before: uri.endIndex)]
+        }
+        let lower = uri.lowercased()
+        guard lower.hasPrefix("sip:") || lower.hasPrefix("sips:"), let colon = uri.firstIndex(of: ":") else { return nil }
+        let rest = uri[uri.index(after: colon)...]
+        guard let at = rest.firstIndex(of: "@") else { return nil }
+        let user = rest[..<at].split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        let decoded = String(user).removingPercentEncoding ?? String(user)
+        return decoded.isEmpty ? nil : decoded
+    }
+
     /// "+12068180879" or "2068180879" -> "(206) 818-0879", as the app shows numbers; anything else unchanged.
     /// (The app's PhoneNumberDisplayFormatter is not part of this extension's target.)
     static func formatNumber(_ raw: String) -> String {
+        numberDisplay(raw) ?? raw
+    }
+
+    /// "(206) 818-0879" for a North American number, nil for anything else.
+    static func numberDisplay(_ raw: String) -> String? {
         let digits = raw.filter { $0.isNumber }
         let national: String
         if digits.count == 11 && digits.hasPrefix("1") {
@@ -536,13 +591,13 @@ extension NotificationService {
         } else if digits.count == 10 {
             national = digits
         } else {
-            return raw
+            return nil
         }
         let chars = Array(national)
         guard raw.allSatisfy({ $0.isNumber || "+-() .".contains($0) }),
               let npa = chars[0].wholeNumberValue, npa >= 2,
               let nxx = chars[3].wholeNumberValue, nxx >= 2 else {
-            return raw
+            return nil
         }
         return "(\(String(chars[0...2]))) \(String(chars[3...5]))-\(String(chars[6...9]))"
     }

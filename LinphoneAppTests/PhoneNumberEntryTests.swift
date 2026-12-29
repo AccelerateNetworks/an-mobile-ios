@@ -106,8 +106,22 @@ final class GroupTitleTests: XCTestCase {
 					   "(206) 739-3026")
 	}
 
+	func testAddressSubjectShowsTheNumber() {
+		XCTAssertEqual(GroupTitle.display(subject: "sips:12067155700@acceleratenetworks.sip.callpipe.com", participantUsernames: ["12067155700"]),
+					   "(206) 715-5700")
+		XCTAssertEqual(GroupTitle.display(subject: "sips:12067155700@acceleratenetworks.sip.callpipe.com;gr=urn:uuid:1", participantUsernames: []),
+					   "(206) 715-5700")
+		XCTAssertEqual(GroupTitle.display(subject: "<sip:+12067155700@host>, \"Bob\" <sip:2067393026@host>", participantUsernames: []),
+					   "(206) 715-5700, (206) 739-3026")
+	}
+
+	func testAddressSubjectWithExtensionShowsUsers() {
+		XCTAssertEqual(GroupTitle.display(subject: "sips:12067155700@host, sip:101@host", participantUsernames: ["101"]),
+					   "(206) 715-5700, 101")
+	}
+
 	func testRealSubjectsAreKept() {
-		for subject in ["Family", "Team 206", "Call 206-209-8768 later", "Office, +1 206-209-8768", "", "101, 102"] {
+		for subject in ["Family", "Team 206", "Call 206-209-8768 later", "Office, +1 206-209-8768", "", "101, 102", "sip: talk"] {
 			XCTAssertEqual(GroupTitle.display(subject: subject, participantUsernames: ["12067393026"]), subject, subject)
 		}
 	}

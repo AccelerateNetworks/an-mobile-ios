@@ -265,13 +265,16 @@ enum GroupTitle {
 	/// - Parameter participantUsernames: the user parts of the room's participants (the user is never one of them).
 	///   When some are numbers, a number of the subject that is not among them is the user's own and is left out.
 	static func display(subject: String, participantUsernames: [String]) -> String {
-		let pieces = subject.components(separatedBy: CharacterSet(charactersIn: ",;"))
-			.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-			.filter { !$0.isEmpty }
+		let pieces = GroupTitle.pieces(of: subject)
 		guard !pieces.isEmpty else { return subject }
 		var numbers: [String] = []
 		for piece in pieces {
-			guard let number = PhoneNumberEntry.bareNumber(piece) else { return subject }
+			guard let number = PhoneNumberEntry.bareNumber(piece.user) else {
+				// A subject of addresses ("sips:12067155700@host, sip:101@host") shows each one as a number or its user
+				guard pieces.contains(where: { $0.wasAddress }) else { return subject }
+				return pieces.map { PhoneNumberEntry.bareNumber($0.user).map(PhoneNumberEntry.display) ?? $0.user }
+					.joined(separator: ", ")
+			}
 			if !numbers.contains(number) { numbers.append(number) }
 		}
 		let members = participantUsernames.compactMap { PhoneNumberEntry.bareNumber($0) }
@@ -281,6 +284,39 @@ enum GroupTitle {
 			if shown.isEmpty { shown = members }
 		}
 		return shown.map { PhoneNumberEntry.display($0) }.joined(separator: ", ")
+	}
+
+	/// The comma (or semicolon) separated parts of a subject. A SIP address part ("sips:12067155700@host;gr=x",
+	/// "\"Name\" <sip:101@host>") becomes its user part; its parameters are not split off as parts of their own.
+	static func pieces(of subject: String) -> [(user: String, wasAddress: Bool)] {
+		var out: [(user: String, wasAddress: Bool)] = []
+		for chunk in subject.components(separatedBy: ",") {
+			let text = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
+			if let user = userOfAddress(text) {
+				out.append((user, true))
+				continue
+			}
+			for part in text.components(separatedBy: ";") {
+				let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+				if !trimmed.isEmpty { out.append((trimmed, false)) }
+			}
+		}
+		return out
+	}
+
+	/// "sips:12067155700@host;gr=x" or "Name <sip:101@host>" -> "12067155700" or "101"; nil when it is not one address.
+	static func userOfAddress(_ text: String) -> String? {
+		var uri = Substring(text)
+		if let open = uri.lastIndex(of: "<"), uri.hasSuffix(">") {
+			uri = uri[uri.index(after: open)..<uri.index(before: uri.endIndex)]
+		}
+		let lower = uri.lowercased()
+		guard lower.hasPrefix("sip:") || lower.hasPrefix("sips:"), let colon = uri.firstIndex(of: ":") else { return nil }
+		let rest = uri[uri.index(after: colon)...]
+		guard let at = rest.firstIndex(of: "@") else { return nil }
+		let user = rest[..<at].split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+		let decoded = String(user).removingPercentEncoding ?? String(user)
+		return decoded.isEmpty ? nil : decoded
 	}
 }
 
