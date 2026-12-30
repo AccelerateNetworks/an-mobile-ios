@@ -89,8 +89,9 @@ enum LabSipAccount {
 struct LabSipAccountSection: View {
 	@State private var username = ""
 	@State private var password = ""
-	@State private var domain = ""
-	@State private var proxy = ""
+	// Our lab PBX's defaults; any value can be typed over.
+	@State private var domain = "lab-a.pbx-lab.test"
+	@State private var proxy = "sips:flexisip.beta.callpipe.com:5061"
 	@State private var status = ""
 
 	var body: some View {
@@ -119,6 +120,8 @@ struct LabSipAccountSection: View {
 			.padding(.vertical, 10)
 			.background(Color.orangeMain500)
 			.cornerRadius(60)
+			Text("The tunnel carries every account to the production proxy: set the tunnel mode to Disabled while a lab account is in use.")
+				.default_text_style(styleSize: 13)
 			if !status.isEmpty {
 				Text(status)
 					.default_text_style(styleSize: 14)
