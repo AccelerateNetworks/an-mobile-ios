@@ -17,6 +17,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+import AVFAudio
 import XCTest
 @testable import LinphoneApp
 
@@ -348,5 +349,15 @@ final class CallAssistStateTests: XCTestCase {
 		XCTAssertEqual(String(decoding: data[8..<12], as: UTF8.self), "WAVE")
 		XCTAssertGreaterThan(data.count, 16000 * 2)
 		XCTAssertLessThan(data.count, 16000 * 2 * 3)
+	}
+
+	func testAlertUsesLoudspeakerOnlyFromEarpiece() {
+		XCTAssertTrue(CallAssistAlerter.shouldRouteToSpeaker(outputs: [.builtInReceiver]))
+		XCTAssertFalse(CallAssistAlerter.shouldRouteToSpeaker(outputs: [.builtInSpeaker]))
+		XCTAssertFalse(CallAssistAlerter.shouldRouteToSpeaker(outputs: [.bluetoothHFP]))
+		XCTAssertFalse(CallAssistAlerter.shouldRouteToSpeaker(outputs: [.headphones]))
+		XCTAssertFalse(CallAssistAlerter.shouldRouteToSpeaker(outputs: [.carAudio]))
+		XCTAssertFalse(CallAssistAlerter.shouldRouteToSpeaker(outputs: [.builtInReceiver, .bluetoothA2DP]))
+		XCTAssertFalse(CallAssistAlerter.shouldRouteToSpeaker(outputs: []))
 	}
 }

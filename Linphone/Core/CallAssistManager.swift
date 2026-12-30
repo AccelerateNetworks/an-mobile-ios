@@ -341,6 +341,17 @@ final class CallAssistAlerter {
 	private var rings = 0
 	private var activeObserver: Any?
 	private lazy var tone: Data = CallAssistAlerter.makeTone()
+	/// Route changes can take a while, so they run here and not on the main thread.
+	private let routeQueue = DispatchQueue(label: "an.callassist.alert-route")
+	/// Set (on routeQueue) when the alert moved the call from the earpiece to the loudspeaker.
+	private var routedToSpeaker = false
+
+	/// The phone is likely set down while Hold For Me runs, so an alert on the earpiece goes unheard.
+	/// Move it to the loudspeaker only when the earpiece is the sole output: Bluetooth, headphones,
+	/// car audio or a speaker the user already chose stay as they are.
+	static func shouldRouteToSpeaker(outputs: [AVAudioSession.Port]) -> Bool {
+		!outputs.isEmpty && outputs.allSatisfy { $0 == .builtInReceiver }
+	}
 
 	private init() {}
 
@@ -357,7 +368,13 @@ final class CallAssistAlerter {
 			Log.warn("\(CallAssistManager.TAG) setAllowHapticsAndSystemSoundsDuringRecording failed: \(error)")
 		}
 		rings = 0
-		ring()
+		routeQueue.async { [weak self] in
+			self?.routeToSpeakerIfOnEarpiece()
+			DispatchQueue.main.async {
+				guard let self = self, self.isRinging, self.rings == 0 else { return }
+				self.ring()
+			}
+		}
 		let timer = Timer(timeInterval: CallAssistAlerter.ringEvery, repeats: true) { [weak self] _ in
 			guard let self = self else { return }
 			self.rings += 1
@@ -397,6 +414,43 @@ final class CallAssistAlerter {
 		if wasRinging {
 			try? AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(false)
 		}
+		routeQueue.async { [weak self] in self?.restoreRoute() }
+	}
+
+	private func routeToSpeakerIfOnEarpiece() {
+		let session = AVAudioSession.sharedInstance()
+		let before = session.currentRoute.outputs.map { $0.portType }
+		guard CallAssistAlerter.shouldRouteToSpeaker(outputs: before) else {
+			Log.info("\(CallAssistManager.TAG) Alert keeps route \(before.map { $0.rawValue }.joined(separator: ","))")
+			return
+		}
+		do {
+			try session.overrideOutputAudioPort(.speaker)
+			routedToSpeaker = true
+			let after = session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+			Log.info("\(CallAssistManager.TAG) Alert moved route Receiver -> \(after)")
+		} catch {
+			Log.warn("\(CallAssistManager.TAG) Alert cannot switch to the loudspeaker: \(error)")
+		}
+	}
+
+	/// Back to the earpiece, unless the user picked another output while it rang.
+	private func restoreRoute() {
+		guard routedToSpeaker else { return }
+		routedToSpeaker = false
+		let session = AVAudioSession.sharedInstance()
+		let now = session.currentRoute.outputs.map { $0.portType }
+		guard now.contains(.builtInSpeaker) else {
+			Log.info("\(CallAssistManager.TAG) Alert route not restored, user picked \(now.map { $0.rawValue }.joined(separator: ","))")
+			return
+		}
+		do {
+			try session.overrideOutputAudioPort(.none)
+			let after = session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+			Log.info("\(CallAssistManager.TAG) Alert route restored to \(after)")
+		} catch {
+			Log.warn("\(CallAssistManager.TAG) Alert cannot restore the route: \(error)")
+		}
 	}
 
 	private func ring() {
@@ -406,7 +460,7 @@ final class CallAssistAlerter {
 			player.volume = 1.0
 			let started = player.play()
 			self.player = player
-			if rings == 0 {
+			if rings <= 1 {
 				let route = AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
 				Log.info("\(CallAssistManager.TAG) Alert tone started=\(started) route=\(route)")
 			}
