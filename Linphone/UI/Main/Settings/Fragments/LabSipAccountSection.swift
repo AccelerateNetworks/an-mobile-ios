@@ -135,9 +135,9 @@ struct LabSipAccountSection: View {
 }
 
 private struct LabFieldStyle: ViewModifier {
-	func body(content: Content) -> some View {
+	func body(content: Self.Content) -> some View {
 		content
-			.default_text_style(styleSize: 15)
+			.font(.system(size: 15))
 			.frame(height: 25)
 			.padding(.horizontal, 20)
 			.padding(.vertical, 12)

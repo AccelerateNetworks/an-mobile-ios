@@ -88,9 +88,9 @@ struct CallAssistPanel: View {
 					assist.testAlert(after: 15)
 				} label: {
 					Text(testAlertArmed ? "Test alert armed: lock the phone now (15 s)" : "Test the alert in 15 s")
+						.underline()
 						.font(.system(size: 13))
 						.foregroundStyle(.white.opacity(0.8))
-						.underline()
 				}
 			}
 		}
