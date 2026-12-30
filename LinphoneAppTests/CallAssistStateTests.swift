@@ -70,6 +70,12 @@ final class CallAssistEventParsingTests: XCTestCase {
 					   .hold(state: .other("something_new"), reason: nil, heartbeat: false, text: nil))
 	}
 
+	func testMenuAhead() {
+		let body = "{\"type\":\"menu_ahead\",\"options\":[{\"digit\":\"2\",\"label\":\"Billing\"}],\"wait\":{\"p50_s\":240,\"p90_s\":480,\"n\":5}}"
+		XCTAssertEqual(CallAssistEvent.parse(body), .menuAhead(options: [CallAssistMenuOption(digit: "2", label: "Billing")], waitP50: 240, waitP90: 480))
+		XCTAssertEqual(CallAssistEvent.parse("{\"type\":\"menu_ahead\",\"options\":[]}"), .menuAhead(options: [], waitP50: nil, waitP90: nil))
+	}
+
 	func testStopped() {
 		XCTAssertEqual(CallAssistEvent.parse("{\"type\":\"stopped\",\"reason\":\"unavailable\"}"), .stopped(reason: "unavailable"))
 	}
@@ -313,6 +319,27 @@ final class CallAssistStateTests: XCTestCase {
 		_ = s.apply(.hold(state: .person, reason: nil, heartbeat: false, text: nil))
 		s.acknowledgeAlert()
 		XCTAssertNil(s.alert)
+	}
+
+	func testMenuAheadShownUntilHeardMenuConfirms() {
+		var s = active()
+		let ahead = [CallAssistMenuOption(digit: "2", label: "Billing"), CallAssistMenuOption(digit: "3", label: "Outages")]
+		_ = s.apply(.menuAhead(options: ahead, waitP50: 240, waitP90: 480))
+		XCTAssertEqual(s.menuAhead, ahead)
+		XCTAssertTrue(s.menu.isEmpty)
+		XCTAssertEqual(s.usualWait, "Usual wait 4-8 min")
+		_ = s.apply(.menu(options: [], pressed: "1"))
+		XCTAssertEqual(s.menuAhead, ahead)
+		_ = s.apply(.menu(options: [CallAssistMenuOption(digit: "2", label: "Billing")], pressed: nil))
+		XCTAssertTrue(s.menuAhead.isEmpty)
+		XCTAssertEqual(s.menu.map(\.digit), ["2"])
+	}
+
+	func testWaitText() {
+		XCTAssertEqual(CallAssistState.waitText(p50: 240, p90: 480), "Usual wait 4-8 min")
+		XCTAssertEqual(CallAssistState.waitText(p50: 90, p90: nil), "Usual wait about 2 min")
+		XCTAssertEqual(CallAssistState.waitText(p50: 60, p90: 70), "Usual wait about 1 min")
+		XCTAssertNil(CallAssistState.waitText(p50: nil, p90: nil))
 	}
 
 	func testToneIsAValidWav() {

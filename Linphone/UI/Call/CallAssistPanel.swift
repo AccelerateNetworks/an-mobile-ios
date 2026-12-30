@@ -78,6 +78,13 @@ struct CallAssistPanel: View {
 				captions(state)
 				if !state.menu.isEmpty {
 					menuButtons(state)
+				} else if !state.menuAhead.isEmpty {
+					menuAheadButtons(state)
+				}
+				if let wait = state.usualWait {
+					Text(wait)
+						.font(.system(size: 13))
+						.foregroundStyle(.white.opacity(0.7))
 				}
 				holdForMeRow(state)
 			}
@@ -216,6 +223,34 @@ struct CallAssistPanel: View {
 				}
 				.disabled(greyed || option.dtmf == nil)
 				.accessibilityLabel(Text("Press \(option.digit), \(option.label)"))
+			}
+		}
+	}
+
+	/// Remembered options, dimmed and not pressable until the menu is heard on this call.
+	private func menuAheadButtons(_ state: CallAssistState) -> some View {
+		VStack(alignment: .leading, spacing: 6) {
+			Text("Coming up")
+				.font(.system(size: 13, weight: .semibold))
+				.foregroundStyle(.white.opacity(0.6))
+			LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+				ForEach(state.menuAhead) { option in
+					HStack(spacing: 6) {
+						Text(option.digit)
+							.font(.system(size: 17, weight: .bold))
+						Text(option.label)
+							.font(.system(size: 15))
+							.lineLimit(2)
+							.multilineTextAlignment(.leading)
+						Spacer(minLength: 0)
+					}
+					.foregroundStyle(.white.opacity(0.45))
+					.padding(.horizontal, 12)
+					.padding(.vertical, 10)
+					.frame(maxWidth: .infinity, minHeight: 44)
+					.overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+					.accessibilityLabel(Text("Coming up: \(option.digit), \(option.label)"))
+				}
 			}
 		}
 	}

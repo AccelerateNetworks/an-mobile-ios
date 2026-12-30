@@ -94,6 +94,8 @@ enum CallAssistEvent: Equatable {
 	case started
 	case caption(text: String, partial: Bool)
 	case menu(options: [CallAssistMenuOption], pressed: String?)
+	/// Options the PBX remembers from earlier calls to this business, before they are heard on this call.
+	case menuAhead(options: [CallAssistMenuOption], waitP50: Double?, waitP90: Double?)
 	case hold(state: CallAssistHoldState, reason: String?, heartbeat: Bool, text: String?)
 	case stopped(reason: String?)
 
@@ -111,19 +113,7 @@ enum CallAssistEvent: Equatable {
 			guard let text = obj["text"] as? String else { return nil }
 			return .caption(text: text, partial: (obj["partial"] as? Bool) ?? false)
 		case "menu":
-			let raw = obj["options"] as? [[String: Any]] ?? []
-			let options: [CallAssistMenuOption] = raw.compactMap { o in
-				let digit: String
-				if let d = o["digit"] as? String {
-					digit = d
-				} else if let d = o["digit"] as? Int {
-					digit = String(d)
-				} else {
-					return nil
-				}
-				let label = (o["label"] as? String) ?? ""
-				return CallAssistMenuOption(digit: digit, label: label)
-			}
+			let options = parseOptions(obj["options"])
 			var pressed: String?
 			if let p = obj["pressed"] as? String {
 				pressed = p
@@ -131,6 +121,11 @@ enum CallAssistEvent: Equatable {
 				pressed = String(p)
 			}
 			return .menu(options: options, pressed: pressed)
+		case "menu_ahead":
+			let wait = obj["wait"] as? [String: Any]
+			return .menuAhead(options: parseOptions(obj["options"]),
+							  waitP50: (wait?["p50_s"] as? NSNumber)?.doubleValue,
+							  waitP90: (wait?["p90_s"] as? NSNumber)?.doubleValue)
 		case "hold":
 			guard let state = obj["state"] as? String else { return nil }
 			return .hold(state: CallAssistHoldState(raw: state),
@@ -141,6 +136,21 @@ enum CallAssistEvent: Equatable {
 			return .stopped(reason: obj["reason"] as? String)
 		default:
 			return nil
+		}
+	}
+
+	private static func parseOptions(_ value: Any?) -> [CallAssistMenuOption] {
+		let raw = value as? [[String: Any]] ?? []
+		return raw.compactMap { o in
+			let digit: String
+			if let d = o["digit"] as? String {
+				digit = d
+			} else if let d = o["digit"] as? Int {
+				digit = String(d)
+			} else {
+				return nil
+			}
+			return CallAssistMenuOption(digit: digit, label: (o["label"] as? String) ?? "")
 		}
 	}
 }
@@ -194,6 +204,10 @@ struct CallAssistState: Equatable {
 	var phase: Phase = .idle
 	var lines: [CallAssistCaptionLine] = []
 	var menu: [CallAssistMenuOption] = []
+	/// Remembered options shown dimmed until a heard menu confirms them.
+	var menuAhead: [CallAssistMenuOption] = []
+	/// "Usual wait" from earlier calls to this business, e.g. "4-8 min".
+	var usualWait: String?
 	/// The button the user pressed; the buttons stay greyed until the next menu arrives.
 	var pressedDigit: String?
 	var holdForMe = false
@@ -292,6 +306,14 @@ struct CallAssistState: Equatable {
 		case .menu(let options, _):
 			menu = options
 			pressedDigit = nil
+			if !options.isEmpty {
+				menuAhead = []
+			}
+			return []
+
+		case .menuAhead(let options, let p50, let p90):
+			menuAhead = options
+			usualWait = CallAssistState.waitText(p50: p50, p90: p90)
 			return []
 
 		case .hold(let state, let reason, _, let text):
@@ -350,6 +372,18 @@ struct CallAssistState: Equatable {
 				alert = keepAlert
 			}
 			return effects
+		}
+	}
+
+	static func waitText(p50: Double?, p90: Double?) -> String? {
+		func minutes(_ s: Double) -> Int { max(1, Int((s / 60).rounded())) }
+		switch (p50, p90) {
+		case let (a?, b?) where minutes(b) > minutes(a):
+			return "Usual wait \(minutes(a))-\(minutes(b)) min"
+		case let (a?, _):
+			return "Usual wait about \(minutes(a)) min"
+		default:
+			return nil
 		}
 	}
 
