@@ -845,11 +845,14 @@ class CoreContext: ObservableObject {
 	/// system or a crash) leaves the shared-core state "main core started" behind. At the next launch the SDK took it
 	/// for another running core and waited 3 s on the core queue for it to stop before starting. Only one main app
 	/// process can run, so at the first start of this process that state is always stale. Core queue, before start.
-	/// Core queue. Checks every 10 s while the core is On that the shared-core state still says the app's core runs.
+	/// Core queue. Every 2 s while the core is On: refreshes the shared-core time, so the notification extension can
+	/// tell a running app from one that was killed or crashed with its core On (SharedCoreClaim.staleAfterMs), and
+	/// checks that the shared-core state still says the app's core runs.
 	private func startSharedCoreClaimGuard() {
 		sharedCoreClaimTimer?.cancel()
 		let timer = DispatchSource.makeTimerSource(queue: coreQueue)
-		timer.schedule(deadline: .now() + 10, repeating: 10, leeway: .seconds(2))
+		let period = SharedCoreClaim.heartbeatSeconds
+		timer.schedule(deadline: .now() + .seconds(period), repeating: .seconds(period), leeway: .milliseconds(500))
 		timer.setEventHandler { [weak self] in
 			guard let self else { return }
 			guard self.mCore.globalState == .On else {
@@ -857,7 +860,10 @@ class CoreContext: ObservableObject {
 				self.sharedCoreClaimTimer = nil
 				return
 			}
-			self.reassertMainCoreClaim(core: self.mCore, reason: "check")
+			if !self.reassertMainCoreClaim(core: self.mCore, reason: "check"),
+			   let defaults = UserDefaults(suiteName: SharedMainViewModel.appGroupName) {
+				defaults.set(SharedCoreClaim.clockMs(), forKey: SharedCoreClaim.lastUpdateKey)
+			}
 		}
 		sharedCoreClaimTimer = timer
 		timer.resume()

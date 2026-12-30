@@ -502,3 +502,27 @@ final class ContactInitialsTests: XCTestCase {
 		XCTAssertEqual(ContactsManager.initials(firstName: "(206) 818-0879", lastName: ""), "")
 	}
 }
+
+final class SharedCoreClaimTests: XCTestCase {
+	func testFreshMainCoreIsTrusted() {
+		XCTAssertFalse(SharedCoreClaim.isStaleMainCore(state: 1, lastUpdateMs: 100_000, nowMs: 102_500))
+		XCTAssertFalse(SharedCoreClaim.isStaleMainCore(state: 1, lastUpdateMs: 100_000, nowMs: 106_000))
+	}
+
+	func testMainCoreGoneQuietIsStale() {
+		// the 12-29 test: app killed 11.5 s before the text
+		XCTAssertTrue(SharedCoreClaim.isStaleMainCore(state: 1, lastUpdateMs: 100_000, nowMs: 111_503))
+		XCTAssertTrue(SharedCoreClaim.isStaleMainCore(state: 1, lastUpdateMs: 100_000, nowMs: 106_001))
+	}
+
+	func testNoTimeOrTimeFromBeforeABootIsStale() {
+		XCTAssertTrue(SharedCoreClaim.isStaleMainCore(state: 1, lastUpdateMs: 0, nowMs: 5_000))
+		XCTAssertTrue(SharedCoreClaim.isStaleMainCore(state: 1, lastUpdateMs: 900_000, nowMs: 5_000))
+	}
+
+	func testOtherStatesAreLeftToTheSdk() {
+		for state in [0, 2, 3, 4] {
+			XCTAssertFalse(SharedCoreClaim.isStaleMainCore(state: state, lastUpdateMs: 0, nowMs: 999_999))
+		}
+	}
+}

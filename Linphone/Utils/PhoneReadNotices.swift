@@ -306,3 +306,33 @@ enum PhoneNumberPeer {
 		return !senderUsernames.contains { isNumber($0) }
 	}
 }
+
+/// The SDK's shared-core state in the app group (UserDefaults ACTIVE_SHARED_CORE, LAST_UPDATE_TIME_SHARED_CORE). The app
+/// refreshes the time every `heartbeatSeconds` while its core is On; the SDK's own refresh is every 10 s. Shared by the
+/// app and the notification extension.
+enum SharedCoreClaim {
+	static let stateKey = "ACTIVE_SHARED_CORE"
+	static let lastUpdateKey = "LAST_UPDATE_TIME_SHARED_CORE"
+	/// shared-core-helpers.h: 0 noCoreStarted, 1 mainCoreStarted
+	static let noCoreStarted = 0
+	static let mainCoreStarted = 1
+	static let heartbeatSeconds = 2
+	/// Older than this, "main core started" is left over from an app that was killed or crashed with its core On.
+	static let staleAfterMs = 6000
+
+	/// The SDK's clock for LAST_UPDATE_TIME_SHARED_CORE (bctbx_get_cur_time_ms: CLOCK_MONOTONIC, in ms)
+	static func clockMs() -> Int {
+		var ts = timespec()
+		clock_gettime(CLOCK_MONOTONIC, &ts)
+		return Int(ts.tv_sec) * 1000 + (Int(ts.tv_nsec) + 500_000) / 1_000_000
+	}
+
+	/// True when the state says the app's core runs but nothing has refreshed it for `staleAfterMs`. A time from the
+	/// future (the clock restarts at boot) or none at all is stale too.
+	static func isStaleMainCore(state: Int, lastUpdateMs: Int, nowMs: Int) -> Bool {
+		guard state == mainCoreStarted else { return false }
+		guard lastUpdateMs > 0 else { return true }
+		let age = nowMs - lastUpdateMs
+		return age < 0 || age > staleAfterMs
+	}
+}

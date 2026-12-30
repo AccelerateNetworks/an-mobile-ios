@@ -173,7 +173,7 @@ class NotificationService: UNNotificationServiceExtension {
                 return
             }
             
-			logSharedCoreState()
+			checkSharedCoreState()
 			if !createCore() {
 				bestAttemptContent.title = String(localized: "notification_chat_message_received_title")
 				deliver(bestAttemptContent)
@@ -283,15 +283,20 @@ class NotificationService: UNNotificationServiceExtension {
         }
     }
     
-    /// Before the core is created (its helper resets a state older than 30 s): 1 with a fresh time means the app's
-    /// core runs and hands the message over; otherwise this extension registers its own core.
-    private func logSharedCoreState() {
+    /// Before the core is created: 1 with a fresh time means the app's core runs and hands the message over; a stale
+    /// 1 is cleared (SharedCoreClaim), and then this extension registers its own core.
+    private func checkSharedCoreState() {
         guard let defaults = UserDefaults(suiteName: appGroupName) else { return }
-        var ts = timespec()
-        clock_gettime(CLOCK_MONOTONIC, &ts)
-        let now = Int(ts.tv_sec) * 1000 + (Int(ts.tv_nsec) + 500_000) / 1_000_000
-        let last = defaults.integer(forKey: "LAST_UPDATE_TIME_SHARED_CORE")
-        Log.info("[msgNotificationService] shared core state \(defaults.integer(forKey: "ACTIVE_SHARED_CORE")), last update \(last > 0 ? "\(now - last) ms ago" : "never")")
+        let now = SharedCoreClaim.clockMs()
+        let last = defaults.integer(forKey: SharedCoreClaim.lastUpdateKey)
+        let state = defaults.integer(forKey: SharedCoreClaim.stateKey)
+        Log.info("[msgNotificationService] shared core state \(state), last update \(last > 0 ? "\(now - last) ms ago" : "never")")
+        // A running app refreshes the time every 2 s. Older than that, the app was killed or crashed with its core On:
+        // waiting for it would end in "Message not found" after 25 s, so this extension registers its own core.
+        if SharedCoreClaim.isStaleMainCore(state: state, lastUpdateMs: last, nowMs: now) {
+            defaults.set(SharedCoreClaim.noCoreStarted, forKey: SharedCoreClaim.stateKey)
+            Log.warn("[msgNotificationService] the app's core state is stale (no update for \(last > 0 ? "\(now - last) ms" : "ever")): cleared it, starting our own core")
+        }
     }
 
     /// A visible banner for a group invite: the group name when known, otherwise the generic text.
