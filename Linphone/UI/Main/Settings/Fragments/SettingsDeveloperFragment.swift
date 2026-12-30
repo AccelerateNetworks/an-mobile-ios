@@ -144,6 +144,10 @@ struct SettingsDeveloperFragment: View {
 							}
 							*/
 							
+							if AppBuildChannel.isTestBuild {
+								LabSipAccountSection()
+							}
+							
 							VStack(alignment: .leading) {
 								Button(
 									action: {
