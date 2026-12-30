@@ -21,6 +21,10 @@ import Foundation
 import linphonesw
 import SwiftUI
 
+// Lab tools are compiled only into debug builds and into test builds made with AN_LAB_TOOLS (the TestFlight
+// build scripts pass it); store builds from Xcode Cloud never contain them.
+#if DEBUG || AN_LAB_TOOLS
+
 enum AppBuildChannel {
 	/// TestFlight installs carry a sandbox receipt; App Store installs do not. Debug builds count as test builds.
 	static var isTestBuild: Bool {
@@ -144,3 +148,5 @@ private struct LabFieldStyle: ViewModifier {
 			)
 	}
 }
+
+#endif
