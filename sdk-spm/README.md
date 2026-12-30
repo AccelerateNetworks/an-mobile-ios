@@ -1,4 +1,4 @@
-# Bundled Linphone SDK (5.5.46-an2-sync5)
+# Bundled Linphone SDK (5.5.46-an2-sync6)
 
 Our own build of the Linphone SDK with the an-tunnel client and our liblinphone
 patches, packaged as a local Swift package so Xcode Cloud can build the app
@@ -27,6 +27,11 @@ without access to any other machine.
   both frameworks are signed with their bundle identifiers (`org.linphone.belle-sip`, `org.linphone.linphone`).
   The tunnel client lives in belle-sip.framework on iOS (linphone.framework calls into it), so a tunnel change
   means relinking belle-sip, then linphone against the new belle-sip. No API change.
+- sync6: linphone.framework relinked (device and simulator) with the same liblinphone as sync5 plus 0014
+  (`liblinphone-0014-quality-report-loss-percent.patch` here): call quality reports (vq-rtcpxr PUBLISH at hang-up)
+  print NLR/JDR as percent instead of a 0-1 fraction in 0.1 steps, mark the LinphoneExt line `AN=1`, and add an
+  `ANRtp: RXPKT= LOST= LATE= DISC=` line with the audio stream's receive counters. belle-sip.framework is sync5's,
+  unchanged. Both slices re-signed as `org.linphone.linphone`. No API change.
 - Debug symbols (dSYMs) are stripped so every file stays under GitHub's 100 MB
   limit; they are archived outside the repo for crash symbolication.
 - To update: build the SDK, strip dSYMs from each `.xcframework` (and the
