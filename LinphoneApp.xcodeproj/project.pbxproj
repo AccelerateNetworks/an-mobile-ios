@@ -94,6 +94,9 @@
 		D719ABC92ABC6FD700B41C10 /* CoreContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = D719ABC82ABC6FD700B41C10 /* CoreContext.swift */; };
 		A1B2C3D42F00000100000002 /* ConversationAliasMerger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000100000001 /* ConversationAliasMerger.swift */; };
 		A1B2C3D42F00000200000002 /* AutoLogUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000200000001 /* AutoLogUploader.swift */; };
+		CA11A5512F00000100000006 /* CallAssistPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11A5512F00000100000005 /* CallAssistPanel.swift */; };
+		CA11A5512F00000100000004 /* CallAssistManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11A5512F00000100000003 /* CallAssistManager.swift */; };
+		CA11A5512F00000100000002 /* CallAssistModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11A5512F00000100000001 /* CallAssistModel.swift */; };
 		A1B2C3D42F00000300000002 /* VoicemailService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000300000001 /* VoicemailService.swift */; };
 		A1B2C3D42F00000300000004 /* VoicemailListFragment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000300000003 /* VoicemailListFragment.swift */; };
 		A1B2C3D42F00000900000002 /* HistorySync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000900000001 /* HistorySync.swift */; };
@@ -392,6 +395,9 @@
 		D719ABC82ABC6FD700B41C10 /* CoreContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreContext.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000100000001 /* ConversationAliasMerger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationAliasMerger.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000200000001 /* AutoLogUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoLogUploader.swift; sourceTree = "<group>"; };
+		CA11A5512F00000100000005 /* CallAssistPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAssistPanel.swift; sourceTree = "<group>"; };
+		CA11A5512F00000100000003 /* CallAssistManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAssistManager.swift; sourceTree = "<group>"; };
+		CA11A5512F00000100000001 /* CallAssistModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAssistModel.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000300000001 /* VoicemailService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicemailService.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000300000003 /* VoicemailListFragment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicemailListFragment.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000900000001 /* HistorySync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistorySync.swift; sourceTree = "<group>"; };
@@ -901,6 +907,8 @@
 				66C491FA2B24D32600CEA16D /* CoreExtension.swift */,
 				A1B2C3D42F00000100000001 /* ConversationAliasMerger.swift */,
 				A1B2C3D42F00000200000001 /* AutoLogUploader.swift */,
+				CA11A5512F00000100000003 /* CallAssistManager.swift */,
+				CA11A5512F00000100000001 /* CallAssistModel.swift */,
 				A1B2C3D42F00000300000001 /* VoicemailService.swift */,
 				A1B2C3D42F00000300000003 /* VoicemailListFragment.swift */,
 				A1B2C3D42F00000900000001 /* HistorySync.swift */,
@@ -1184,6 +1192,7 @@
 				D720E6AB2BAD81C800DDFD87 /* Model */,
 				D7B99E972B29B37F00BE7BF2 /* ViewModel */,
 				D7B5678D2B28888F00DE63EB /* CallView.swift */,
+				CA11A5512F00000100000005 /* CallAssistPanel.swift */,
 				C6BB1C1C2F9DE6E7003D1A02 /* LocalPreviewVideoHolder.swift */,
 				D7479CE82FAA3C1F008EF474 /* BottomSheetContent.swift */,
 				D73449982BC6932A00778C56 /* MeetingWaitingRoomFragment.swift */,
@@ -1721,6 +1730,9 @@
 				D719ABC92ABC6FD700B41C10 /* CoreContext.swift in Sources */,
 				A1B2C3D42F00000100000002 /* ConversationAliasMerger.swift in Sources */,
 				A1B2C3D42F00000200000002 /* AutoLogUploader.swift in Sources */,
+				CA11A5512F00000100000006 /* CallAssistPanel.swift in Sources */,
+				CA11A5512F00000100000004 /* CallAssistManager.swift in Sources */,
+				CA11A5512F00000100000002 /* CallAssistModel.swift in Sources */,
 				A1B2C3D42F00000300000002 /* VoicemailService.swift in Sources */,
 				A1B2C3D42F00000300000004 /* VoicemailListFragment.swift in Sources */,
 				A1B2C3D42F00000900000002 /* HistorySync.swift in Sources */,

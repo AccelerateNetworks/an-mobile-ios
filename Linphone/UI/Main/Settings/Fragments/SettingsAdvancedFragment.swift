@@ -75,6 +75,13 @@ struct SettingsAdvancedFragment: View {
 									.default_text_style_700(styleSize: 15)
 							}
 							
+							VStack(alignment: .leading, spacing: 4) {
+								Toggle("Call assist (beta)", isOn: $settingsViewModel.callAssist)
+									.default_text_style_700(styleSize: 15)
+								Text("Live captions, menu buttons and Hold For Me during calls, where your phone system offers them.")
+									.default_text_style(styleSize: 13)
+							}
+							
 							VStack(alignment: .leading) {
 								Text("settings_advanced_device_id")
 									.default_text_style_700(styleSize: 15)

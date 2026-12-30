@@ -180,6 +180,12 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 		let userInfo = notification.request.content.userInfo
 		Log.info("Received push notification in foreground, payload= \(userInfo)")
 
+		// Hold For Me alert (call assist): the app rings for it itself, the banner says why.
+		if notification.request.identifier == CallAssistAlerter.notificationId {
+			completionHandler([.banner, .list])
+			return
+		}
+
 		// Voicemail pushes come with every voicemail subscription refresh (app launch, reconnect); with the app open
 		// the voicemail list is right there, so no banner.
 		if let aps = userInfo["aps"] as? [String: Any], let alert = aps["alert"] as? [String: Any],

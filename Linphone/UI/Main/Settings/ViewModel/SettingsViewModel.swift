@@ -113,6 +113,7 @@ class SettingsViewModel: ObservableObject {
 	@Published var deviceId: String = ""
 	@Published var autoLogUploadAvailable: Bool = false
 	@Published var autoLogUpload: Bool = true
+	@Published var callAssist: Bool = false
 	@Published var remoteProvisioningUrl: String = ""
 	
 	@Published var inputAudioDeviceLabels: [String] = []
@@ -189,6 +190,7 @@ class SettingsViewModel: ObservableObject {
 			// Only shown when provisioning turned automatic log upload on
 			let autoLogUploadAvailableTmp = core.config?.getBool(section: "app", key: AutoLogUploader.enabledKey, defaultValue: false) ?? false
 			let autoLogUploadTmp = !(core.config?.getBool(section: "app", key: AutoLogUploader.userDisabledKey, defaultValue: false) ?? false)
+			let callAssistTmp = core.config?.getBool(section: CallAssistProtocol.configSection, key: CallAssistProtocol.configKey, defaultValue: false) ?? false
    			let remoteProvisioningUrlTmp = core.provisioningUri
 			
 			// Developer settings
@@ -239,6 +241,7 @@ class SettingsViewModel: ObservableObject {
 				self.deviceId = deviceIdTmp
 				self.autoLogUploadAvailable = autoLogUploadAvailableTmp
 				self.autoLogUpload = autoLogUploadTmp
+				self.callAssist = callAssistTmp
 				self.remoteProvisioningUrl = remoteProvisioningUrlTmp ?? ""
 				
 				// Developer settings
@@ -693,6 +696,10 @@ class SettingsViewModel: ObservableObject {
 			
 			if self.autoLogUploadAvailable {
 				core.config?.setBool(section: "app", key: AutoLogUploader.userDisabledKey, value: !self.autoLogUpload)
+			}
+			
+			if core.config?.getBool(section: CallAssistProtocol.configSection, key: CallAssistProtocol.configKey, defaultValue: false) != self.callAssist {
+				core.config?.setBool(section: CallAssistProtocol.configSection, key: CallAssistProtocol.configKey, value: self.callAssist)
 			}
 			
 			// Developer settings

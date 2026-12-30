@@ -32,6 +32,7 @@ struct CallView: View {
 	@ObservedObject private var coreContext = CoreContext.shared
 	@ObservedObject private var telecomManager = TelecomManager.shared
 	@ObservedObject private var contactsManager = ContactsManager.shared
+	@ObservedObject private var callAssist = CallAssistManager.shared
 	
 	@EnvironmentObject private var callViewModel: CallViewModel
 	
@@ -523,6 +524,11 @@ struct CallView: View {
 					VStack {
 						Spacer()
 
+						if callAssist.enabled && (callAssist.state.phase != .idle || callAssist.state.alert != nil) {
+							ScrollView {
+								CallAssistPanel()
+							}
+						} else {
 						ZStack {
 							if callViewModel.isRemoteDeviceTrusted {
 								Circle()
@@ -565,7 +571,16 @@ struct CallView: View {
 								.default_text_style_white_300(styleSize: 16)
 						}
 
+						if callAssist.enabled && !telecomManager.outgoingCallStarted && telecomManager.callInProgress {
+							CallAssistEntryButton()
+								.padding(.top, 12)
+						}
+						}
+
 						Spacer()
+					}
+					.onAppear {
+						callAssist.refreshEnabled()
 					}
 				
 				if telecomManager.remoteConfVideo {
