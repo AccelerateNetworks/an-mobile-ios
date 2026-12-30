@@ -545,6 +545,7 @@ class CoreContext: ObservableObject {
 				
 			}, onCallStateChanged: { (core: Core, call: Call, cstate: Call.State, message: String) in
 				TelecomManager.shared.onCallStateChanged(core: core, call: call, state: cstate, message: message)
+				CallAssistManager.shared.onCallStateChanged(core: core, call: call, state: cstate)
 
 				if cstate == .OutgoingInit || cstate == .IncomingReceived || cstate == .PushIncomingReceived {
 					// an-tunnel multipath: what this call starts with (the SDK applies [tunnel] an_multipath now;

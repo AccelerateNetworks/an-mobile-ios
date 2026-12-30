@@ -93,6 +93,7 @@ struct LabSipAccountSection: View {
 	@State private var domain = "lab-a.pbx-lab.test"
 	@State private var proxy = "sips:flexisip.beta.callpipe.com:5061"
 	@State private var status = ""
+	@State private var autopilot = false
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 10) {
@@ -120,12 +121,29 @@ struct LabSipAccountSection: View {
 			.padding(.vertical, 10)
 			.background(Color.orangeMain500)
 			.cornerRadius(60)
+			Toggle("Call assist lab autopilot", isOn: Binding(get: { autopilot }, set: { on in
+				autopilot = on
+				CoreContext.shared.doOnCoreQueue { core in
+					core.config?.setBool(section: CallAssistProtocol.configSection, key: CallAssistManager.autopilotKey, value: on)
+				}
+			}))
+			.default_text_style_700(styleSize: 15)
+			Text("Starts call assist when a call connects, presses the first menu button once and turns Hold For Me on after 35 s, for tests on a phone nobody is holding. Needs Call assist on in Advanced settings.")
+				.default_text_style(styleSize: 13)
 			Text("The tunnel carries every account to the production proxy: set the tunnel mode to Disabled while a lab account is in use.")
 				.default_text_style(styleSize: 13)
 			if !status.isEmpty {
 				Text(status)
 					.default_text_style(styleSize: 14)
 			}
+		}
+		.onAppear { loadAutopilot() }
+	}
+
+	private func loadAutopilot() {
+		CoreContext.shared.doOnCoreQueue { core in
+			let on = core.config?.getBool(section: CallAssistProtocol.configSection, key: CallAssistManager.autopilotKey, defaultValue: false) ?? false
+			DispatchQueue.main.async { autopilot = on }
 		}
 	}
 

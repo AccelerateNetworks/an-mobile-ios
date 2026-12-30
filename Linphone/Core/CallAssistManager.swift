@@ -64,6 +64,12 @@ final class CallAssistManager: ObservableObject {
 				Log.warn("\(CallAssistManager.TAG) No call to assist")
 				return
 			}
+			self.startOnQueue(core: core, call: call)
+		}
+	}
+
+	private func startOnQueue(core: Core, call: Call) {
+		do {
 			if let current = self.call, current !== call {
 				if self.coreState.isOpen {
 					self.send(CallAssistProtocol.assistRequest(start: false), core: core, call: current)
@@ -109,30 +115,79 @@ final class CallAssistManager: ObservableObject {
 	func setHoldForMe(_ on: Bool) {
 		if on { CallAssistAlerter.shared.stop() }
 		CoreContext.shared.doOnCoreQueue { core in
-			guard let call = self.call, self.coreState.phase == .active else { return }
-			Log.info("\(CallAssistManager.TAG) Hold For Me \(on ? "on" : "off")")
-			self.send(CallAssistProtocol.holdForMeRequest(on: on), core: core, call: call)
-			self.run(self.coreState.requestHoldForMe(on))
+			self.setHoldForMeOnQueue(on, core: core)
 		}
 	}
 
+	private func setHoldForMeOnQueue(_ on: Bool, core: Core) {
+		guard let call = self.call, self.coreState.phase == .active else { return }
+		Log.info("\(CallAssistManager.TAG) Hold For Me \(on ? "on" : "off")")
+		self.send(CallAssistProtocol.holdForMeRequest(on: on), core: core, call: call)
+		self.run(self.coreState.requestHoldForMe(on))
+	}
+
 	func press(_ option: CallAssistMenuOption) {
-		guard let dtmf = option.dtmf else { return }
 		CoreContext.shared.doOnCoreQueue { core in
-			guard let call = self.call, call.state == .StreamsRunning else {
-				Log.warn("\(CallAssistManager.TAG) Cannot send DTMF: call not active")
-				return
-			}
-			do {
-				try call.sendDtmf(dtmf: dtmf)
-				core.playDtmf(dtmf: dtmf, durationMs: 200)
-				Log.info("\(CallAssistManager.TAG) Menu button \(option.digit) pressed")
-			} catch {
-				Log.error("\(CallAssistManager.TAG) Cannot send DTMF \(option.digit): \(error)")
-			}
-			self.coreState.pressed(digit: option.digit)
-			self.publish()
+			self.pressOnQueue(option, core: core)
 		}
+	}
+
+	private func pressOnQueue(_ option: CallAssistMenuOption, core: Core) {
+		guard let dtmf = option.dtmf else { return }
+		guard let call = self.call, call.state == .StreamsRunning else {
+			Log.warn("\(CallAssistManager.TAG) Cannot send DTMF: call not active")
+			return
+		}
+		do {
+			try call.sendDtmf(dtmf: dtmf)
+			core.playDtmf(dtmf: dtmf, durationMs: 200)
+			Log.info("\(CallAssistManager.TAG) Menu button \(option.digit) pressed")
+		} catch {
+			Log.error("\(CallAssistManager.TAG) Cannot send DTMF \(option.digit): \(error)")
+		}
+		self.coreState.pressed(digit: option.digit)
+		self.publish()
+	}
+
+	// MARK: - Lab autopilot (debug and AN_LAB_TOOLS test builds only)
+
+	/// Every call state change, from CoreContext's core delegate (core queue). Only the lab autopilot uses it: with
+	/// `[app] call_assist_lab_autopilot = 1` a test build starts call assist when a call connects, presses the first
+	/// menu button once, and turns Hold For Me on after 35 s, so the whole flow can run on a locked phone that nobody
+	/// is holding (iPhone Mirroring is not available during calls).
+	func onCallStateChanged(core: Core, call: Call, state: Call.State) {
+#if DEBUG || AN_LAB_TOOLS
+		guard state == .StreamsRunning, self.call == nil, AppBuildChannel.isTestBuild,
+			  core.config?.getBool(section: CallAssistProtocol.configSection, key: CallAssistProtocol.configKey, defaultValue: false) == true,
+			  core.config?.getBool(section: CallAssistProtocol.configSection, key: CallAssistManager.autopilotKey, defaultValue: false) == true else {
+			return
+		}
+		Log.info("\(CallAssistManager.TAG) Lab autopilot on call \(call.callLog?.callId ?? "")")
+		autopilotPressed = false
+		startOnQueue(core: core, call: call)
+		coreQueue.asyncAfter(deadline: .now() + 35) { [weak self] in
+			guard let self = self, self.call === call, self.coreState.phase == .active, !self.coreState.holdForMe else { return }
+			Log.info("\(CallAssistManager.TAG) Lab autopilot: Hold For Me on")
+			self.setHoldForMeOnQueue(true, core: core)
+		}
+#endif
+	}
+
+	static let autopilotKey = "call_assist_lab_autopilot"
+	private var autopilotPressed = true
+
+	private func autopilotMenu(_ event: CallAssistEvent, core: Core) {
+#if DEBUG || AN_LAB_TOOLS
+		guard !autopilotPressed, case .menu(let options, _) = event, let first = options.first else { return }
+		autopilotPressed = true
+		let call = self.call
+		coreQueue.asyncAfter(deadline: .now() + 4) { [weak self] in
+			guard let self = self, self.call === call else { return }
+			let option = self.coreState.menu.first ?? first
+			Log.info("\(CallAssistManager.TAG) Lab autopilot: pressing \(option.digit) \(option.label)")
+			self.pressOnQueue(option, core: core)
+		}
+#endif
 	}
 
 	/// The user saw the alert (tapped the panel, or the app came to the front).
@@ -213,6 +268,9 @@ final class CallAssistManager: ObservableObject {
 			Log.info("\(CallAssistManager.TAG) Event \(body.prefix(200))")
 		}
 		run(coreState.apply(event))
+		if let core = call.core {
+			autopilotMenu(event, core: core)
+		}
 	}
 
 	private func run(_ effects: [CallAssistState.Effect]) {
