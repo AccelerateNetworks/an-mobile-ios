@@ -60,6 +60,9 @@ class SharedMainViewModel: ObservableObject {
 	/// Put in the message field of the next conversation opened, once the user picked it. Main thread.
 	var composerPrefill: String?
 	@Published var waitingMessageCount: Int = 0
+	/// The default account's new voicemails as the PBX last gave them (side menu count). Dismissing the banner
+	/// does not change it. Main thread.
+	@Published var voicemailNewCount: Int = 0
 	/// Provisioning gave this device the voicemail list (VoicemailService)
 	@Published var voicemailApiConfigured: Bool = false
 	

@@ -261,6 +261,7 @@ final class VoicemailListViewModel: NSObject, ObservableObject, AVAudioPlayerDel
 		guard let count else { return }
 		withAnimation {
 			SharedMainViewModel.shared.waitingMessageCount = count
+			SharedMainViewModel.shared.voicemailNewCount = count
 		}
 	}
 

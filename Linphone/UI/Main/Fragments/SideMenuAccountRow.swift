@@ -35,6 +35,12 @@ struct SideMenuAccountRow: View {
 	
 	private let avatarSize = 45.0
 
+	/// The app's own voicemail subscription reports to the core, not to the account, so the default account's count
+	/// is the shared one; other accounts keep their own MWI count.
+	private var voicemailCount: Int {
+		model.isDefaultAccount ? sharedMainViewModel.voicemailNewCount : model.voicemailCount
+	}
+
 	/// The voicemail count and icon open the Voicemail screen where the device has it (default account), else call
 	/// the voicemail number as before.
 	private func openVoicemail() {
@@ -115,7 +121,7 @@ struct SideMenuAccountRow: View {
 			Spacer()
 			
 			HStack {
-				if model.voicemailCount > 0 {
+				if voicemailCount > 0 {
 					Button {
 						openVoicemail()
 					} label: {
@@ -132,7 +138,7 @@ struct SideMenuAccountRow: View {
 								Spacer()
 							}
 							
-							Text(String(model.voicemailCount))
+							Text(String(voicemailCount))
 								.foregroundStyle(Color.redDanger500)
 								.default_text_style_600(styleSize: 12)
 								.lineLimit(1)

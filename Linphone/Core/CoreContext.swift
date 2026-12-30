@@ -1492,6 +1492,7 @@ class CoreContext: ObservableObject {
 			DispatchQueue.main.async {
 				withAnimation {
 					SharedMainViewModel.shared.waitingMessageCount = count
+					SharedMainViewModel.shared.voicemailNewCount = count
 				}
 			}
 		} else {
@@ -1508,6 +1509,9 @@ class CoreContext: ObservableObject {
 			DispatchQueue.main.async {
 				withAnimation {
 					SharedMainViewModel.shared.waitingMessageCount = 0
+					if forDefaultAccount || mwi.accountAddress == nil {
+						SharedMainViewModel.shared.voicemailNewCount = 0
+					}
 				}
 			}
 		}
@@ -1524,6 +1528,7 @@ class CoreContext: ObservableObject {
 			DispatchQueue.main.async {
 				withAnimation {
 					SharedMainViewModel.shared.waitingMessageCount = list.new
+					SharedMainViewModel.shared.voicemailNewCount = list.new
 				}
 			}
 		}
@@ -1538,6 +1543,9 @@ class CoreContext: ObservableObject {
 		DispatchQueue.main.async {
 			if SharedMainViewModel.shared.waitingMessageCount == 0 {
 				SharedMainViewModel.shared.waitingMessageCount = count
+			}
+			if SharedMainViewModel.shared.voicemailNewCount == 0 {
+				SharedMainViewModel.shared.voicemailNewCount = count
 			}
 		}
 	}
