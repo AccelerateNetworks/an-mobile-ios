@@ -1,1 +1,6 @@
 APP_GROUP_NAME = group.com.acceleratenetworks.mobile.msgNotification
+
+// Lab tools (debug and TestFlight test builds only): the TestFlight build scripts pass AN_LAB_TOOLS_CONDITION=AN_LAB_TOOLS
+// on the xcodebuild command line. Store builds leave it empty, so the lab code is not compiled in.
+AN_LAB_TOOLS_CONDITION =
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(AN_LAB_TOOLS_CONDITION)
