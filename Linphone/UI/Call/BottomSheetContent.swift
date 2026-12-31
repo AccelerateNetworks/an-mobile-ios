@@ -162,11 +162,16 @@ struct BottomSheetContent: View {
                                     audioRouteSheet = true
                                 }
                             } else {
+                                // Before CallKit's session is active the route says nothing: the held pick does
+                                let routeHasSpeaker = !AVAudioSession.sharedInstance().currentRoute.outputs.filter({ $0.portType.rawValue == "Speaker" }).isEmpty
+                                let speakerOn = PreAnswerAudioRoute.shared.speakerIsOn(routeHasSpeaker: routeHasSpeaker)
                                 do {
-                                    try AVAudioSession.sharedInstance().overrideOutputAudioPort(AVAudioSession.sharedInstance().currentRoute.outputs.filter({ $0.portType.rawValue == "Speaker" }).isEmpty ? .speaker : .none)
+                                    try AVAudioSession.sharedInstance().overrideOutputAudioPort(speakerOn ? .none : .speaker)
                                 } catch _ {
                                     
                                 }
+                                PreAnswerAudioRoute.shared.userPicked(speakerOn ? .earpiece : .speaker)
+                                self.getAudioRouteImage()
                             }
                             
                         } label: {
@@ -197,6 +202,9 @@ struct BottomSheetContent: View {
                         .onReceive(pub) { _ in
                             self.getAudioRouteImage()
                             callViewModel.enforceEarpieceIfNeeded()
+                        }
+                        .onReceive(NotificationCenter.default.publisher(for: PreAnswerAudioRoute.changedNotification)) { _ in
+                            self.getAudioRouteImage()
                         }
                 }
                 .padding(.horizontal, 20)
@@ -1092,6 +1100,21 @@ struct BottomSheetContent: View {
 	}
 	
 	func getAudioRouteImage() {
+		// An outgoing call before CallKit's session is active: the route says nothing yet, the held pick does
+		if let pick = PreAnswerAudioRoute.shared.iconPick {
+			switch pick {
+			case .speaker:
+				imageAudioRoute = "speaker-high"
+				optionsAudioRoute = 2
+			case .bluetooth:
+				imageAudioRoute = "bluetooth"
+				optionsAudioRoute = 3
+			case .earpiece:
+				imageAudioRoute = callViewModel.isHeadPhoneAvailable() ? "headset" : "speaker-slash"
+				optionsAudioRoute = 1
+			}
+			return
+		}
 		if !AVAudioSession.sharedInstance().currentRoute.outputs.filter({ $0.portType.rawValue == "Speaker" }).isEmpty {
 			imageAudioRoute = "speaker-high"
 			optionsAudioRoute = 2

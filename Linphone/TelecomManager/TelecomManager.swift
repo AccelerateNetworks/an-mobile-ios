@@ -409,6 +409,7 @@ class TelecomManager: ObservableObject {
 	// callInProgress gates the scenePhase core start/stop in LinphoneApp, so it must never stay set
 	// once no call remains: the core stopped on the last backgrounding would never be restarted.
 	func resetCallState() {
+		PreAnswerAudioRoute.shared.reset()
 		DispatchQueue.main.async {
 			guard self.callInProgress else { return }
 			Log.warn("[TelecomManager] no call in progress but callInProgress was set, clearing it")
@@ -602,6 +603,9 @@ class TelecomManager: ObservableObject {
 			}
 		}
 		
+		// Speaker (or another route) picked on an outgoing call before the answer
+		PreAnswerAudioRoute.shared.callStateChanged(core: core, state: cstate)
+
 		if cstate == .PushIncomingReceived {
 			Log.info("PushIncomingReceived in core delegate, display callkit call")
 			TelecomManager.shared.displayIncomingCall(call: call, handle: "Calling", hasVideo: false, callId: callId, displayName: "Calling")

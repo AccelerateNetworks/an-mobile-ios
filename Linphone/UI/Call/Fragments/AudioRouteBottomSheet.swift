@@ -46,6 +46,7 @@ struct AudioRouteBottomSheet: View {
 				} catch _ {
 					
 				}
+				PreAnswerAudioRoute.shared.userPicked(.earpiece)
 			}, label: {
 				HStack {
 					Image(optionsAudioRoute == 1 ? "radio-button-fill" : "radio-button")
@@ -79,6 +80,7 @@ struct AudioRouteBottomSheet: View {
 					} catch _ {
 
 					}
+					PreAnswerAudioRoute.shared.userPicked(.speaker)
 				}, label: {
 					HStack {
 						Image(optionsAudioRoute == 2 ? "radio-button-fill" : "radio-button")
@@ -113,6 +115,7 @@ struct AudioRouteBottomSheet: View {
 					} catch _ {
 
 					}
+					PreAnswerAudioRoute.shared.userPicked(.bluetooth)
 				}, label: {
 					HStack {
 						Image(optionsAudioRoute == 3 ? "radio-button-fill" : "radio-button")

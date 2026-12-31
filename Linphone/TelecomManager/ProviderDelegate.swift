@@ -351,6 +351,7 @@ extension ProviderDelegate: CXProviderDelegate {
 							Log.info("Assuming AudioSession is active when executing a CXSetHeldCallAction with isOnHold=false.")
 							core.activateAudioSession(activated: true)
 							TelecomManager.shared.callkitAudioSessionActivated = true
+							PreAnswerAudioRoute.shared.sessionActivated(core: core)
 						}
 					}
 				}
@@ -464,6 +465,8 @@ extension ProviderDelegate: CXProviderDelegate {
 			Log.info("CallKit: audio session activated.")
 			core.activateAudioSession(activated: true)
 			TelecomManager.shared.callkitAudioSessionActivated = true
+			// A route picked on an outgoing call before now can be lost by the activation
+			PreAnswerAudioRoute.shared.sessionActivated(core: core)
 		}
 	}
 	
@@ -472,6 +475,7 @@ extension ProviderDelegate: CXProviderDelegate {
 			Log.info("CallKit: audio session deactivated.")
 			core.activateAudioSession(activated: false)
 			TelecomManager.shared.callkitAudioSessionActivated = nil
+			PreAnswerAudioRoute.shared.sessionDeactivated()
 		}
 	}
 }
