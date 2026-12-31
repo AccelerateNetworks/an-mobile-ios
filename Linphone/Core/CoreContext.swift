@@ -515,7 +515,8 @@ class CoreContext: ObservableObject {
 					}
 					MessageSendWatchdog.shared.attach(core: core)
 					self.runMigration()
-					// Also the daily catch-up: background refresh tasks are not guaranteed to run
+					// Also the daily catch-up (background refresh tasks are not guaranteed to run), held for a while
+					// after the start, which may be a push's
 					AutoLogUploader.shared.onCoreStarted(core: core)
 					VoicemailService.shared.updateConfigured(core: core)
 					// Every foreground start (and the start after provisioning): fill history gaps from the PBX
@@ -546,6 +547,9 @@ class CoreContext: ObservableObject {
 					}
 				}
 				
+			}, onPushNotificationReceived: { (_: Core, _: String) in
+				// The INVITE follows its push by a few seconds: no automatic log upload meanwhile
+				AutoLogUploader.shared.onPushReceived()
 			}, onCallStateChanged: { (core: Core, call: Call, cstate: Call.State, message: String) in
 				TelecomManager.shared.onCallStateChanged(core: core, call: call, state: cstate, message: message)
 

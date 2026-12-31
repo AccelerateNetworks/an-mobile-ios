@@ -98,9 +98,201 @@ enum AutoLogUploadPolicy {
 	}
 }
 
-/// Sends the debug logs to our server on its own: when the last call ends, when the app comes back after a day,
-/// and from a daily background refresh task. Large logs wait for Wi-Fi. After a successful upload the local logs
-/// are reset, so each upload only holds what is new. Everything but the network watch runs on the core queue.
+/// Keeps automatic log uploads away from calls. Mirrors Android's `AutoLogUploadDeferral.kt`. An upload waits:
+/// - while any call exists (ringing, early media, outgoing, connected, paused...);
+/// - `callSettle` after the last call ended;
+/// - `wakeQuiet` after the app woke up: app launch, Core start, a VoIP push, or the process coming back from a
+///   suspension (seen as our timer running `lateTimer` or more after its time), because an incoming call's INVITE
+///   follows its push by a few seconds, and the push may start the Core before the call exists.
+///
+/// A held upload is kept (reasons merged, "call ended + daily") and runs once allowed, through `onDue`, or goes
+/// with the next upload that starts (`takePending`). It is never dropped: when the timer cannot run (the app is
+/// suspended, the Core is off) it stays parked until the next wake times it again.
+///
+/// Not thread safe: use from the core queue only. `clock` must keep counting while the phone sleeps
+/// (`AutoLogUploadDeferral.continuousNow`).
+final class AutoLogUploadDeferral {
+	enum Wake: String {
+		case appLaunch = "app launch"
+		case coreStart = "core start"
+		case push = "push"
+		/// Our timer ran far later than asked: the app was suspended or the phone slept, something just woke it
+		case lateTimer = "late timer"
+	}
+
+	enum Wait: Equatable {
+		case now
+		/// A call exists: wait for the last one to end
+		case forCalls
+		case seconds(TimeInterval)
+	}
+
+	static let wakeQuiet: TimeInterval = 30
+	static let callSettle: TimeInterval = 30
+	static let lateTimer: TimeInterval = 5
+	/// The daily background task asks this long after it starts, so a push that arrives with it reaches the Core first
+	static let ownStartDelay: TimeInterval = 3
+
+	/// Seconds on a clock that keeps counting while the phone sleeps (CLOCK_MONOTONIC on Darwin)
+	static func continuousNow() -> TimeInterval {
+		return TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000
+	}
+
+	/// Runs `task` after a delay; returns what cancels it.
+	typealias Scheduler = (_ delay: TimeInterval, _ task: @escaping () -> Void) -> (() -> Void)
+
+	/// The timer ran on time and something is pending: ask for the upload again (the gate is asked from scratch).
+	var onDue: (() -> Void)?
+	/// The pending reason changed (nil = nothing pending), to keep it across a restart of the app.
+	var onPendingChanged: ((String?) -> Void)?
+
+	private let clock: () -> TimeInterval
+	private let schedule: Scheduler
+	private let callCount: () -> Int
+	private let log: (String) -> Void
+
+	private var lastStartWake: TimeInterval?
+	private var lastPushWake: TimeInterval?
+	private var lastCallEnd: TimeInterval?
+	private(set) var pendingReason: String?
+	private var cancelTimer: (() -> Void)?
+	private var dueAt: TimeInterval = 0
+
+	init(clock: @escaping () -> TimeInterval, schedule: @escaping Scheduler, callCount: @escaping () -> Int,
+		 log: @escaping (String) -> Void = { _ in }) {
+		self.clock = clock
+		self.schedule = schedule
+		self.callCount = callCount
+		self.log = log
+	}
+
+	var isPending: Bool { pendingReason != nil }
+	var isTimerArmed: Bool { cancelTimer != nil }
+
+	/// Whether an automatic upload may start now.
+	func wait() -> Wait {
+		if callCount() > 0 { return .forCalls }
+		let now = clock()
+		let until = [lastStartWake.map { $0 + AutoLogUploadDeferral.wakeQuiet },
+					 lastPushWake.map { $0 + AutoLogUploadDeferral.wakeQuiet },
+					 lastCallEnd.map { $0 + AutoLogUploadDeferral.callSettle }].compactMap { $0 }.max()
+		guard let until, until > now else { return .now }
+		return .seconds(until - now)
+	}
+
+	/// Keeps an upload for later and times it; `wait()` said it can't run now.
+	func hold(_ reason: String) {
+		merge(reason)
+		reschedule()
+	}
+
+	/// Keeps an upload for later without a timer: the next wake or call end times it (the Core is off).
+	func park(_ reason: String) {
+		merge(reason)
+		disarm()
+	}
+
+	/// A reason kept from before the app was restarted; the wake that follows times it.
+	func restore(_ reason: String) {
+		merge(reason)
+	}
+
+	func onWake(_ kind: Wake) {
+		let now = clock()
+		if kind == .push { lastPushWake = now } else { lastStartWake = now }
+		if isPending { reschedule() }
+	}
+
+	/// The daily background task launched the app or started the Core itself: those starts are not a push, and
+	/// the task only has about 30 s. A push, a call or a recent call end still hold the upload.
+	func forgetStartWakes() {
+		lastStartWake = nil
+	}
+
+	/// The last call ended.
+	func onLastCallEnded() {
+		lastCallEnd = clock()
+		if isPending { reschedule() }
+	}
+
+	/// An upload is starting: it sends the same logs, so whatever was pending goes with it. Nil when nothing was.
+	func takePending() -> String? {
+		guard let reason = pendingReason else { return nil }
+		disarm()
+		pendingReason = nil
+		onPendingChanged?(nil)
+		return reason
+	}
+
+	/// "a + b" and "b + c" make "a + b + c".
+	static func merged(_ current: String?, _ reason: String) -> String {
+		var parts = (current ?? "").components(separatedBy: " + ").filter { !$0.isEmpty }
+		for part in reason.components(separatedBy: " + ") where !part.isEmpty && !parts.contains(part) {
+			parts.append(part)
+		}
+		return parts.joined(separator: " + ")
+	}
+
+	private func merge(_ reason: String) {
+		let next = AutoLogUploadDeferral.merged(pendingReason, reason)
+		guard next != pendingReason else { return }
+		pendingReason = next
+		onPendingChanged?(next)
+	}
+
+	private func reschedule() {
+		switch wait() {
+		case .forCalls:
+			// Nothing to time: the last call's end does
+			disarm()
+		case .now:
+			arm(0)
+		case .seconds(let delay):
+			arm(delay)
+		}
+	}
+
+	private func arm(_ delay: TimeInterval) {
+		disarm()
+		dueAt = clock() + delay
+		var cancelled = false
+		let cancel = schedule(delay) { [weak self] in
+			guard !cancelled else { return }
+			self?.onTimer()
+		}
+		cancelTimer = {
+			cancelled = true
+			cancel()
+		}
+	}
+
+	private func disarm() {
+		cancelTimer?()
+		cancelTimer = nil
+	}
+
+	private func onTimer() {
+		cancelTimer = nil
+		guard let reason = pendingReason else { return }
+		let late = clock() - dueAt
+		if late >= AutoLogUploadDeferral.lateTimer {
+			log("Timer ran \(Int(late)) s late (app was suspended or asleep), treating it as a wake (\(reason))")
+			onWake(.lateTimer)
+			return
+		}
+		if wait() != .now {
+			reschedule()
+			return
+		}
+		onDue?()
+	}
+}
+
+/// Sends the debug logs to our server on its own: after the last call ends, when the app comes back after a day,
+/// and from a daily background refresh task. Large logs wait for Wi-Fi. Every one of these waits on
+/// `AutoLogUploadDeferral` first, so an upload never starts during a call or just after a push, launch or Core start.
+/// After a successful upload the local logs are reset, so each upload only holds what is new. Everything but the
+/// network watch runs on the core queue.
 final class AutoLogUploader {
 	static let shared = AutoLogUploader()
 
@@ -109,6 +301,8 @@ final class AutoLogUploader {
 	static let lastSuccessKey = "auto_log_upload_last_success"
 	static let lastFailureKey = "auto_log_upload_last_failure"
 	static let failuresKey = "auto_log_upload_failures"
+	/// The reasons of an upload held back for a call or a wake, kept across a restart of the app
+	static let pendingKey = "auto_log_upload_pending"
 	static var refreshTaskId: String { (Bundle.main.bundleIdentifier ?? "com.acceleratenetworks.mobile") + ".autologupload" }
 
 	private static let minInterval: TimeInterval = 30
@@ -128,8 +322,32 @@ final class AutoLogUploader {
 	private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 	private var unmetered = false
 	private let pathMonitor = NWPathMonitor()
+	private let deferral = AutoLogUploadDeferral(
+		clock: AutoLogUploadDeferral.continuousNow,
+		schedule: { delay, task in
+			let item = DispatchWorkItem(block: task)
+			coreQueue.asyncAfter(deadline: .now() + delay, execute: item)
+			return { item.cancel() }
+		},
+		callCount: { AutoLogUploader.liveCore()?.calls.count ?? 0 },
+		log: { Log.info("[AutoLogUploader] \($0)") }
+	)
+
+	/// The app's Core, without creating the CoreContext (it needs the shared config)
+	private static func liveCore() -> Core? {
+		return CoreContext.isInstantiated ? CoreContext.shared.mCore : nil
+	}
 
 	private init() {
+		deferral.onDue = { [weak self] in self?.runHeld() }
+		deferral.onPendingChanged = { reason in
+			guard let config = AutoLogUploader.liveCore()?.config else { return }
+			if let reason {
+				config.setString(section: "app", key: AutoLogUploader.pendingKey, value: reason)
+			} else {
+				config.cleanEntry(section: "app", key: AutoLogUploader.pendingKey)
+			}
+		}
 		pathMonitor.pathUpdateHandler = { [weak self] path in
 			let unmetered = path.status == .satisfied && !path.isExpensive && !path.isConstrained
 			coreQueue.async {
@@ -161,9 +379,29 @@ final class AutoLogUploader {
 			core.config?.cleanEntry(section: "misc", key: "log_collection_upload_server_url")
 		}
 		Core.setLogCollectionMaxFileSize(size: AutoLogUploadPolicy.maxLogFileBytes)
-		let completion = backgroundCompletion
-		backgroundCompletion = nil
-		uploadIfDailyDue(core: core, completion: completion)
+		if let saved = core.config?.getString(section: "app", key: AutoLogUploader.pendingKey, defaultString: ""), !saved.isEmpty {
+			deferral.restore(saved)
+		}
+		if let completion = backgroundCompletion {
+			// The daily background task started this Core: not a push, and the task only has about 30 s
+			backgroundCompletion = nil
+			deferral.forgetStartWakes()
+			runForBackgroundTask(completion: completion)
+			return
+		}
+		// A push may have started it, with the call's INVITE a few seconds behind: hold uploads for a while
+		deferral.onWake(.coreStart)
+		uploadIfDailyDue(core: core)
+	}
+
+	/// The app was launched (also in the background, by a VoIP push or the daily task). Must run on the core queue.
+	func onAppLaunched() {
+		deferral.onWake(.appLaunch)
+	}
+
+	/// A push reached the Core (also when it was already on). Must run on the core queue.
+	func onPushReceived() {
+		deferral.onWake(.push)
 	}
 
 	/// The Help screen is sending logs now. Must run on the core queue.
@@ -173,6 +411,8 @@ final class AutoLogUploader {
 
 	/// The last call was released. Must run on the core queue.
 	func onLastCallReleased(core: Core) {
+		deferral.onLastCallEnded()
+		// Held for the settle delay after the call
 		uploadIfAllowed(core: core, reason: "call ended")
 	}
 
@@ -180,14 +420,46 @@ final class AutoLogUploader {
 		let last = core.config?.getString(section: "app", key: AutoLogUploader.lastSuccessKey, defaultString: "") ?? ""
 		if AutoLogUploadPolicy.isDailyUploadDue(lastSuccess: TimeInterval(last) ?? 0, now: Date().timeIntervalSince1970) {
 			uploadIfAllowed(core: core, reason: "daily", completion: completion)
+		} else if let held = deferral.pendingReason {
+			// Not due, but something waits from earlier (a call that ended before the app was suspended)
+			uploadIfAllowed(core: core, reason: held, completion: completion)
 		} else {
 			completion?(true)
 		}
 	}
 
+	/// The held upload's time came. The live Core, not one captured earlier: if it is off, the upload stays parked
+	/// and the next Core start times it again.
+	private func runHeld() {
+		guard let reason = deferral.pendingReason else { return }
+		guard let core = AutoLogUploader.liveCore(), core.globalState == .On else {
+			deferral.park(reason)
+			return
+		}
+		uploadIfAllowed(core: core, reason: reason)
+	}
+
 	/// Uploads now if allowed on this network. `completion` gets false only when an upload was tried and failed.
 	func uploadIfAllowed(core: Core, reason: String, completion: ((Bool) -> Void)? = nil) {
-		guard isEnabled(core: core), core.calls.isEmpty, !manualPending else {
+		guard isEnabled(core: core) else {
+			// Turned off: nothing held is sent either
+			_ = deferral.takePending()
+			completion?(true)
+			return
+		}
+		let wait = deferral.wait()
+		guard wait == .now else {
+			switch wait {
+			case .forCalls: Log.info("[AutoLogUploader] A call exists, holding the upload until it ends (\(reason))")
+			case .seconds(let s): Log.info("[AutoLogUploader] Holding the upload for \(Int(s.rounded(.up))) s (\(reason))")
+			case .now: break
+			}
+			deferral.hold(reason)
+			// A background task need not stay alive for it: the held upload runs by itself or with the next one
+			completion?(true)
+			return
+		}
+		guard !manualPending else {
 			completion?(true)
 			return
 		}
@@ -216,6 +488,11 @@ final class AutoLogUploader {
 		guard core.calls.isEmpty else {
 			finish(core: core, success: true)
 			return
+		}
+		// Whatever was held goes with this upload (the same logs)
+		var reason = reason
+		if let held = deferral.takePending() {
+			reason = AutoLogUploadDeferral.merged(reason, held)
 		}
 		Log.info("[AutoLogUploader] Uploading \(bytes) bytes of logs (\(reason))")
 		isUploading = true
@@ -340,6 +617,18 @@ final class AutoLogUploader {
 		}
 	}
 
+	/// The daily task asks a moment after it starts, so a push that came with it reaches the Core first and holds
+	/// the upload. Core queue.
+	private func runForBackgroundTask(completion: @escaping (Bool) -> Void) {
+		coreQueue.asyncAfter(deadline: .now() + AutoLogUploadDeferral.ownStartDelay) {
+			guard let core = AutoLogUploader.liveCore(), core.globalState == .On else {
+				completion(true)
+				return
+			}
+			self.uploadIfDailyDue(core: core, completion: completion)
+		}
+	}
+
 	private func handle(task: BGAppRefreshTask) {
 		AutoLogUploader.scheduleBackgroundRefresh()
 		var done = false
@@ -361,8 +650,10 @@ final class AutoLogUploader {
 				complete(true)
 				return
 			}
+			// This task may have launched the app: that launch is not a push
+			self.deferral.forgetStartWakes()
 			if core.globalState == .On {
-				self.uploadIfDailyDue(core: core, completion: complete)
+				self.runForBackgroundTask(completion: complete)
 				return
 			}
 			// onCoreStarted runs the daily upload and hands it this completion

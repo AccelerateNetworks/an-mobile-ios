@@ -141,6 +141,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
 		// Daily debug log upload; must be registered before launch ends
 		AutoLogUploader.registerBackgroundTask()
+		// A launch, also by a VoIP push in the background: no automatic log upload for a while. Off the main thread.
+		coreQueue.async { AutoLogUploader.shared.onAppLaunched() }
 
 		return true
 	}
