@@ -1,4 +1,4 @@
-# Bundled Linphone SDK (5.5.46-an2-sync7)
+# Bundled Linphone SDK (5.5.46-an2-sync9)
 
 Our own build of the Linphone SDK with the an-tunnel client and our liblinphone
 patches, packaged as a local Swift package so Xcode Cloud can build the app
@@ -38,6 +38,16 @@ without access to any other machine.
   no longer holds up a CANCEL behind it. Only `tunnel_polling_timer` changes; exported and imported symbols are
   sync6's. linphone.framework is sync6's, unchanged. Both slices re-signed as `org.linphone.belle-sip`.
   No API change.
+- sync9 (the name sync8 is kept for another SDK line): linphone.framework relinked (device and simulator) with
+  the same liblinphone as sync7 plus 0015 (`liblinphone-0015-tunnel-register-wait.patch` here): while SIP is to go
+  through the tunnel and the tunnel is still connecting (client started less than `[tunnel] an_register_wait_ms`
+  ago, default 4000, 0 = off), an account does not REGISTER yet. Once the tunnel is connected it registers once,
+  through it; if the tunnel is not up by the deadline it registers directly, as before. In auto mode the account
+  also waits while the UDP check runs (at most as long), then registers directly or through the tunnel as the check
+  decides. A network change no longer sends one REGISTER directly and the same one through the tunnel a moment
+  later on the same Call-ID.
+  TunnelManager.cc, linphone_tunnel.cc (TunnelManager's layout changes) and account.cpp are recompiled.
+  belle-sip.framework is sync7's, unchanged. Both slices re-signed as `org.linphone.linphone`. No API change.
 - Debug symbols (dSYMs) are stripped so every file stays under GitHub's 100 MB
   limit; they are archived outside the repo for crash symbolication.
 - To update: build the SDK, strip dSYMs from each `.xcframework` (and the

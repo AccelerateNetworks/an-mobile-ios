@@ -1,0 +1,278 @@
+From 1b6b9891da6df09d8fb9aac722f961642e2c1616 Mon Sep 17 00:00:00 2001
+From: Dan Ryan <dan@acceleratenetworks.com>
+Date: Thu, 31 Dec 2026 12:52:53 -0800
+Subject: [PATCH] 0015: hold REGISTER while the tunnel is connecting ([tunnel]
+ an_register_wait_ms)
+
+After a network change every account is marked for a new REGISTER and the tunnel client is started again in
+the same pass. The accounts registered at the next iteration, before the tunnel was connected, so the REGISTER
+went out directly, and again through the tunnel ~20-1000 ms later on the same Call-ID with another Contact.
+A registrar keeping one row per Call-ID can process the two at once and lose both. Auto mode did the same
+when its UDP detection failed (direct at once, tunnel ~1.2 s later).
+
+With SIP tunnelled and the tunnel not up, Account::canRegister() now says no while the tunnel is wanted
+(mode enable, or auto once detection chose it) and the client was started less than [tunnel]
+an_register_wait_ms ago (default 4000, 0 = off, read at use), or while auto mode's UDP detection runs (for at
+most as long). TunnelManager ends the hold when the tunnel is connected (the accounts register once, through
+it), when auto mode chose no tunnel (directly, as soon as the UDP answer is in) or at the deadline (directly:
+a tunnel server outage must not leave the app unregistered), and runs every account's update again, default
+or not. Account::refreshRegister() defers to the same rule. One log line when a hold starts and when it ends.
+---
+ coreapi/TunnelManager.cc        | 95 +++++++++++++++++++++++++++++++++
+ coreapi/TunnelManager.hh        | 10 ++++
+ coreapi/linphone_tunnel.cc      |  7 +++
+ coreapi/linphone_tunnel_stubs.c |  4 ++
+ coreapi/private_functions.h     |  2 +
+ src/account/account.cpp         |  7 +++
+ 6 files changed, 125 insertions(+)
+
+diff --git a/coreapi/TunnelManager.cc b/coreapi/TunnelManager.cc
+index d49ede3..86374c1 100644
+--- a/coreapi/TunnelManager.cc
++++ b/coreapi/TunnelManager.cc
+@@ -345,6 +345,7 @@ void TunnelManager::startClient() {
+ 	}
+ 
+ 	mTunnelClient->setHttpProxy(mHttpProxyHost.c_str(), mHttpProxyPort, mHttpUserName.c_str(), mHttpPasswd.c_str());
++	mClientStartMs = bctbx_get_cur_time_ms(); /* an: start of the REGISTER hold window (an_register_wait_ms) */
+ 	if (!mTunnelClient->isStarted()) {
+ 		ms_message("Starting tunnel client");
+ 		mTunnelClient->start();
+@@ -358,6 +359,7 @@ void TunnelManager::stopClient() {
+ 	if (mTunnelClient) {
+ 		ms_message("TunnelManager: stoppping tunnel client");
+ 		mTunnelClient->stop();
++		mClientStartMs = 0;
+ 
+ 		/* We only delete the tunnel client if there is no call running */
+ 		if (linphone_core_get_calls_nb(mCore) == 0) {
+@@ -436,6 +438,7 @@ void TunnelManager::unlinkLinphoneCore() {
+ 		mInCall = -1;
+ 		mFlapHeld = false;
+ 		mAutoDetectAfterCall = false;
++		mRegisterHeld = false;
+ 		stopClient();
+ 		if (mCore->sal) {
+ 			mCore->sal->setTunnel(NULL);
+@@ -607,6 +610,7 @@ void TunnelManager::onIterate() {
+ 		mMutex.lock();
+ 	}
+ 	mMutex.unlock();
++	checkRegisterHold();
+ }
+ 
+ LinphoneTunnelMode TunnelManager::getMode() const {
+@@ -725,6 +729,7 @@ bool TunnelManager::startAutoDetection() {
+ 	if (mLongRunningTaskId == 0) mLongRunningTaskId = sal_begin_background_task("Tunnel auto detect", NULL, NULL);
+ 	UdpMirrorClient &lUdpMirrorClient = *mCurrentUdpMirrorClient;
+ 	mAutodetectionRunning = true;
++	mDetectStartMs = bctbx_get_cur_time_ms(); /* an: REGISTER hold while detecting (an_register_wait_ms) */
+ 	lUdpMirrorClient.start(TunnelManager::sUdpMirrorClientCallback, (void *)this);
+ 	return true;
+ }
+@@ -982,6 +987,96 @@ void TunnelManager::callStateChangedCb(LinphoneCore *lc,
+ 	if (t) bcTunnel(t)->updateInCall(cstate);
+ }
+ 
++/*
++ * an-tunnel: one REGISTER per network change, through the tunnel.
++ *
++ * After a network change the core marks every account for a new REGISTER and, in the same pass, the tunnel
++ * client is started again. The accounts register at the next iteration, before the tunnel is connected, so
++ * the REGISTER goes out directly; ~100 ms later the tunnel is connected, tunnelizeLiblinphone() resets the
++ * transports and the account registers again through the tunnel, with the same Call-ID (an_keep_register_call_id)
++ * and another Contact. A registrar that keeps one row per Call-ID can process the two at once and lose both.
++ *
++ * In auto mode (the provisioned default) the same happens when the UDP detection fails: the accounts register
++ * directly at once, and through the tunnel once detection gave up (its delay, 1 s) and the tunnel connected.
++ *
++ * So with SIP tunnelled and the tunnel not up, Account::canRegister() says no while
++ *   - the tunnel is wanted (mode enable, or auto once detection chose it) and the client was started less than
++ *     [tunnel] an_register_wait_ms ago (default 4000, 0 = off, read at every use), or
++ *   - auto mode's UDP detection runs and started less than an_register_wait_ms ago (UDP answered: the accounts
++ *     register directly as soon as the answer is in; no answer: the tunnel is started and the first case applies).
++ * When the tunnel is connected the held accounts register once, through it. When it is not connected in time
++ * they register directly (a tunnel server outage must not leave the app unregistered), and once more through the
++ * tunnel if it connects later, as before.
++ */
++int TunnelManager::registerWaitMs() const {
++	if (!mCore) return 0;
++	return linphone_config_get_int(linphone_core_get_config(mCore), "tunnel", "an_register_wait_ms", 4000);
++}
++
++bool TunnelManager::registerHoldWanted(uint64_t now) const {
++	if (!mCore || !mTunnelizeSipPackets || mState != Off) return false;
++	int waitMs = registerWaitMs();
++	if (waitMs <= 0) return false;
++	if (mMode == LinphoneTunnelModeAuto && mAutodetectionRunning && now - mDetectStartMs < (uint64_t)waitMs)
++		return true;
++	if (mTargetState != On || !mTunnelClient || !mTunnelClient->isStarted() || mClientStartMs == 0) return false;
++	return now - mClientStartMs < (uint64_t)waitMs;
++}
++
++bool TunnelManager::holdRegister(LinphoneAccount *account) {
++	uint64_t now = bctbx_get_cur_time_ms();
++	if (!registerHoldWanted(now)) {
++		checkRegisterHold();
++		return false;
++	}
++	if (!mRegisterHeld) {
++		mRegisterHeld = true;
++		mRegisterHeldSince = now;
++		const LinphoneAccountParams *params = account ? linphone_account_get_params(account) : NULL;
++		const LinphoneAddress *id = params ? linphone_account_params_get_identity_address(params) : NULL;
++		char *ids = id ? linphone_address_as_string_uri_only(id) : NULL;
++		bool detecting = mMode == LinphoneTunnelModeAuto && mAutodetectionRunning;
++		ms_message("TunnelManager: holding REGISTER of [%s] until %s (%s started %llu ms ago, "
++		           "[tunnel] an_register_wait_ms=%d)",
++		           ids ? ids : "?", detecting ? "auto mode's UDP detection decides" : "the tunnel is connected",
++		           detecting ? "detection" : "client",
++		           (unsigned long long)(now - (detecting ? mDetectStartMs : mClientStartMs)), registerWaitMs());
++		if (ids) ms_free(ids);
++	}
++	return true;
++}
++
++/* Ends the hold once it no longer applies and runs every account's update again: nothing else would, held
++ * accounts keep their pending REGISTER until an update runs (tunnelizeLiblinphone() only marks the default one). */
++void TunnelManager::checkRegisterHold() {
++	if (!mRegisterHeld || !mCore) return;
++	uint64_t now = bctbx_get_cur_time_ms();
++	if (registerHoldWanted(now)) return;
++	mRegisterHeld = false;
++	int waitMs = registerWaitMs();
++	const char *why;
++	if (mState == On) why = "tunnel connected, registering through it";
++	else if (waitMs > 0 && mTunnelizeSipPackets && mMode == LinphoneTunnelModeAuto && mAutodetectionRunning)
++		why = "UDP detection not finished within an_register_wait_ms, registering directly";
++	else if (waitMs > 0 && mTunnelizeSipPackets && mTargetState == On && mTunnelClient && mTunnelClient->isStarted())
++		why = "tunnel not connected within an_register_wait_ms, registering directly";
++	else if (mMode == LinphoneTunnelModeAuto && mTargetState == Off)
++		why = "auto mode chose no tunnel (UDP works), registering directly";
++	else why = "tunnel no longer wanted for SIP or stopped";
++	ms_message("TunnelManager: REGISTER hold ended after %llu ms: %s", (unsigned long long)(now - mRegisterHeldSince),
++	           why);
++	auto core = L_GET_CPP_PTR_FROM_C_OBJECT(mCore);
++	LinphoneCore *lc = mCore;
++	std::list<std::shared_ptr<Account>> accounts = core->getAccounts();
++	for (const auto &a : core->getDeletedAccounts())
++		accounts.push_back(a);
++	for (const auto &a : accounts) {
++		core->doLater([a, lc]() {
++			if (linphone_core_get_global_state(lc) == LinphoneGlobalOn) a->update();
++		});
++	}
++}
++
+ bool_t linphone_tunnel_an_filter_network_reachable(LinphoneCore *lc, bool_t reachable) {
+ 	LinphoneTunnel *t = linphone_core_get_tunnel(lc);
+ 	if (!t) return FALSE;
+diff --git a/coreapi/TunnelManager.hh b/coreapi/TunnelManager.hh
+index be77d70..9f8b121 100644
+--- a/coreapi/TunnelManager.hh
++++ b/coreapi/TunnelManager.hh
+@@ -198,6 +198,9 @@ public:
+ 	 * when the app runs its own monitor (auto_net_state_mon=0), by linphone_core_set_network_reachable().
+ 	 * Returns true when the reachability change is absorbed because the tunnel session survives it. */
+ 	bool filterNetworkReachable(bool reachable);
++	/* an-tunnel: true while an account must not REGISTER yet because the tunnel is about to carry SIP
++	 * ([tunnel] an_register_wait_ms, see TunnelManager.cc). */
++	bool holdRegister(LinphoneAccount *account);
+ 
+ private:
+ 	enum EventType {
+@@ -260,6 +263,9 @@ private:
+ 	bool keepOnFlapEnabled() const;
+ 	bool checkNewSession();
+ 	void applyReachable(bool reachable);
++	int registerWaitMs() const;
++	bool registerHoldWanted(uint64_t now) const;
++	void checkRegisterHold();
+ 
+ private:
+ 	LinphoneCore *mCore;
+@@ -302,6 +308,10 @@ private:
+ 	bool mAutoDetectAfterCall = false; /* auto detection wanted "off" during a call: redo it after */
+ 	static const uint64_t kFlapNoCallGraceMs = 5000;
+ 	long long mSessionStarts = -1;    /* tunnel sessions started (not resumed) as last seen */
++	uint64_t mClientStartMs = 0;      /* when startClient() last (re)started the client, 0 when stopped */
++	uint64_t mDetectStartMs = 0;      /* when the last auto mode UDP detection started */
++	bool mRegisterHeld = false;       /* an account REGISTER is being held (an_register_wait_ms) */
++	uint64_t mRegisterHeldSince = 0;
+ };
+ 
+ /**
+diff --git a/coreapi/linphone_tunnel.cc b/coreapi/linphone_tunnel.cc
+index 2eecf54..ba959cf 100644
+--- a/coreapi/linphone_tunnel.cc
++++ b/coreapi/linphone_tunnel.cc
+@@ -80,6 +80,13 @@ belledonnecomm::TunnelManager *bcTunnel(const LinphoneTunnel *tunnel) {
+ 	return tunnel->manager;
+ }
+ 
++/* an-tunnel: see TunnelManager::holdRegister() ([tunnel] an_register_wait_ms) */
++bool_t linphone_tunnel_an_hold_register(LinphoneCore *lc, LinphoneAccount *account) {
++	LinphoneTunnel *t = lc ? linphone_core_get_tunnel(lc) : NULL;
++	if (!t || !t->manager) return FALSE;
++	return t->manager->holdRegister(account) ? TRUE : FALSE;
++}
++
+ static inline _LpConfig *config(const LinphoneTunnel *tunnel) {
+ 	return tunnel->manager->getLinphoneCore()->config;
+ }
+diff --git a/coreapi/linphone_tunnel_stubs.c b/coreapi/linphone_tunnel_stubs.c
+index 6bcc3b0..023d64d 100644
+--- a/coreapi/linphone_tunnel_stubs.c
++++ b/coreapi/linphone_tunnel_stubs.c
+@@ -49,6 +49,10 @@ LinphoneTunnel *linphone_core_get_tunnel(const LinphoneCore *lc) {
+ 
+ /*stubs to avoid to have #ifdef TUNNEL_ENABLED in upper layers*/
+ 
++bool_t linphone_tunnel_an_hold_register(BCTBX_UNUSED(LinphoneCore *lc), BCTBX_UNUSED(LinphoneAccount *account)) {
++	return FALSE;
++}
++
+ void linphone_tunnel_destroy(BCTBX_UNUSED(LinphoneTunnel *tunnel)) {
+ }
+ 
+diff --git a/coreapi/private_functions.h b/coreapi/private_functions.h
+index a6689df..f319102 100644
+--- a/coreapi/private_functions.h
++++ b/coreapi/private_functions.h
+@@ -346,6 +346,8 @@ void linphone_account_set_presence_model_with_publish_toggle(LinphoneAccount *ac
+                                                              LinphonePresenceModel *presence_model,
+                                                              bool_t send_publish);
+ void linphone_account_update(LinphoneAccount *account);
++/* an-tunnel: TRUE while the account's REGISTER waits for the tunnel ([tunnel] an_register_wait_ms) */
++bool_t linphone_tunnel_an_hold_register(LinphoneCore *lc, LinphoneAccount *account);
+ LinphoneProxyConfig *linphone_account_get_proxy_config(LinphoneAccount *account);
+ 
+ LINPHONE_PUBLIC const bctbx_list_t *linphone_core_get_deleted_account_list(const LinphoneCore *lc);
+diff --git a/src/account/account.cpp b/src/account/account.cpp
+index aa64b05..9c8a250 100644
+--- a/src/account/account.cpp
++++ b/src/account/account.cpp
+@@ -919,6 +919,11 @@ void Account::refreshRegister() {
+ 	}
+ 
+ 	if (mParams->mRegisterEnabled && mOp && mState != LinphoneRegistrationProgress) {
++		if (linphone_tunnel_an_hold_register(getCCore(), toC())) {
++			/* an: the tunnel is about to carry SIP: register through it once it is up (or at the hold's end) */
++			setNeedToRegister(true);
++			return;
++		}
+ 		mOp->setSentCustomHeaders(mSentHeaders);
+ 		if (mOp->refreshRegister(mParams->mExpires) == 0) {
+ 			setState(LinphoneRegistrationRefreshing, "Refresh registration");
+@@ -1367,6 +1372,8 @@ bool Account::canRegister() {
+ 		// This case happens when doing a removeAccount() while network is off.
+ 		return false;
+ 	}
++	/* an: no direct REGISTER just before the same one goes through the tunnel ([tunnel] an_register_wait_ms) */
++	if (linphone_tunnel_an_hold_register(core, toC())) return false;
+ 	return true;
+ }
+ 
+-- 
+2.55.0
+
