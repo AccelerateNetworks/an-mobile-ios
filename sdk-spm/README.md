@@ -1,4 +1,4 @@
-# Bundled Linphone SDK (5.5.46-an2-sync6)
+# Bundled Linphone SDK (5.5.46-an2-sync7)
 
 Our own build of the Linphone SDK with the an-tunnel client and our liblinphone
 patches, packaged as a local Swift package so Xcode Cloud can build the app
@@ -32,6 +32,12 @@ without access to any other machine.
   print NLR/JDR as percent instead of a 0-1 fraction in 0.1 steps, mark the LinphoneExt line `AN=1`, and add an
   `ANRtp: RXPKT= LOST= LATE= DISC=` line with the audio stream's receive counters. belle-sip.framework is sync5's,
   unchanged. Both slices re-signed as `org.linphone.linphone`. No API change.
+- sync7: belle-sip.framework relinked (device and simulator) with the same objects and tunnel client as sync6
+  plus `belle-sip-0006-tunnel-channel-read-all-waiting-datagrams.patch` (here): the tunnel channel's polling timer
+  reads every waiting SIP datagram (up to 64) per core iteration instead of one, so a burst of tunnelled NOTIFYs
+  no longer holds up a CANCEL behind it. Only `tunnel_polling_timer` changes; exported and imported symbols are
+  sync6's. linphone.framework is sync6's, unchanged. Both slices re-signed as `org.linphone.belle-sip`.
+  No API change.
 - Debug symbols (dSYMs) are stripped so every file stays under GitHub's 100 MB
   limit; they are archived outside the repo for crash symbolication.
 - To update: build the SDK, strip dSYMs from each `.xcframework` (and the

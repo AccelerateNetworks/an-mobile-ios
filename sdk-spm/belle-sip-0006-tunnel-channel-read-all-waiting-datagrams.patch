@@ -1,0 +1,53 @@
+From: Dan Ryan <dan@acceleratenetworks.com>
+Date: Thu, 31 Dec 2026 10:00:00 -0800
+Subject: [PATCH] belle-sip 0006: tunnel channel reads every waiting datagram per
+ polling tick
+
+The tunnel channel's polling timer runs once per core iteration and read one
+datagram each time. On Android's background schedule (core.iterate() every
+500 ms, which AndroidPlatformHelper goes back to 20 s after a push) tunnelled
+SIP was capped at 2 incoming messages per second. On 2026-12-31 08:10 a ring
+group call to ext 100 brought a burst of BLF NOTIFYs; with their retransmissions
+the queue grew faster than it drained and Flexisip's CANCEL and ACK waited behind
+it for more than 30 s, so the phone rang for a call that was gone and timed out
+with 486. Read up to 64 datagrams per tick (the rest on the next one), holding a
+reference while a message may close the channel.
+
+Base: linphone-sdk 5.5.46 (988394f), belle-sip/src/transports/tunnel_channel.c.
+Android: compiled into a copy of libbelle-sip.a and linked into liblinphone.so
+(sdk/relink/build-android-abi.sh BS_SRC=...). iOS: belle-sip.framework.
+---
+ belle-sip/src/transports/tunnel_channel.c | 20 ++++++++++++++++++--
+ 1 file changed, 18 insertions(+), 2 deletions(-)
+
+--- a/belle-sip/src/transports/tunnel_channel.c
++++ b/belle-sip/src/transports/tunnel_channel.c
+@@ -122,10 +122,26 @@
+ 	}
+ }
+ 
++/* an-tunnel: read every datagram that is waiting, not just one per tick. This
++ * timer only runs when the core iterates, and belle_sip_channel_process_data()
++ * reads a single datagram on this unreliable channel: on Android's background
++ * schedule (core.iterate() every 500 ms) that capped tunnelled SIP at 2 incoming
++ * messages per second, so a burst of NOTIFYs and their retransmissions queued a
++ * CANCEL for tens of seconds while the phone kept ringing. The cap per tick only
++ * bounds the work of one iteration; whatever is left is read on the next one. */
++#define TUNNEL_POLLING_MAX_DATAGRAMS 64
++
+ static int tunnel_polling_timer(belle_sip_tunnel_channel_t *chan, unsigned int events) {
+-	if ((chan->tunnelsocket != NULL) && tunnel_socket_has_data(chan->tunnelsocket)) {
+-		belle_sip_channel_process_data((belle_sip_channel_t *)chan, BELLE_SIP_EVENT_READ);
++	belle_sip_channel_t *base = (belle_sip_channel_t *)chan;
++	int n;
++	/* a message may close the channel or drop the last other reference to it */
++	belle_sip_object_ref(chan);
++	for (n = 0; n < TUNNEL_POLLING_MAX_DATAGRAMS; n++) {
++		if (chan->tunnelsocket == NULL || !tunnel_socket_has_data(chan->tunnelsocket)) break;
++		if (belle_sip_channel_process_data(base, BELLE_SIP_EVENT_READ) != BELLE_SIP_CONTINUE) break;
++		if (base->state == BELLE_SIP_CHANNEL_ERROR || base->state == BELLE_SIP_CHANNEL_DISCONNECTED) break;
+ 	}
++	belle_sip_object_unref(chan);
+ 	return BELLE_SIP_CONTINUE;
+ }
+ 
