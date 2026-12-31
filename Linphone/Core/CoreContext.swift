@@ -83,6 +83,9 @@ final class DeferredDispatchGate<Payload> {
 }
 
 class CoreContext: ObservableObject {
+	/// Drops the second copy of an inbound text with an X-Message-ID already seen (shared with the notification extension)
+	static let inboundDedupe = InboundMessageDedupe(appGroupId: SharedMainViewModel.appGroupName)
+
     
     static let shared = CoreContext()
 
@@ -800,6 +803,11 @@ class CoreContext: ObservableObject {
 				self.handleMessageWaitingIndication(core: core, mwi: mwi, fromOurSubscription: false)
 			})
 			
+			// Before every other app delegate (the SDK calls them in the order they were added): a second copy of a text
+			// the PBX sent twice is out of the database before they count it or show it
+			if let inboundDedupe = CoreContext.inboundDedupe {
+				self.mCore.addDelegate(delegate: inboundDedupe.makeCoreDelegate())
+			}
 			self.mCore.addDelegate(delegate: self.mCoreDelegate)
 
 			// No delivered notice to a phone number, nor for a group text from one: the SDK decides right after these

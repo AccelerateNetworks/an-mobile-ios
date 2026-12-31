@@ -174,7 +174,11 @@ class ConversationViewModel: ObservableObject {
 	func addConversationDelegate(chatRoom: ChatRoom) {
 		let chatRoomDelegate = ChatRoomDelegateStub( onIsComposingReceived: { (_: ChatRoom, _: Address, _: Bool) in
 			self.computeComposingLabel()
-		}, onChatMessagesReceived: { (chatRoom: ChatRoom, eventLogs: [EventLog]) in
+		}, onChatMessagesReceived: { (chatRoom: ChatRoom, receivedLogs: [EventLog]) in
+			// A second copy of a text is already deleted (InboundMessageDedupe) but still in this batch, under its own
+			// Call-ID, so the duplicate check below does not catch it
+			let eventLogs = receivedLogs.filter { CoreContext.inboundDedupe?.wasDropped($0.chatMessage) != true }
+			if eventLogs.isEmpty { return }
 			if self.conversationMessagesSection.isEmpty || self.conversationMessagesSection[0].rows.isEmpty {
 				// The first texts of an open conversation that had none: getNewMessages needs a newest row to compare
 				// with, so they only showed once the conversation was opened again (and were not marked read)

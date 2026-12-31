@@ -87,6 +87,8 @@ class NotificationService: UNNotificationServiceExtension {
     var coreDelegate: CoreDelegate?
     var phoneNoticesDelegate: CoreDelegate?
     var noPresenceDelegate: CoreDelegate?
+    /// Second copies of a text the PBX sent twice: deleted before anything shows them (shared with the app)
+    lazy var inboundDedupe: InboundMessageDedupe? = InboundMessageDedupe(appGroupId: appGroupName)
     var iterateTimer: DispatchSourceTimer?
     private var mergeDbLockFd: Int32 = -1
 
@@ -173,6 +175,14 @@ class NotificationService: UNNotificationServiceExtension {
                 return
             }
             
+			// The push for a copy of a text already deleted as a second copy (by the app or an earlier run of this
+			// extension): nothing to show, and no core to start for it
+			if let callId = bestAttemptContent.userInfo["call-id"] as? String, inboundDedupe?.verdict(callId: callId) == .dropped {
+				Log.info("[msgNotificationService] [\(callId)] brought a second copy of a text, already deleted: nothing to show")
+				deliver(UNNotificationContent())
+				return
+			}
+
 			checkSharedCoreState()
 			if !createCore() {
 				bestAttemptContent.title = String(localized: "notification_chat_message_received_title")
@@ -223,6 +233,18 @@ class NotificationService: UNNotificationServiceExtension {
                             , chatroom.muted {
                             Log.info("message comes from a muted chatroom, ignore it")
                             // The message and its room are still held here: the core stops after they are released
+                            stopCoreThenDisplay(UNNotificationContent(), notLaterThan: timeStart.addingTimeInterval(25))
+                            return
+                        }
+                        // A second copy of a text (same X-Message-ID, another Call-ID) is deleted by the core that got
+                        // it. This core's delegates ran before the message was handed over; the app's core hands it
+                        // over before its delegates run, so wait a moment for the app's verdict.
+                        let fromAppCore = lc?.globalState != GlobalState.On
+                        let verdict = fromAppCore
+                            ? inboundDedupe?.waitForVerdict(callId: callId, timeout: 0.3)
+                            : inboundDedupe?.verdict(callId: callId)
+                        if verdict == .dropped {
+                            Log.info("[msgNotificationService] [\(callId)] is a second copy of a text, deleted: nothing to show")
                             stopCoreThenDisplay(UNNotificationContent(), notLaterThan: timeStart.addingTimeInterval(25))
                             return
                         }
@@ -401,6 +423,11 @@ class NotificationService: UNNotificationServiceExtension {
 			guard let lc else {
 				releaseMergeDbLock()
 				return false
+			}
+			// First of the app's delegates: a second copy of a text the PBX sent twice is deleted before the others or
+			// the notification see it
+			if let inboundDedupe {
+				lc.addDelegate(delegate: inboundDedupe.makeCoreDelegate())
 			}
 			// No delivered notice to a phone number, from this core either (it starts inside getNewMessageFromCallid).
 			// None in any group either: this core's Contact has no gr, so the conference server declines the notice
