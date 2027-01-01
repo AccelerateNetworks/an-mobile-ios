@@ -98,6 +98,8 @@
 		A1B2C3D42F00000100000002 /* ConversationAliasMerger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000100000001 /* ConversationAliasMerger.swift */; };
 		A1B2C3D42F00000200000002 /* AutoLogUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000200000001 /* AutoLogUploader.swift */; };
 		A1B2C3D42F00000300000002 /* VoicemailService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000300000001 /* VoicemailService.swift */; };
+		A1B2C3D42F0000A000000002 /* RingPriorityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F0000A000000001 /* RingPriorityService.swift */; };
+		A1B2C3D42F0000A000000004 /* RingPriorityFragment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F0000A000000003 /* RingPriorityFragment.swift */; };
 		A1B2C3D42F00000300000004 /* VoicemailListFragment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000300000003 /* VoicemailListFragment.swift */; };
 		A1B2C3D42F00000900000002 /* HistorySync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000900000001 /* HistorySync.swift */; };
 		A1B2C3D42F00000900000004 /* HistoryRecordingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42F00000900000003 /* HistoryRecordingView.swift */; };
@@ -398,6 +400,8 @@
 		A1B2C3D42F00000100000001 /* ConversationAliasMerger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationAliasMerger.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000200000001 /* AutoLogUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoLogUploader.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000300000001 /* VoicemailService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicemailService.swift; sourceTree = "<group>"; };
+		A1B2C3D42F0000A000000001 /* RingPriorityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingPriorityService.swift; sourceTree = "<group>"; };
+		A1B2C3D42F0000A000000003 /* RingPriorityFragment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingPriorityFragment.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000300000003 /* VoicemailListFragment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicemailListFragment.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000900000001 /* HistorySync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistorySync.swift; sourceTree = "<group>"; };
 		A1B2C3D42F00000900000003 /* HistoryRecordingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryRecordingView.swift; sourceTree = "<group>"; };
@@ -909,6 +913,7 @@
 				A1B2C3D42F00000100000001 /* ConversationAliasMerger.swift */,
 				A1B2C3D42F00000200000001 /* AutoLogUploader.swift */,
 				A1B2C3D42F00000300000001 /* VoicemailService.swift */,
+				A1B2C3D42F0000A000000001 /* RingPriorityService.swift */,
 				A1B2C3D42F00000300000003 /* VoicemailListFragment.swift */,
 				A1B2C3D42F00000900000001 /* HistorySync.swift */,
 				A1B2C3D42F00000900000003 /* HistoryRecordingView.swift */,
@@ -1311,6 +1316,7 @@
 				D78607702D36CB87009E6A7E /* SettingsAdvancedFragment.swift */,
 				D7D67B8C2F62B0EF00DD9976 /* SettingsDeveloperFragment.swift */,
 				D7D67B8A2F62B07F00DD9976 /* SettingsAdvancedCallFragment.swift */,
+				A1B2C3D42F0000A000000003 /* RingPriorityFragment.swift */,
 			);
 			path = Fragments;
 			sourceTree = "<group>";
@@ -1730,6 +1736,8 @@
 				A1B2C3D42F00000100000002 /* ConversationAliasMerger.swift in Sources */,
 				A1B2C3D42F00000200000002 /* AutoLogUploader.swift in Sources */,
 				A1B2C3D42F00000300000002 /* VoicemailService.swift in Sources */,
+				A1B2C3D42F0000A000000002 /* RingPriorityService.swift in Sources */,
+				A1B2C3D42F0000A000000004 /* RingPriorityFragment.swift in Sources */,
 				A1B2C3D42F00000300000004 /* VoicemailListFragment.swift in Sources */,
 				A1B2C3D42F00000900000002 /* HistorySync.swift in Sources */,
 				A1B2C3D42F00000900000004 /* HistoryRecordingView.swift in Sources */,

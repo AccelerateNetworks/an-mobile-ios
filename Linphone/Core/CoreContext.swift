@@ -519,6 +519,7 @@ class CoreContext: ObservableObject {
 					// after the start, which may be a push's
 					AutoLogUploader.shared.onCoreStarted(core: core)
 					VoicemailService.shared.updateConfigured(core: core)
+					RingPriorityService.shared.updateConfigured(core: core)
 					// Every foreground start (and the start after provisioning): fill history gaps from the PBX
 					HistorySync.shared.onCoreStarted(core: core)
 					ContactsManager.shared.syncDirectoryIfChanged(core: core)
@@ -665,6 +666,7 @@ class CoreContext: ObservableObject {
 						// The served payload sets misc/config-uri itself, nothing to restore
 						self.clearProvisioningRollback(core: core)
 						VoicemailService.shared.updateConfigured(core: core)
+						RingPriorityService.shared.updateConfigured(core: core)
 						DispatchQueue.main.async {
 							ToastViewModel.shared.show("Success_uri_handler_config_success")
 						}

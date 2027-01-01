@@ -23,6 +23,7 @@ import UniformTypeIdentifiers
 struct SettingsFragment: View {
 	
 	@StateObject private var settingsViewModel = SettingsViewModel()
+	@ObservedObject private var sharedMainViewModel = SharedMainViewModel.shared
 	
 	@Binding var isShowSettingsFragment: Bool
 	
@@ -223,6 +224,28 @@ struct SettingsFragment: View {
 											}
 										}
 										*/
+										
+										if sharedMainViewModel.ringPriorityConfigured {
+											NavigationLink(destination: {
+												RingPriorityFragment()
+											}, label: {
+												HStack(alignment: .center) {
+													Text(verbatim: "Ring first on")
+														.default_text_style_700(styleSize: 15)
+														.frame(maxWidth: .infinity, alignment: .leading)
+													
+													Spacer()
+													
+													Image("caret-right")
+														.renderingMode(.template)
+														.resizable()
+														.foregroundStyle(Color.grayMain2c600)
+														.frame(width: 25, height: 25, alignment: .leading)
+												}
+												.frame(maxWidth: .infinity)
+											})
+											.accessibilityIdentifier("settings_calls_ring_first_on")
+										}
 										
 										NavigationLink(destination: {
 											SettingsAdvancedCallFragment(settingsViewModel: settingsViewModel)

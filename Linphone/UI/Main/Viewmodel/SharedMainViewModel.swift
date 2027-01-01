@@ -65,6 +65,8 @@ class SharedMainViewModel: ObservableObject {
 	@Published var voicemailNewCount: Int = 0
 	/// Provisioning gave this device the voicemail list (VoicemailService)
 	@Published var voicemailApiConfigured: Bool = false
+	/// Provisioning gave this device the ring priority API ("Ring first on" in Settings > Calls)
+	@Published var ringPriorityConfigured: Bool = false
 	
 	@Published var operationInProgress = false
     
